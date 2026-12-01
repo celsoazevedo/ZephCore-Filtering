@@ -14,7 +14,7 @@ User guide: [docs/FILTER.md](docs/FILTER.md).
   re-implements it for ZephCore and tracks it. Commands, replies and behaviour are meant to be the same; the
   known differences are in [PARITY.md](PARITY.md). Credit for the feature belongs to jhuebert. See
   [PROVENANCE.md](PROVENANCE.md).
-- **It is about 99.9% AI-written.** The code, tests and documents here were written by AI coding agents
+- **It is 100% AI-written.** The code, tests and documents here were written by AI coding agents
   (Claude), reviewed by another AI agent, and directed by one person. No human has read every line.
 - **It has not been run on hardware yet.** The status table below says exactly what has and has not been
   done. Every board gets the same code; so far it has only been compiled for them.

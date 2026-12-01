@@ -13,8 +13,8 @@ The filter was designed and written by jhuebert for
 ZephCore.
 
 > [!WARNING]
-> **Use at your own risk.** This port was developed with AI: about 99.9% of it was written by AI coding
-> agents, and no human has read every line. It has had minimal testing. So far it has only been run on a
+> **Use at your own risk.** This port was developed with AI: all of it was written by AI coding agents, and
+> no human has read every line. It has had minimal testing. So far it has only been run on a
 > computer, in tests and as a simulated repeater, and **not yet on a real device**. A repeater that drops the
 > wrong packets hurts everyone downstream of it, so start with rules that only count (`action=forward`) and
 > read the counters before you make anything drop.

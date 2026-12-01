@@ -7,7 +7,7 @@ It is built by a fork, not by the ZephCore project. Everything in upstream's 1.1
 
 - The filter is a port of the one jhuebert wrote for his MeshCore fork
   ([jhuebert/MeshCore](https://github.com/jhuebert/MeshCore), branch `repeater-filter`). The design is his.
-- The port is about 99.9% AI-written. [zephcore/filter/README.md](https://github.com/celsoazevedo/ZephCore-Filtering/blob/1.18.2-zephcore-f1/zephcore/filter/README.md) has a table of
+- The port is 100% AI-written. [zephcore/filter/README.md](https://github.com/celsoazevedo/ZephCore-Filtering/blob/1.18.2-zephcore-f1/zephcore/filter/README.md) has a table of
   exactly what has been tested and what has not, including how much of it has run on real hardware.
 - A repeater that drops the wrong packets hurts everyone downstream of it. Start with counting rules
   (`action=forward`) and read the counters before you turn anything into a drop.

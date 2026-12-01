@@ -9,8 +9,8 @@ people who run repeaters on a busy mesh and want to cut traffic that does not ne
 > MeshCore fork ([jhuebert/MeshCore](https://github.com/jhuebert/MeshCore), branch `repeater-filter`). The
 > design is his, and so is the
 > [original guide](https://github.com/jhuebert/MeshCore/blob/602d3f4bc4c0c040597f4aacc155d098bc07299d/FILTER.md)
-> this page is adapted from. The ZephCore port was written almost entirely by AI and has not yet been run on
-> real hardware; [../README.md](../README.md) says exactly what has and has not been done.
+> this page is adapted from. The ZephCore port was written entirely by AI and has not yet been run on real
+> hardware; [../README.md](../README.md) says exactly what has and has not been done.
 >
 > In practice: start with counting rules (`action=forward`), which never drop anything. Read the counters
 > (`filter stats`, `filter get <idx>`) for a while, and only then turn a rule into a drop. Keep serial access to
