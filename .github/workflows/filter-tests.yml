@@ -1,0 +1,71 @@
+name: packet filter tests
+
+# Host tests for zephcore/filter/ (zephcore/filter/tests/README.md). Upstream's
+# workflows are not edited; this file only adds jobs.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install host build tools
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build g++
+      - name: Default capacity, ASan and UBSan
+        run: python3 zephcore/filter/tests/run.py run --sanitize
+      - name: Small-RAM capacity, ASan and UBSan
+        run: python3 zephcore/filter/tests/run.py run --sanitize --capacity small
+      - name: Default capacity, plain
+        run: python3 zephcore/filter/tests/run.py run
+      - name: Upstream host tests
+        run: python3 tests/run.py run --profile quick --sanitize
+      - name: Release workflow is in step with upstream's build.yml
+        run: python3 zephcore/filter/tools/release_workflow.py --check
+      - name: Keep the results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filter-unit-results
+          path: |
+            build-filter-tests/results/
+            build-filter-tests/fuzz/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Builds the reference filter from jhuebert/MeshCore at the commit in
+  # zephcore/filter/tests/oracle/PIN and feeds it and this port the same sessions.
+  differential:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install host build tools
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build g++
+      - name: Default capacity
+        run: python3 zephcore/filter/tests/differential/fuzz.py run --seconds 300
+      - name: Small-RAM capacity
+        run: python3 zephcore/filter/tests/differential/fuzz.py --capacity small run --seconds 180
+      - name: Keep the results and the shrunk mismatch sessions
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filter-differential-results
+          path: |
+            build-filter-tests/results/
+            build-filter-tests/fuzz/
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,0 +1,445 @@
+# Every filter add condition, accepted and refused forms, as list/get print them
+# (FILTER.md: What you can match on, Interval syntax, Examples for every condition).
+#! capacity 32 32 512
+> region TestNorth
+< ok
+> region TestSouth
+< ok
+> region TestNorthEast
+< ok
+
+# type: every name, comma lists, any wins, unknown names refused.
+> cli add type=advert
+< ok OK - rule 0 added
+> cli add type=txt
+< ok OK - rule 1 added
+> cli add type=data
+< ok OK - rule 2 added
+> cli add type=req
+< ok OK - rule 3 added
+> cli add type=response
+< ok OK - rule 4 added
+> cli add type=msg
+< ok OK - rule 5 added
+> cli add type=ack
+< ok OK - rule 6 added
+> cli add type=anonreq
+< ok OK - rule 7 added
+> cli add type=path
+< ok OK - rule 8 added
+> cli add type=trace
+< ok OK - rule 9 added
+> cli add type=multipart
+< ok OK - rule 10 added
+> cli add type=control
+< ok OK - rule 11 added
+> cli add type=raw
+< ok OK - rule 12 added
+> cli add type=txt,data
+< ok OK - rule 13 added
+> cli add type=req,anonreq
+< ok OK - rule 14 added
+> cli add type=any
+< ok OK - rule 15 added
+> cli add type=advert,any
+< ok OK - rule 16 added
+> cli add type=wat
+< ok Err - unknown type 'wat'
+> cli add type=TXT
+< ok Err - unknown type 'TXT'
+> cli add type=advert,,txt
+< ok Err - unknown type ''
+> cli list
+< ok 0: drop type=advert\n1: drop type=txt\n2: drop type=data\n3: drop type=req\n4: drop type=response\n5: drop type=msg\n6: drop type=ack\n7: drop type=anonreq\n...
+> cli list 8
+< ok 8: drop type=path\n9: drop type=trace\n10: drop type=multipart\n11: drop type=control\n12: drop type=raw\n13: drop type=txt,data\n14: drop type=req,anonreq\n...
+> cli list 16
+< ok 16: drop
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# route, hops, len: exact, inclusive, exclusive, open; endpoints 0..32767; leniency of strtol (+5).
+> cli add route=flood
+< ok OK - rule 0 added
+> cli add route=direct
+< ok OK - rule 1 added
+> cli add route=sideways
+< ok Err - route must be flood|direct
+> cli add hops=3
+< ok OK - rule 2 added
+> cli add hops=[2,4]
+< ok OK - rule 3 added
+> cli add hops=(2,5)
+< ok OK - rule 4 added
+> cli add hops=[2,*]
+< ok OK - rule 5 added
+> cli add hops=[*,3]
+< ok OK - rule 6 added
+> cli add hops=(*,*)
+< ok OK - rule 7 added
+> cli add hops=[*,*]
+< ok OK - rule 8 added
+> cli add hops=0
+< ok OK - rule 9 added
+> cli add hops=32767
+< ok OK - rule 10 added
+> cli add hops=32768
+< ok Err - bad hops interval
+> cli add hops=+5
+< ok OK - rule 11 added
+> cli add hops=" 7"
+< ok OK - rule 12 added
+> cli add hops=-1
+< ok Err - bad hops interval
+> cli add hops=[2
+< ok Err - bad hops interval
+> cli add hops=[a,b]
+< ok Err - bad hops interval
+> cli add hops=70000
+< ok Err - bad hops interval
+> cli add len=100
+< ok OK - rule 13 added
+> cli add len=[180,*]
+< ok OK - rule 14 added
+> cli add len=[*,80]
+< ok OK - rule 15 added
+> cli add len=[2,*
+< ok Err - bad len interval
+> cli add len=(3,3]
+< ok OK - rule 16 added
+> cli list
+< ok 0: drop route=flood\n1: drop route=direct\n2: drop hops=[3,3]\n3: drop hops=[2,4]\n4: drop hops=(2,5)\n5: drop hops=[2,*]\n6: drop hops=[*,3]\n7: drop\n8: drop\n...
+> cli list 10
+< ok 10: drop hops=[32767,32767]\n11: drop hops=[5,5]\n12: drop hops=[7,7]\n13: drop len=[100,100]\n14: drop len=[180,*]\n15: drop len=[*,80]\n16: drop len=(3,3]
+> cli get 0
+< ok drop route=flood hits=0 air=0s
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# snr: signed dB on the quarter-dB grid; -8.6 rounds to -8.50; the int16 range bounds it.
+> cli add snr=[*,-8.5]
+< ok OK - rule 0 added
+> cli add snr=-8.6
+< ok OK - rule 1 added
+> cli add snr=(-8.5,0]
+< ok OK - rule 2 added
+> cli add snr=[5,*]
+< ok OK - rule 3 added
+> cli add snr=0.1
+< ok OK - rule 4 added
+> cli add snr=0.125
+< ok OK - rule 5 added
+> cli add snr=-0.125
+< ok OK - rule 6 added
+> cli add snr=8191.75
+< ok OK - rule 7 added
+> cli add snr=8192
+< ok Err - bad snr interval
+> cli add snr=-8192
+< ok OK - rule 8 added
+> cli add snr=-8192.25
+< ok Err - bad snr interval
+> cli add snr=abc
+< ok Err - bad snr interval
+> cli add snr=1e2
+< ok OK - rule 9 added
+> cli add snr=0x1p2
+< ok OK - rule 10 added
+> cli add snr=[1.5x,2]
+< ok Err - bad snr interval
+> cli list
+< ok 0: drop snr=[*,-8.50]\n1: drop snr=[-8.50,-8.50]\n2: drop snr=(-8.50,0.00]\n3: drop snr=[5.00,*]\n4: drop snr=[0.00,0.00]\n5: drop snr=[0.25,0.25]\n...
+> cli list 8
+< ok 8: drop snr=[-8192.00,-8192.00]\n9: drop snr=[100.00,100.00]\n10: drop snr=[4.00,4.00]
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# path: up to four entries of 1..4 bytes, ^ and $ anchors; hsize 1..4; chanhash two hex digits.
+> cli add path=A1
+< ok OK - rule 0 added
+> cli add path=^A1
+< ok OK - rule 1 added
+> cli add path=A1$
+< ok OK - rule 2 added
+> cli add path=A1>B2
+< ok OK - rule 3 added
+> cli add path=^A1>B2$
+< ok OK - rule 4 added
+> cli add path=^A1B2C3
+< ok OK - rule 5 added
+> cli add path=a1b2c3d4
+< ok OK - rule 6 added
+> cli add path=10>20>30>40
+< ok OK - rule 7 added
+> cli add path=10>20>30>40>50
+< ok Err - bad path spec
+> cli add path=10203040>10203040>10203040>10203040$
+< ok Err - bad path spec
+> cli add path=zz
+< ok Err - bad path spec
+> cli add path=A
+< ok Err - bad path spec
+> cli add path=^
+< ok Err - bad path spec
+> cli add path=A1>
+< ok Err - bad path spec
+> cli add hsize=1
+< ok OK - rule 8 added
+> cli add hsize=1,2
+< ok OK - rule 9 added
+> cli add hsize=4
+< ok OK - rule 10 added
+> cli add hsize=5
+< ok Err - hsize values are 1..4
+> cli add hsize=2x
+< ok Err - hsize values are 1..4
+> cli add chanhash=7A
+< ok OK - rule 11 added
+> cli add chanhash=7a
+< ok OK - rule 12 added
+> cli add chanhash=ABCD
+< ok Err - chanhash must be 2 hex chars
+> cli add chanhash=1
+< ok Err - chanhash must be 2 hex chars
+> cli add chanhash=11223344
+< ok Err - chanhash must be 2 hex chars
+> cli list
+< ok 0: drop path=A1\n1: drop path=^A1\n2: drop path=A1$\n3: drop path=A1>B2\n4: drop path=^A1>B2$\n5: drop path=^A1B2C3\n6: drop path=A1B2C3D4\n...
+> cli list 8
+< ok 8: drop hsize=1\n9: drop hsize=1,2\n10: drop hsize=4\n11: drop chanhash=7A\n12: drop chanhash=7A
+> cli list 14
+< ok Err - start index 14 is past the last rule (12)
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# region: defined names, prefixes (exact name wins, else the last match), unscoped and *.
+> cli add region=TestNorth
+< ok OK - rule 0 added
+> cli add region=TestN
+< ok OK - rule 1 added
+> cli add region=*,TestS
+< ok OK - rule 2 added
+> cli add region=TestSouth,unscoped
+< ok OK - rule 3 added
+> cli add region=unscoped
+< ok OK - rule 4 added
+> cli add region=Nowhere
+< ok Err - unknown region 'Nowhere'
+> cli add region=
+< ok Err - empty region name
+> cli add region=#TestNorth
+< ok OK - rule 5 added
+> cli add region=TestNorth,,TestSouth
+< ok Err - empty region name
+> cli list
+< ok 0: drop region=TestNorth\n1: drop region=TestNorthEast\n2: drop region=unscoped,TestSouth\n3: drop region=TestSouth,unscoped\n4: drop region=unscoped\n...
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# sender/text patterns, quoted values, alternation limits; prob, throttle, action.
+> cli add sender=^Alice$
+< ok OK - rule 0 added
+> cli add sender=Alice,Bob
+< ok OK - rule 1 added
+> cli add text="^RX in place"
+< ok OK - rule 2 added
+> cli add text=^ID:\\s*\\d\\d\\d$
+< ok OK - rule 3 added
+> cli add sender=^Alice$|^Bob$
+< ok OK - rule 4 added
+> cli add text=^PING$|^PONG$
+< ok OK - rule 5 added
+> cli add sender=a|
+< ok Err - empty alternative in sender regex
+> cli add sender=|a
+< ok Err - empty alternative in sender regex
+> cli add sender=a||b
+< ok Err - empty alternative in sender regex
+> cli add text=a|b|c|d|e|f|g|h|i
+< ok Err - too many alternatives (max 8) in text regex
+> cli add text=a|b|c|d|e|f|g|h
+< ok OK - rule 6 added
+> cli add sender=[a
+< ok Err - bad/long sender regex
+> cli add text=[a
+< ok Err - bad/long text regex
+> cli add text=
+< ok Err - empty regex
+> cli add sender=
+< ok Err - empty regex
+> cli add sender=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+< ok Err - bad/long sender regex
+> cli add text=yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+< ok Err - bad/long text regex
+> cli add sender=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+< ok Err - bad/long sender regex
+> cli add prob=50
+< ok OK - rule 7 added
+> cli add prob=100
+< ok OK - rule 8 added
+> cli add prob=0
+< ok Err - prob must be 1..100 (omit for 100%)
+> cli add prob=101
+< ok Err - prob must be 1..100 (omit for 100%)
+> cli add prob=+5
+< ok OK - rule 9 added
+> cli add throttle=60
+< ok OK - rule 10 added
+> cli add throttle=0
+< ok Err - throttle must be 1..65535 s (omit for no limit)
+> cli add throttle=65535
+< ok OK - rule 11 added
+> cli add throttle=65536
+< ok Err - throttle must be 1..65535 s (omit for no limit)
+> cli add action=forward
+< ok OK - rule 12 added
+> cli add action=drop
+< ok OK - rule 13 added
+> cli add action=ban
+< ok Err - action must be drop|forward
+> cli add action=logonly
+< ok Err - action must be drop|forward
+> cli add foo=bar
+< ok Err - unknown param 'foo'
+> cli add nokeyvalue
+< ok Err - expected key=value, got 'nokeyvalue'
+> cli add type=req sender=Bob
+< ok Err - sender=/text=/chan= only match group traffic
+> cli add type=advert text=x
+< ok Err - sender=/text=/chan= only match group traffic
+> cli add type=txt,req chan=Public
+< ok OK - rule 14 added
+> cli list
+< ok 0: drop sender=^Alice$\n1: drop sender=Alice,Bob\n2: drop text="^RX in place"\n3: drop text=^ID:\\s*\\d\\d\\d$\n4: drop sender=^Alice$|^Bob$\n...
+> cli list 6
+< ok 6: drop text=a|b|c|d|e|f|g|h\n7: drop prob=50\n8: drop prob=100\n9: drop prob=5\n10: drop throttle=60\n11: drop throttle=65535\n12: forward\n13: drop\n...
+> cli list 12
+< ok 12: forward\n13: drop\n14: drop type=txt,req chan=Public
+> cli get 1
+< ok drop sender=Alice,Bob hits=0 air=0s
+> cli get 3
+< ok drop text=^ID:\\s*\\d\\d\\d$ hits=0 air=0s
+
+# A repeated key replaces the earlier value; chanhash survives a repeated chan=.
+> cli clear
+< ok OK - rules cleared (chans kept)
+> cli add type=advert type=txt text=a text=b chan=#a chan=#b chanhash=11 path=10 path=^20$
+< ok OK - rule 0 added
+> cli get 0
+< ok drop type=txt path=^20$ chan=#b chanhash=11 text=b hits=0 air=0s
+> cli chan list
+< ok 0:Public:11 1:#a:25 2:#b:F3
+
+# Indexes: get/enable/disable/move/del refuse a sign and anything past the list.
+> cli get 0
+< ok drop type=txt path=^20$ chan=#b chanhash=11 text=b hits=0 air=0s
+> cli get +0
+< ok Err - rule index required
+> cli get 1
+< ok Err - no such rule
+> cli get
+< ok Err - rule index required
+> cli get 0 1
+< ok Err - usage: get <idx>
+> cli get a
+< ok Err - rule index required
+> cli enable 0
+< ok OK - rule 0 enabled
+> cli enable 0
+< ok OK - rule 0 enabled
+> cli disable 0
+< ok OK - rule 0 disabled
+> cli disable 0
+< ok OK - rule 0 disabled
+> cli get 0
+< ok disabled drop type=txt path=^20$ chan=#b chanhash=11 text=b hits=0 air=0s
+> cli move 0 0
+< ok Err - move: source and target are the same rule
+> cli move 0 1
+< ok Err - no such rule
+> cli move 0
+< ok Err - rule index required
+> cli del 1
+< ok Err - no such rule
+> cli del
+< ok Err - rule index required
+> cli del 0
+< ok OK - rule 0 deleted
+> cli get 0
+< ok Err - no such rule
+
+# With the list full (32 rules), every add answers rule list full, malformed or not.
+> cli add type=advert hops=0
+< ok OK - rule 0 added
+> cli add type=advert hops=1
+< ok OK - rule 1 added
+> cli add type=advert hops=2
+< ok OK - rule 2 added
+> cli add type=advert hops=3
+< ok OK - rule 3 added
+> cli add type=advert hops=4
+< ok OK - rule 4 added
+> cli add type=advert hops=5
+< ok OK - rule 5 added
+> cli add type=advert hops=6
+< ok OK - rule 6 added
+> cli add type=advert hops=7
+< ok OK - rule 7 added
+> cli add type=advert hops=8
+< ok OK - rule 8 added
+> cli add type=advert hops=9
+< ok OK - rule 9 added
+> cli add type=advert hops=10
+< ok OK - rule 10 added
+> cli add type=advert hops=11
+< ok OK - rule 11 added
+> cli add type=advert hops=12
+< ok OK - rule 12 added
+> cli add type=advert hops=13
+< ok OK - rule 13 added
+> cli add type=advert hops=14
+< ok OK - rule 14 added
+> cli add type=advert hops=15
+< ok OK - rule 15 added
+> cli add type=advert hops=16
+< ok OK - rule 16 added
+> cli add type=advert hops=17
+< ok OK - rule 17 added
+> cli add type=advert hops=18
+< ok OK - rule 18 added
+> cli add type=advert hops=19
+< ok OK - rule 19 added
+> cli add type=advert hops=20
+< ok OK - rule 20 added
+> cli add type=advert hops=21
+< ok OK - rule 21 added
+> cli add type=advert hops=22
+< ok OK - rule 22 added
+> cli add type=advert hops=23
+< ok OK - rule 23 added
+> cli add type=advert hops=24
+< ok OK - rule 24 added
+> cli add type=advert hops=25
+< ok OK - rule 25 added
+> cli add type=advert hops=26
+< ok OK - rule 26 added
+> cli add type=advert hops=27
+< ok OK - rule 27 added
+> cli add type=advert hops=28
+< ok OK - rule 28 added
+> cli add type=advert hops=29
+< ok OK - rule 29 added
+> cli add type=advert hops=30
+< ok OK - rule 30 added
+> cli add type=advert hops=31
+< ok OK - rule 31 added
+> cli add type=txt
+< ok Err - rule list full
+> cli add foo=bar
+< ok Err - rule list full
+> cli add
+< ok Err - rule list full
+> cli 
+< ok on; rules 32/32; chans 3/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=32 chans=3 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0010 route=0 hops=1:1:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=0010 route=0 hops=2:2:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=3 en=1 act=drop type=0010 route=0 hops=3:3:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=4 en=1 act=drop type=0010 route=0 hops=4:4:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=5 en=1 act=drop type=0010 route=0 hops=5:5:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=6 en=1 act=drop type=0010 route=0 hops=6:6:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=7 en=1 act=drop type=0010 route=0 hops=7:7:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=8 en=1 act=drop type=0010 route=0 hops=8:8:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=9 en=1 act=drop type=0010 route=0 hops=9:9:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=10 en=1 act=drop type=0010 route=0 hops=10:10:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=11 en=1 act=drop type=0010 route=0 hops=11:11:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=12 en=1 act=drop type=0010 route=0 hops=12:12:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=13 en=1 act=drop type=0010 route=0 hops=13:13:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=14 en=1 act=drop type=0010 route=0 hops=14:14:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=15 en=1 act=drop type=0010 route=0 hops=15:15:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=16 en=1 act=drop type=0010 route=0 hops=16:16:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=17 en=1 act=drop type=0010 route=0 hops=17:17:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=18 en=1 act=drop type=0010 route=0 hops=18:18:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=19 en=1 act=drop type=0010 route=0 hops=19:19:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=20 en=1 act=drop type=0010 route=0 hops=20:20:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=21 en=1 act=drop type=0010 route=0 hops=21:21:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=22 en=1 act=drop type=0010 route=0 hops=22:22:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=23 en=1 act=drop type=0010 route=0 hops=23:23:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=24 en=1 act=drop type=0010 route=0 hops=24:24:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=25 en=1 act=drop type=0010 route=0 hops=25:25:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=26 en=1 act=drop type=0010 route=0 hops=26:26:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=27 en=1 act=drop type=0010 route=0 hops=27:27:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=28 en=1 act=drop type=0010 route=0 hops=28:28:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=29 en=1 act=drop type=0010 route=0 hops=29:29:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=30 en=1 act=drop type=0010 route=0 hops=30:30:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=31 en=1 act=drop type=0010 route=0 hops=31:31:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=#a secret=302d59c4f9e75750166105ea1d8b367300000000000000000000000000000000 slen=16 hash=25 chan=2 name=#b secret=dd883973c3c017ed51c9e10fba7bca0b00000000000000000000000000000000 slen=16 hash=f3

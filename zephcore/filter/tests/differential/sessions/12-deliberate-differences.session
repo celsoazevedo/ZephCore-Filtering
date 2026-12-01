@@ -1,0 +1,150 @@
+# Each deliberate difference of PARITY.md that the protocol can show,
+# and the one mesh-core difference (CORE#1), with the reference's answer on the '<' line and
+# ours on the '!' line. The '#!' lines tell the comparator which probe follows.
+#! capacity 32 32 512
+
+# PARITY #6: filter add accepts an interval the reference's loader refuses ((3,2), snr=(-1,1)).
+# The reference can never save again while the rule exists and loses every later edit at a
+# reboot; this port saves it. dump shows the rule in both; the files differ from the first save.
+> cli add hops=(3,2)
+< ok OK - rule 0 added
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=3:2:10 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> cli add snr=(-1,1)
+< ok OK - rule 1 added
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=2 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=3:2:10 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=-4:4:10 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> flush
+< ok t=3000 save=1
+> cfg get
+< ok none
+! PARITY#6 ok hex=070102010000000101000003000200100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f5f001010000000000000000000000000000fcff04001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001d335075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+> flush
+< ok t=6000 save=1
+! PARITY#6 ok t=6000 save=0
+> flush
+< ok t=9000 save=1
+! PARITY#6 ok t=9000 save=0
+
+# At the reboot the reference has no file (even its first-boot save failed: the rule came first)
+# and boots fresh; ours loads both rules.
+> reboot
+< ok
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+! PARITY#6 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=2 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=3:2:10 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=-4:4:10 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> cli list
+< ok no rules
+! PARITY#6 ok 0: drop hops=(3,2)\n1: drop snr=(-1.00,1.00)
+
+# A wipe brings both back to a first boot.
+> wipe
+< ok
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+
+# PARITY #6 at load: a file holding such a rule loads whole here; the reference ends the rule
+# list at that record.
+#! parity6load len=4 k=1 n=3
+> cfg put 07010300000000010110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000018e50101000003000200100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f5f00101200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000930d
+< ok
+> reboot
+< ok
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=0 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0
+! PARITY#6 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=3 chans=0 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=3:2:10 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=0020 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0
+> wipe
+< ok
+
+# PARITY #4: the reference's save timer is 32-bit millis(); a save pending across 2^32 ms is
+# due here at once, and in the reference only 3000 ms after the edit modulo 2^32.
+> flush
+< ok t=3000 save=1
+#! parity4 len=7
+> cli ratelimit advert 12
+< ok OK - advert ratelimit 12h
+> adv 4294967296
+< ok t=4294970296
+> loop
+< ok save=0
+! PARITY#4 ok save=1
+> cfg get
+< ok hex=070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+! PARITY#4 ok hex=07010001000c005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+> adv 3000
+< ok t=4294973296
+> loop
+< ok save=1
+! PARITY#4 ok save=0
+> cfg get
+< ok hex=07010001000c005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+
+# PARITY #3: a version 3..6 file is migrated by the reference and loads as empty here.
+#! parity3 len=6
+> cfg put 05010100000000010110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+< ok
+> reboot
+< ok
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=0 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0
+! PARITY#3 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
+> cli list
+< ok 0: drop type=advert
+! PARITY#3 ok no rules
+> cli chan list
+< ok no channels
+> wipe
+< ok
+
+# PARITY #9: padding bytes of a loaded record are written back by the reference, as zero here.
+#! parity9 len=8
+> cfg put 07010100000000010110000000000000aa00000000000000000000000000000000000000000000000000000000000000000000005500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000dddd
+< ok
+> reboot
+< ok
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=0 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0
+> cli list
+< ok 0: drop type=advert
+> cli ratelimit advert 3
+< ok OK - advert ratelimit 3h
+> flush
+< ok t=3000 save=1
+> cfg get
+< ok hex=07010100000300010110000000000000aa00000000000000000000000000000000000000000000000000000000000000000000005500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000dddd
+! PARITY#9 ok hex=07010100000300010110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000018e5
+> wipe
+< ok
+
+# PARITY #10: an snr endpoint that is not a finite number is refused here; the reference's
+# result is platform-dependent (on this host snr=nan becomes 0 dB).
+#! parity10 len=2
+> cli add snr=nan
+< ok OK - rule 0 added
+! PARITY#10 ok Err - bad snr interval
+> cli clear
+< ok OK - rules cleared (chans kept)
+#! parity10 len=2
+> cli add snr=[1e10,*]
+< ok Err - bad snr interval
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# CORE#1: a direct TRACE shorter than its 9-byte header. ZephCore's Mesh.cpp releases it; the
+# reference reads the zero-filled slot past the payload and, with a node key starting 00, runs
+# the forward hook (and the filter) for it.
+#! core1 len=6
+> self 00
+< ok
+> cli add type=trace
+< ok OK - rule 0 added
+> rx hex=260000000000 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+! CORE#1 ok relay=0 hook=- check=- content=- cand=- dec=-
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0200 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=1 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+! CORE#1 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0200 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> wipe
+< ok
+> self eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+< ok

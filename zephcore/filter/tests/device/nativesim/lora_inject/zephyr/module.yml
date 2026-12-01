@@ -1,0 +1,7 @@
+# Test-only Zephyr module for the filter's native checks (zephcore/filter/tests/device/nativesim).
+name: zephcore-filter-lora-inject
+build:
+  cmake: .
+  kconfig: Kconfig
+  settings:
+    dts_root: .

@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "profile": "quick",
+  "cases": [
+    {
+      "id": "FILT-PATTERN-001",
+      "name": "Reference engine vectors: literals and anchors",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-002",
+      "name": "Reference engine vectors: classes, escapes and UTF-8 bytes",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-003",
+      "name": "Reference engine vectors: quantifiers",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-004",
+      "name": "Reference engine vectors: what compiles and what is refused",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-005",
+      "name": "Reference engine vectors: nothing to repeat matches nothing",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-006",
+      "name": "Reference engine vectors: step budget abort and reset",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-007",
+      "name": "Reference vectors: alternatives match anywhere and anchors bind per alternative",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-008",
+      "name": "Reference vectors: escaped pipe and pipe in a class are literal",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-009",
+      "name": "Reference vectors: rejection reasons",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-010",
+      "name": "Reference vectors: a verdict does not depend on the pattern compiled before",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-011",
+      "name": "Reference vectors: a stored empty alternative is skipped",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-012",
+      "name": "Reference vectors: a pattern too long to split is refused, never truncated",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-013",
+      "name": "Reference vectors: no groups, a pipe between parentheses still splits",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-014",
+      "name": "Reference vectors: a pattern without a pipe is one alternative",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-015",
+      "name": "Reference vectors: a budget abort ends the evaluation",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-016",
+      "name": "Reference vectors: each alternative starts with the full budget",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-017",
+      "name": "Reference vectors: sender and text fields from the content-rule tests",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-018",
+      "name": "Reference vectors: patterns the filter add tests accept and refuse",
+      "source": "zephcore/filter/tests/unit/pattern_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-019",
+      "name": "FILTER.md supported syntax table",
+      "source": "zephcore/filter/tests/unit/pattern_dialect_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-020",
+      "name": "FILTER.md rules of thumb and tips",
+      "source": "zephcore/filter/tests/unit/pattern_dialect_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-021",
+      "name": "FILTER.md alternation section",
+      "source": "zephcore/filter/tests/unit/pattern_dialect_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-022",
+      "name": "FILTER.md what doesn't work table",
+      "source": "zephcore/filter/tests/unit/pattern_dialect_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-023",
+      "name": "FILTER.md recipes and sender/text examples",
+      "source": "zephcore/filter/tests/unit/pattern_dialect_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-024",
+      "name": "FILTER.md Unicode notes: patterns work on bytes",
+      "source": "zephcore/filter/tests/unit/pattern_dialect_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-025",
+      "name": "Longest storable sender pattern, and one byte more",
+      "source": "zephcore/filter/tests/unit/pattern_limits_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-026",
+      "name": "Longest storable text pattern, and one byte more",
+      "source": "zephcore/filter/tests/unit/pattern_limits_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-027",
+      "name": "Eight and nine alternatives, and the order of the checks",
+      "source": "zephcore/filter/tests/unit/pattern_limits_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-028",
+      "name": "Bytes >= 0x80 in pattern and subject",
+      "source": "zephcore/filter/tests/unit/pattern_limits_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-029",
+      "name": "Empty subject; a match that starts at the end of the subject is no match",
+      "source": "zephcore/filter/tests/unit/pattern_limits_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-030",
+      "name": "Empty pattern is refused and never matches",
+      "source": "zephcore/filter/tests/unit/pattern_limits_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-031",
+      "name": "The step budget is 5000 steps per alternative",
+      "source": "zephcore/filter/tests/unit/pattern_limits_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-032",
+      "name": "A pathological pattern exhausts the budget; the next call is unaffected",
+      "source": "zephcore/filter/tests/unit/pattern_limits_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-033",
+      "name": "aborted and err are written on every call; err is bounded by err_sz",
+      "source": "zephcore/filter/tests/unit/pattern_limits_tests.cpp"
+    }
+  ]
+}

@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Self-test of the differential fuzzer: build the native driver from a copy of zephcore/filter with one
+deliberate defect, fuzz it against the oracle, and report how fast the defect is found.
+
+    mutate.py [--only NAME ...] [--sessions N] [--jobs J] [--keep]
+
+Each copy lives in a temporary directory (deleted afterwards unless --keep); the repository is never
+modified. Needs the oracle (built as ../oracle/README.md says) and CMake/Ninja on PATH.
+"""
+
+import argparse
+import multiprocessing
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+FILTER = HERE.parents[1]
+REPO = FILTER.parents[1]
+sys.path.insert(0, str(HERE))
+
+import fuzz  # noqa: E402
+
+# (name, file relative to zephcore/filter, text, replacement, what it breaks)
+MUTATIONS = [
+    ("verdict-swap", "tests/differential/native_driver.h",
+     'case FILTER_ACT_ALLOW:\n\t\treturn "allow";\n\tcase FILTER_ACT_DROP:\n\t\treturn "drop";',
+     'case FILTER_ACT_ALLOW:\n\t\treturn "drop";\n\tcase FILTER_ACT_DROP:\n\t\treturn "allow";',
+     "driver: the allow and drop verdicts swapped in the rx response"),
+    ("stash-not-cleared", "tests/support/filter_mesh.h",
+     "\t\t_filter.clearContentVerdict();\n\t\treturn Mesh::onRecvPacket(pkt);",
+     "\t\treturn Mesh::onRecvPacket(pkt);",
+     "wiring: the content verdict is not cleared before a receive (a stale verdict can reach the next packet)"),
+    ("content-drop-ignored", "tests/support/filter_mesh.h",
+     "\t\t\tpacket->markDoNotRetransmit();",
+     "\t\t\t;",
+     "wiring: a content drop does not stop the packet; it reaches the forward hook"),
+    ("content-region-null", "tests/support/filter_mesh.h",
+     "\t\tif (observeContent(_filter.checkContent(packet, type, channel, data, len, k_uptime_get(),\n"
+     "\t\t\t\t\t\t\tfilterRegion(recv_pkt_region), air_ms)) == FILTER_ACT_DROP) {",
+     "\t\tif (observeContent(_filter.checkContent(packet, type, channel, data, len, k_uptime_get(),\n"
+     "\t\t\t\t\t\t\tNULL, air_ms)) == FILTER_ACT_DROP) {",
+     "wiring: content rules see no arrival region"),
+    ("window-off-by-one", "AdvertLimiter.cpp",
+     "now_min - _cache[idx].stamp_min >= window_min",
+     "now_min - _cache[idx].stamp_min > window_min",
+     "filter: the advert window lasts one minute longer"),
+    ("window-before-stock", "tests/support/filter_mesh.h",
+     "\t\tif (filterDropsPacket(packet)) return false;\n\t\tif (!stock_checks_pass) return false;",
+     "\t\tif (filterDropsPacket(packet)) return false;\n\t\t_filter.onForwardAllowed(packet, k_uptime_get());\n"
+     "\t\tif (!stock_checks_pass) return false;",
+     "wiring: an advert refused by the stock checks starts its origin window"),
+    ("throttle-boundary", "PacketFilter.cpp",
+     "now_ms - s.throttle_last_ms < (uint64_t)r.throttle * 1000u",
+     "now_ms - s.throttle_last_ms <= (uint64_t)r.throttle * 1000u",
+     "filter: the throttle window includes its end (the next pass comes 1 ms late)"),
+    ("save-deadline-first-edit", "tests/support/filter_mesh.h",
+     "\t\tif (_filter.takeEdited()) _filter_save_at = k_uptime_get() + FILTER_SAVE_DELAY_MS;\n\t\treturn true;",
+     "\t\tif (_filter.takeEdited() && _filter_save_at == 0) _filter_save_at = k_uptime_get() + FILTER_SAVE_DELAY_MS;\n"
+     "\t\treturn true;",
+     "wiring: the save deadline is armed by the first edit of a burst, not the latest"),
+    ("region-wildcard-null", "tests/support/filter_mesh.h",
+     'return r->isWildcard() ? "unscoped" : r->name;',
+     'return r->isWildcard() ? NULL : r->name;',
+     "wiring: the wildcard arrival region reaches the filter as no region"),
+    ("prob-roll", "PacketFilter.cpp",
+     "return (x % 100) < prob;",
+     "return (x % 100) <= prob;",
+     "filter: prob= decides one more percent of packets"),
+    ("cache-evicts-newest", "AdvertLimiter.cpp",
+     "_head = (_head + 1) % FILTER_ADVERT_CACHE_SIZE;",
+     "_head = (_head + FILTER_ADVERT_CACHE_SIZE - 1) % FILTER_ADVERT_CACHE_SIZE;",
+     "filter: a full advert cache evicts the wrong entry"),
+]
+
+
+def build_mutant(name, rel, old, new, workdir):
+    copy = pathlib.Path(workdir) / name / "filter"
+    shutil.copytree(FILTER, copy, ignore=shutil.ignore_patterns("__pycache__", "build*"))
+    path = copy / rel
+    text = path.read_text()
+    if old not in text:
+        raise RuntimeError("%s: text to mutate not found in %s" % (name, rel))
+    path.write_text(text.replace(old, new, 1))
+    build = pathlib.Path(workdir) / name / "build"
+    cmake = shutil.which("cmake")
+    cfg = [cmake, "-S", str(copy / "tests" / "differential"), "-B", str(build), "-DFILTER_NATIVE_REPO=%s" % REPO]
+    if shutil.which("ninja"):
+        cfg += ["-G", "Ninja"]
+    for cmd in (cfg, [cmake, "--build", str(build)]):
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError("%s: build failed:\n%s" % (name, r.stdout[-2000:] + r.stderr[-2000:]))
+    return str(build / "filter_native")
+
+
+def hunt(oracle, native, sessions, jobs, out, seed=1):
+    """Sessions until the first mismatch: (sessions run, commands run, seconds, signature, file, shrunk size)."""
+    t0 = time.time()
+    commands = 0
+    jobs_it = ((seed + i, oracle, native, None, out, None, True, fuzz.fuzzgen.DEFAULT_CAPACITY)
+               for i in range(sessions))
+    n = 0
+    with multiprocessing.Pool(jobs) as pool:
+        for res in pool.imap(fuzz.run_seed, jobs_it):
+            n += 1
+            commands += res["stats"]["commands"]
+            if "signature" in res:
+                pool.terminate()
+                return n, commands, time.time() - t0, res["signature"], res.get("file"), res.get("commands")
+    return n, commands, time.time() - t0, None, None, None
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--oracle", help="oracle executable (default: build it)")
+    ap.add_argument("--only", nargs="*", help="mutation names")
+    ap.add_argument("--sessions", type=int, default=2000, help="give up after this many sessions")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count())
+    ap.add_argument("--keep", action="store_true", help="keep the mutant copies")
+    args = ap.parse_args()
+    if args.oracle is None:
+        sys.path.insert(0, str(HERE.parent / "oracle"))
+        import build as obuild
+        args.oracle = str(obuild.build(quiet=True))
+    workdir = tempfile.mkdtemp(prefix="filter-mutants-")
+    missed = 0
+    try:
+        for name, rel, old, new, what in MUTATIONS:
+            if args.only and name not in args.only:
+                continue
+            exe = build_mutant(name, rel, old, new, workdir)
+            n, cmds, secs, sig, path, small = hunt(args.oracle, exe, args.sessions, args.jobs,
+                                                   str(pathlib.Path(workdir) / name / "out"))
+            if sig is None:
+                missed += 1
+                print("MISSED  %-26s after %d sessions (%d commands, %.1f s): %s" % (name, n, cmds, secs, what))
+            else:
+                print("caught  %-26s session %d, %d commands, %.1f s, as %s (shrunk to %s commands)\n"
+                      "        %s\n        %s" % (name, n, cmds, secs, sig, small, what, path))
+    finally:
+        if not args.keep:
+            shutil.rmtree(workdir, ignore_errors=True)
+    return 1 if missed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

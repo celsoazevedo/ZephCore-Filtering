@@ -1,0 +1,326 @@
+{
+  "schema_version": 1,
+  "profile": "quick",
+  "cases": [
+    {
+      "id": "FILT-CLI-001",
+      "name": "Reference: status line, on/off keep the rules, unknown subcommand prints usage",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-002",
+      "name": "Reference: type= names, every payload type, render order, a repeat replaces, any",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-003",
+      "name": "Reference: sender=/text=/chan= with only non-group types is refused and rolled back",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-004",
+      "name": "Reference: a repeated chan= or path= replaces the earlier value; chanhash= survives",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-005",
+      "name": "Reference: chan=#name provisions the derived key; a refused add removes it again",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-006",
+      "name": "Reference: route=, intervals, bare values, (*,*), path=, hsize= store what they say",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-007",
+      "name": "Reference: region= stores canonical names from the resolver; * means unscoped",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-008",
+      "name": "Reference: sender=/text= store the pattern; a quoted value keeps its spaces and get quotes it",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-009",
+      "name": "Reference: action=forward stores 2, logonly is refused, list and get say forward",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-010",
+      "name": "Reference: every malformed add value is refused with its message and leaves no rule",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-011",
+      "name": "Reference: throttle= is shown with pass= in get, persisted, and range-checked",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-012",
+      "name": "Reference: prob= is range-checked, shown only when set, and persisted",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-013",
+      "name": "Reference: a rule with every predicate: get stops at the reply bound, list cuts at a field",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-014",
+      "name": "Reference: pattern length limits, alternation accepted and shown verbatim, structure refused",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-015",
+      "name": "Reference: empty path segments, long commands and tokens, a full rule list",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-016",
+      "name": "Reference: rule indexes refuse non-digits, signs, hex and out-of-range values",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-017",
+      "name": "Reference: get, enable, disable, del, clear",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-018",
+      "name": "Reference: list lines carry no counters; stats carries the totals and hits",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-019",
+      "name": "Reference: a long rule list pages with a ... line and every rule is shown once",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-020",
+      "name": "Reference: chan add: usage, bare '#', keys, duplicates, long names; a refused key stores nothing",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-021",
+      "name": "Reference: channel names refuse , = \" and control characters; a quoted name with a space round-trips",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-022",
+      "name": "Reference: chan add says when a second distinct key shares an on-air hash; aliases do not count",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-023",
+      "name": "Reference: a full channel store refuses chan add and an auto-provisioning chan=",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-024",
+      "name": "Reference: chan del remaps rule masks, also at the top of a full store",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-025",
+      "name": "Reference: chan list format, bounded reply, continuation with next=N, short stores unchanged",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-026",
+      "name": "Reference: a chan= list can name every stored channel; empty and unknown names are refused",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-027",
+      "name": "Reference: ratelimit show/advert/clear; clear empties the cache, not the counters",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-028",
+      "name": "Reference: stats reset zeroes counters and keeps the advert history and throttle windows",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-029",
+      "name": "Reference: saved airtime in stats (seconds and rounded percent) and per rule in get",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-030",
+      "name": "Reference: a trailing token is refused with the form's usage line before anything changes",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-031",
+      "name": "Reference: an over-long command and unbalanced quotes are refused whole",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-032",
+      "name": "Reference: move puts a rule at the target index with its hits; same or missing indexes are refused",
+      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-040",
+      "name": "FILTER.md: every command of the command reference and every example, with the reference's replies",
+      "source": "zephcore/filter/tests/unit/cli_commands_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-041",
+      "name": "Every reply text the CLI has, errors included, and which error wins when several apply",
+      "source": "zephcore/filter/tests/unit/cli_commands_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-042",
+      "name": "Listing: channel and rule pages, continuation indexes, field cuts, exact reply bounds",
+      "source": "zephcore/filter/tests/unit/cli_commands_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-043",
+      "name": "Limits and number forms: command length, patterns, regions, paths, intervals, SNR rounding",
+      "source": "zephcore/filter/tests/unit/cli_commands_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-044",
+      "name": "Edit marks after every command class, and the saved bytes after repeated keys",
+      "source": "zephcore/filter/tests/unit/cli_commands_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-045",
+      "name": "SNR endpoints print as the reference's \"%.2f\" of qdb / 4 for every int16 value",
+      "source": "zephcore/filter/tests/unit/cli_commands_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-046",
+      "name": "Decimal values and rule indexes parse exactly as the reference's strtol() checks",
+      "source": "zephcore/filter/tests/unit/cli_commands_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-047",
+      "name": "snr= endpoints: every finite input the reference defines gives its quarter-dB value or refusal",
+      "source": "zephcore/filter/tests/unit/cli_commands_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-048",
+      "name": "Deliberate difference: snr= refuses NaN, infinities and |dB * 4| >= 2^31",
+      "source": "zephcore/filter/tests/unit/cli_commands_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-049",
+      "name": "Round trip: a get body fed back to add (action as action=) gives a byte-identical rule",
+      "source": "zephcore/filter/tests/unit/cli_commands_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-050",
+      "name": "region=: keywords never reach the resolver; each other element is passed as typed, in order",
+      "source": "zephcore/filter/tests/unit/cli_commands_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-060",
+      "name": "Arbitrary bytes, NULs inside the buffer: bounded replies, bytes after a NUL ignored, valid state",
+      "source": "zephcore/filter/tests/unit/cli_safety_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-061",
+      "name": "Long lines: 185 bytes or more are refused whole; quotes are counted over the whole line",
+      "source": "zephcore/filter/tests/unit/cli_safety_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-063",
+      "name": "A reply ends within 157 bytes, NUL included: guard bytes after a 157-byte buffer stay untouched",
+      "source": "zephcore/filter/tests/unit/cli_safety_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-101",
+      "name": "hsize= takes a value of up to 11 characters",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-102",
+      "name": "A run of spaces separates tokens like one space",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-103",
+      "name": "Numbers beyond 64 bits are out of range, never wrapped into it",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-104",
+      "name": "An interval needs its closing bracket, and each endpoint is at most 23 characters",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-105",
+      "name": "type= takes a list of up to 79 characters",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-106",
+      "name": "region= stores a list of up to 31 characters: both sides of the bound",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-107",
+      "name": "type=data with chan=, sender= or text= is group traffic and is accepted",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-108",
+      "name": "chan= is quoted exactly when a named channel holds a space, channel 0 included",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-109",
+      "name": "One-character text=, sender= and region= values are shown",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-110",
+      "name": "chan add notes another key on the hash: channel 0 counts, an alias of it does not, nor an empty slot",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-111",
+      "name": "chan del and chan add of an empty name",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-112",
+      "name": "With the channel store full a missing plain name is unknown, a missing '#' name is full",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-113",
+      "name": "A chan= field longer than the reply is cut before it, in get and in list",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-114",
+      "name": "filter stats: no evaluated airtime shows 0 %, and the percentage rounds half up",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-115",
+      "name": "list pages: every cut point and continuation of a three-rule list, as the reference",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-116",
+      "name": "chan list pages: every page break and continuation index, as the reference",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-117",
+      "name": "chan list keeps an entry that leaves exactly one byte more than the continuation room",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-118",
+      "name": "The status line shows cache 0 while the advert window is 0, ratelimit the real count",
+      "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    }
+  ]
+}

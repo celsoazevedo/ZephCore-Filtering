@@ -1,0 +1,416 @@
+{
+  "schema_version": 1,
+  "profile": "quick",
+  "cases": [
+    {
+      "id": "FILT-CORE-001",
+      "name": "Rule record: every field at the reference's offset, little-endian, padding zero",
+      "source": "zephcore/filter/tests/unit/core_codec_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-002",
+      "name": "Channel record and file header offsets",
+      "source": "zephcore/filter/tests/unit/core_codec_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-003",
+      "name": "CRC-16/CCITT-FALSE check value",
+      "source": "zephcore/filter/tests/unit/core_codec_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-004",
+      "name": "Golden G1: a default rule decodes, encodes and digests as the reference's",
+      "source": "zephcore/filter/tests/unit/core_codec_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-005",
+      "name": "Golden G2: every rule field at its extremes, a full channel store, stale string bytes",
+      "source": "zephcore/filter/tests/unit/core_codec_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-006",
+      "name": "Golden G3: inverted exclusive intervals load and save (deliberate difference)",
+      "source": "zephcore/filter/tests/unit/core_codec_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-007",
+      "name": "The decoder refuses every record a v7 writer never produces",
+      "source": "zephcore/filter/tests/unit/core_codec_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-008",
+      "name": "The channel decoder refuses empty or unterminated names and bad key lengths",
+      "source": "zephcore/filter/tests/unit/core_codec_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-009",
+      "name": "Digest covers payload bytes 1..187: not enabled, not padding, every field else",
+      "source": "zephcore/filter/tests/unit/core_codec_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-010",
+      "name": "filterRuleValid: the reference's validRule() boundaries",
+      "source": "zephcore/filter/tests/unit/core_codec_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-020",
+      "name": "No rules, filter off, the empty rule, disabled rules, forward and first match",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-021",
+      "name": "type= across all sixteen payload types, route= flood/direct/transport",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-022",
+      "name": "Interval forms at their boundaries: hops (flood only), len, signed SNR in quarter dB",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-023",
+      "name": "hsize= mask over hash sizes 1..4, chanhash= on group payloads only",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-024",
+      "name": "path=: anchors, chains, windows, 1- to 3-byte hashes, flood only",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-025",
+      "name": "region=: exact names, lists, unscoped, no region on direct or unknown codes",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-026",
+      "name": "Rules with chan=/sender=/text= are skipped by checkPacket and decided by checkContent",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-027",
+      "name": "sender=/text= see the parsed group text: separator, NUL padding, missing fields, long names",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-028",
+      "name": "chan= is proven by the decrypting key; packet predicates still apply; GRP_DATA has no sender/text",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-029",
+      "name": "Alternation, first match against overlapping rules, a budget abort fails open and counts once",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-030",
+      "name": "Verdict stash: same packet only, content-hash guard, consumed once, any verdict",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-031",
+      "name": "Every config change drops the stash; counters, cache and save do not",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-032",
+      "name": "One ordered list across both phases: forward is terminal, packet rules pre-empt content rules",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-033",
+      "name": "addRule defaults and capacity, delete and move shift rules with their counters",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-034",
+      "name": "Airtime: drops bill saved, every scanned packet bills evaluated exactly once",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-035",
+      "name": "prob=: 100 always decides, the roll is stable per packet, fails fall through, content rolls once",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-036",
+      "name": "prob= decides exactly the packets the reference decides (golden verdicts)",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-037",
+      "name": "throttle=: free first pass, one pass per window, drops do not extend it, per-rule budgets",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-038",
+      "name": "throttle= with prob=: the roll runs first, a failed roll never touches the budget",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-039",
+      "name": "throttle= on the 64-bit clock: across 2^32 ms, long idles, both phases share one window",
+      "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-050",
+      "name": "A relayed origin is refused within the window, allowed after it, and restarts it",
+      "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-051",
+      "name": "Only a relayed flood advert starts a window: a check, a rule drop or a refused relay does not",
+      "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-052",
+      "name": "The cache evicts its oldest entry when full, clears without touching counters, and is off at 0 h",
+      "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-053",
+      "name": "AdvertLimiter on its own: key offsets, minute stamps, reset, a clock that steps back",
+      "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-060",
+      "name": "A fresh node stores Public with its well-known key; the empty state stores nothing",
+      "source": "zephcore/filter/tests/unit/core_channels_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-061",
+      "name": "'#name' derives sha256(name)[0..15]; explicit keys are 32 or 64 hex digits; hash = sha256(key)[0]",
+      "source": "zephcore/filter/tests/unit/core_channels_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-062",
+      "name": "addChannel refuses full, empty, long, duplicate and unrepresentable names, changing nothing",
+      "source": "zephcore/filter/tests/unit/core_channels_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-063",
+      "name": "Deleting a channel remaps every rule's mask; an emptied chan= matches nothing",
+      "source": "zephcore/filter/tests/unit/core_channels_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-064",
+      "name": "A chan= list can name every stored channel; masks index the store",
+      "source": "zephcore/filter/tests/unit/core_channels_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-065",
+      "name": "searchChannelsByHash: keys on the hash, aliases offered once, capacity, nothing while off",
+      "source": "zephcore/filter/tests/unit/core_channels_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-070",
+      "name": "Save then load keeps every setting; counters and rate state are RAM only",
+      "source": "zephcore/filter/tests/unit/core_persist_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-071",
+      "name": "A configuration at capacity, every field varied, round-trips byte for byte",
+      "source": "zephcore/filter/tests/unit/core_persist_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-072",
+      "name": "Header damage, an unknown version and a missing file each leave a defined state",
+      "source": "zephcore/filter/tests/unit/core_persist_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-073",
+      "name": "A bad rule record ends the rule list, later records are consumed, masks are confined",
+      "source": "zephcore/filter/tests/unit/core_persist_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-074",
+      "name": "Inverted exclusive intervals the CLI stores survive save and load (deliberate difference)",
+      "source": "zephcore/filter/tests/unit/core_persist_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-075",
+      "name": "A file with more rules or channels than this build holds loads the prefix that fits",
+      "source": "zephcore/filter/tests/unit/core_persist_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-076",
+      "name": "Golden: a file cut at every length loads to the reference's state",
+      "source": "zephcore/filter/tests/unit/core_persist_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-077",
+      "name": "Golden: a single corrupted byte at every offset loads to the reference's state",
+      "source": "zephcore/filter/tests/unit/core_persist_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-078",
+      "name": "A writer that fails at any offset makes save() fail; save() never touches the dirty state",
+      "source": "zephcore/filter/tests/unit/core_persist_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-079",
+      "name": "Edits mark the config dirty exactly where the reference calls markDirty()",
+      "source": "zephcore/filter/tests/unit/core_persist_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-090",
+      "name": "Property: with no rules every packet is allowed and nothing is counted but airtime",
+      "source": "zephcore/filter/tests/unit/core_property_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-091",
+      "name": "Property: a disabled filter allows everything, offers no channels and counts nothing",
+      "source": "zephcore/filter/tests/unit/core_property_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-092",
+      "name": "Property: save then load preserves every verdict and counter over a packet sequence",
+      "source": "zephcore/filter/tests/unit/core_property_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-093",
+      "name": "Property: searchChannelsByHash offers each distinct stored key with the hash once, in store order",
+      "source": "zephcore/filter/tests/unit/core_property_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-094",
+      "name": "Property: any byte string loads to a valid state that saves and reloads unchanged",
+      "source": "zephcore/filter/tests/unit/core_property_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-101",
+      "name": "Group text: parsing stops at the first NUL, the bare-colon fallback takes the first colon, the ': ' search spans the body",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-102",
+      "name": "Group text: trailing spaces and tabs end the sender, leading space/tab/CR/LF is dropped from the text",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-103",
+      "name": "GRP_DATA has no sender or text even when its plaintext reads like a group text",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-104",
+      "name": "A one-character sender= or text= pattern is a predicate like any other",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-105",
+      "name": "A pattern that does not match is not a budget abort",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-106",
+      "name": "path=: a chain longer than the path never matches at either anchor, and no window reads outside the path",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-107",
+      "name": "Half-open len= and snr= intervals keep their exclusive end",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-108",
+      "name": "A one-character region list is a predicate like any other; names are case-sensitive",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-109",
+      "name": "chanhash= judges a group payload of a single byte",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-110",
+      "name": "A throttle pass decided in checkContent is stashed: checkPacket does not evaluate the rule again",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-111",
+      "name": "throttle= measures elapsed time in 64 bits",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-112",
+      "name": "hops= counts path hashes, not path bytes",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-113",
+      "name": "The advert limiter judges flood adverts only, transport flood included; off/on keeps its cache",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-114",
+      "name": "The advert cache remembers the last N origins relayed: after N+33 relays exactly the first 33 are forgotten",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-115",
+      "name": "The advert window ends exactly hours x 60 minutes after the relay",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-116",
+      "name": "Rules that move down on delete keep their throttle window and airtime",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-117",
+      "name": "Deleting from a full rule list leaves the other rules and the channels intact",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-118",
+      "name": "Deleting a channel with a full rule list remaps the last rule and corrupts nothing",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-119",
+      "name": "Deleting one of the top two channels of a full store remaps every mask",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-120",
+      "name": "A rule mask naming channel 31 is confined when 31 channels are adopted",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-121",
+      "name": "A rule record whose path entry length is 0 or above 4 is refused",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-122",
+      "name": "resetFresh() after edits leaves exactly a first boot's state",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-123",
+      "name": "addChannel refuses a 48-digit key, a '#' value over 15 bytes and a '#' value that is no valid name",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-124",
+      "name": "save() fails when the header, a rule record or a channel record cannot be written",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-125",
+      "name": "checkContent with no rules answers ALLOW",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-126",
+      "name": "An unknown interval flag bit is refused in every interval, also when two intervals carry it",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-127",
+      "name": "A file cut among its rules loads the whole records before the cut and reports Salvaged, with no channel announced too",
+      "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    }
+  ]
+}

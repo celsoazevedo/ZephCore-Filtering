@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "FILT-VECTORS-001",
+      "name": "Recorded session: status line, on/off, usage and protocol framing",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-002",
+      "name": "Recorded session: every filter add condition, accepted and refused, as list/get print it",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-003",
+      "name": "Recorded session: packet-level conditions on matching and non-matching packets",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-004",
+      "name": "Recorded session: chan=, sender= and text= on really encrypted group traffic",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-005",
+      "name": "Recorded session: shadow mode, hit counters and airtime figures",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-006",
+      "name": "Recorded session: the advert limiter across its window and the stock checks",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-007",
+      "name": "Recorded session: throttle= boundaries and prob= rolls",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-008",
+      "name": "Recorded session: channel store, shared tags, the 4-key limit, deletion and paging",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-009",
+      "name": "Recorded session: filter list pages and cut rule lines",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-010",
+      "name": "Recorded session: lazy save, reboots, first boot, wipe and cfg rm",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-011",
+      "name": "Recorded session: loading damaged and hand-made config files",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-012",
+      "name": "Recorded session: each documented difference, with the reference's and ours' answers",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-013",
+      "name": "Recorded session: what the mesh core lets reach the filter",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-014",
+      "name": "Every fuzz-found session in sessions/found/ replays",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-015",
+      "name": "Every curated session file is replayed by one of the cases above",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-016",
+      "name": "The replayer fails on a wrong recorded response, a wrong '!' line and a bad file",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-017",
+      "name": "Every session recorded at 8/8/64 in sessions/cap-8x8x64/ replays in a build of that capacity",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    }
+  ]
+}

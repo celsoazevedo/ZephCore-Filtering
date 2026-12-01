@@ -33,7 +33,7 @@ list(APPEND BOARD_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 # Service advertises (CONFIG_BT_DIS_FW_REV_STR, generated from it below), what the
 # GitHub release is tagged/named, and what the Mesh America catalog uses as its
 # version key. The release workflow reads this line directly — keep its form.
-set(ZEPHCORE_FIRMWARE_VERSION "1.18.2-zephcore")
+set(ZEPHCORE_FIRMWARE_VERSION "1.18.2-zephcore-f1")
 
 # ========== Helpers ==========
 # Append FILE to the overlay list once, keeping its FIRST position. Position is
@@ -596,6 +596,7 @@ if(CONFIG_ZEPHCORE_ROLE_REPEATER OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
     elseif(CONFIG_ZEPHCORE_REPEATER_UPLINK)
       message(WARNING "ZephCore repeater uplink requested, but MQTT is disabled in this configuration. Build will exclude uplink runtime.")
     endif()
+    add_subdirectory(filter)
     target_compile_definitions(app PRIVATE ZEPHCORE_REPEATER=1)
   else()
     target_compile_definitions(app PRIVATE ZEPHCORE_ROOM_SERVER=1)

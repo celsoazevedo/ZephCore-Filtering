@@ -1,0 +1,182 @@
+# chan=, sender= and text= on really encrypted group traffic
+# (FILTER.md: Channels, senders, and message text; Writing sender/text patterns).
+#! capacity 32 32 512
+
+# Public is stored on a fresh node: its traffic is decrypted (cand=1 dec=1) even with no rule.
+# Public, Alice: hello
+> rx hex=15001147019d386f021e8c2157002b6ac3b761c08ca10f37a224f5064d772354633c4c1f22 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli add sender=^Alice$
+< ok OK - rule 0 added
+# Alice: dropped by content (never reaches the hook)
+> rx hex=150011291a9d386f021e8c2157002b6ac3b761c08c5137e5c307f366ad713e36f60ca29221 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+# Bob: allowed
+> rx hex=150011c53ff09f0df42461f4844923011bec1286b50b0aeaa0b545629a2c2ae32c79ffa00b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+# Alice2: anchored pattern does not match
+> rx hex=1500111d6b308964d944115772a4556ae195d1eb04 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+
+# A #name channel is added by naming it; chan= is proven by decryption.
+> cli add chan=#defer
+< ok OK - rule 1 added
+> cli chan list
+< ok 0:Public:11 1:#defer:90
+# #defer: dropped
+> rx hex=150090ecea0cd10804a40692e56a64b83f79673f9e snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+# Public: allowed
+> rx hex=1500116e6e78b1f10066af0b3c659f19a7b09d3536 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+# an unknown channel: no candidate key, a later packet-level rule could still decide
+> rx hex=150015abcfa312d6ac6c58144113214abbf0c2746c snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# chan and sender in one rule: both must match.
+> cli add chan=#defer sender=^Alice$
+< ok OK - rule 0 added
+# Alice on #defer: dropped
+> rx hex=1500901a688f3d77cabfa932cdfcb41cb788d3216a snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+# Bob on #defer: allowed
+> rx hex=15009077493a7d1cb633bf9bc055cf5f675093e777 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+# Alice on Public: allowed
+> rx hex=150011d8559d57fb5a44debb4bda192a91b77ed233 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# The sender ends at the first ': ', else the first ':'; no ':' means no sender at all.
+> cli add sender=^DF\\)EQ4X:$
+< ok OK - rule 0 added
+> cli add text="^note: hi$" action=forward
+< ok OK - rule 1 added
+> cli add sender=^Alice$ text=^hi$
+< ok OK - rule 2 added
+> cli add sender=^$
+< ok OK - rule 3 added
+# 'DF)EQ4X:: hello': sender DF)EQ4X:
+> rx hex=1500112d39ed1b0e1ce78e60cd230f10567995b5014c912a1c25a0eb5694f80c1b18fd491c snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+# 'Alice: note: hi': text 'note: hi'
+> rx hex=15001124107a0c45570068a715eff718cdc841165f26a6e333d7aa9ce135d0a4631ebb3eed snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=forward content=forward cand=1 dec=1
+# 'Alice:hi': no ': ', split at ':'
+> rx hex=150011979ccd62df037a15c81e6130f7eadd120f81 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+# no ':' at all: sender=^$ cannot match
+> rx hex=150011a588b3424cc030470987f12ee815634b4fb7 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli stats
+< ok lim:0 abort:0 air:0s:0%; hits: 0:1 1:1 2:1 3:0
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# Quoted text with spaces, alternation, classes; matching is byte-wise and case-sensitive.
+> cli add text="^RX in place"
+< ok OK - rule 0 added
+> cli add text=^ID:\\s*\\d\\d\\d$
+< ok OK - rule 1 added
+> cli add sender=^Bot[0-9]+$ action=forward
+< ok OK - rule 2 added
+> cli add sender=^Alice$|^Bob$
+< ok OK - rule 3 added
+> cli add sender=^........$
+< ok OK - rule 4 added
+# x: RX in place now
+> rx hex=150011636ee938fc13968c1d4248a8ee64075f3ddbbbde57d433c6b350903e6ce00f972416 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+# x: ID:123
+> rx hex=150011d65f57a56c95e4585c97146ed35100d98b6c snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+# x: ID: 042
+> rx hex=1500119a3dd044fc9053f5b7ca7366ac73eb28dc83 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+# x: ID:12
+> rx hex=15001198a90fedfa16424954d96e77240df9dbedf7 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+# Bot42: a
+> rx hex=1500113077ff2bf0fe4a0a1bfb9a187d3632fa1a5e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=forward content=forward cand=1 dec=1
+# Bot: a
+> rx hex=1500113d976f986875181d07de01b4aaa29dd0a7ee snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+# Bob: a
+> rx hex=150011d06724f48a18b4ff8a91b213986289ac4abf snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+# bob: a
+> rx hex=150011330ca042eaa17dd7fe75a3408fca1114895b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+# P/M\xa3<$\xa3H: a
+> rx hex=150011e127b02aaf44394fe3388b7cb7ded962064686d051df8b9dda52406eb1cb03c51ab7 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+# ABCDEFGH: a
+> rx hex=150011cc7205f3376ce17e7a42e5c44415395c7dc8 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli stats
+< ok lim:0 abort:0 air:0s:0%; hits: 0:1 1:2 2:1 3:1 4:1
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# A pattern that runs out of steps gives up: no match, the aborted counter grows.
+> cli add text=a*a*a*a*a*a*b
+< ok OK - rule 0 added
+> cli add type=txt action=forward
+< ok OK - rule 1 added
+# budget abort: rule 0 fails open, rule 1 forwards
+> rx hex=1500117b5cd1350e4a7114dfcbeaf6e87d0e3620f48ef079744355a2a2302332a351fd0c0e8ef079744355a2a2302332a351fd0c0e8ef079744355a2a2302332a351fd0c0ef03e49297a96f0038cd7f734714e13f1 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=forward content=forward cand=1 dec=1
+> cli 
+< ok on; rules 2/32; chans 2/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 1
+> cli stats
+< ok lim:0 abort:1 air:0s:0%; hits: 0:0 1:1
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# Group data: chan= alone matches it, sender=/text= never do.
+> cli add chan=Public type=data
+< ok OK - rule 0 added
+> cli add sender=. type=data
+< ok OK - rule 1 added
+# group data on Public: rule 0 drops
+> rx hex=19001148d82d8ef99d6ba09053545cc0bd90e6428e snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli del 0
+< ok OK - rule 0 deleted
+# rule 1 cannot match group data
+> rx hex=19001148d82d8ef99d6ba09053545cc0bd90e6428e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# A group packet on a direct route is never decrypted; content rules cannot match it.
+> cli add sender=Alice
+< ok OK - rule 0 added
+> cli add type=txt route=direct
+< ok OK - rule 1 added
+# direct with a path: no decrypt step; rule 1 (packet-level) drops
+> rx hex=1602ee2211d8559d57fb5a44debb4bda192a91b77ed233 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# direct with no path: decrypted (and dropped by content), never relayed
+> rx hex=160011d8559d57fb5a44debb4bda192a91b77ed233 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+
+# A wrong key with the right tag, a damaged MAC, a ciphertext that is not block-aligned.
+# tag 11, another key: candidate tried, no decrypt
+> rx hex=15001107936670410967db14f8c8d6fd1bc14499de snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=1 dec=0
+# MAC damaged
+> rx hex=150011d9559d57fb5a44debb4bda192a91b77ed233 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=1 dec=0
+# one byte short
+> rx hex=150011d8559d57fb5a44debb4bda192a91b77ed2 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=1 dec=0
+# 3 bytes: too short for the decrypt step
+> rx hex=150011d855 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=1 saved=0 eval=0 rules=2 chans=2 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender=Alice text= region= prob=0 thr=0 hits=1 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0020 route=2 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=1 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=#defer secret=d574acbf260d09788950e224db44190500000000000000000000000000000000 slen=16 hash=90

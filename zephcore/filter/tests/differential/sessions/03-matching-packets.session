@@ -1,0 +1,199 @@
+# Packet-level conditions with packets that match and packets that do not
+# (FILTER.md: How rules work, Examples for every condition). Plain payloads; only the first
+# matching enabled rule decides, a forward rule is terminal too.
+#! capacity 32 32 512
+> region TestNorth
+< ok
+> region TestSouth
+< ok
+
+# type + route: an advert rule drops adverts only; route=direct only direct packets.
+> cli add type=advert
+< ok OK - rule 0 added
+# flood advert, 2 hops: dropped
+> rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# group text with no usable key: allowed
+> rx hex=1502102000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> cli clear
+< ok OK - rules cleared (chans kept)
+> cli add route=direct
+< ok OK - rule 0 added
+# flood: allowed
+> rx hex=150000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+# direct TXT_MSG naming this node as next hop: dropped
+> rx hex=0a02ee4200000000000000000000 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# direct TXT_MSG for another next hop: the hook never runs
+> rx hex=0a02414200000000000000000000 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# hops counts flood path entries; direct packets never match, even hops=[0,*].
+> cli add hops=3
+< ok OK - rule 0 added
+> cli add hops=[2,4]
+< ok OK - rule 1 added
+# flood REQ, 0 hops
+> rx hex=010000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# flood REQ, 1 hops
+> rx hex=01011000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# flood REQ, 2 hops
+> rx hex=0102102000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# flood REQ, 3 hops
+> rx hex=010310203000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# flood REQ, 4 hops
+> rx hex=01041020304000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# flood REQ, 5 hops
+> rx hex=0105102030405000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli add hops=[0,*]
+< ok OK - rule 2 added
+# direct REQ: no hop rule
+> rx hex=0201ee00000000000000000000 snr=0 region=none air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli stats
+< ok lim:0 abort:0 air:0s:0%; hits: 0:1 1:2 2:0
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# len is the payload length; snr in quarter-dB steps at this repeater.
+> cli add len=[180,*]
+< ok OK - rule 0 added
+> cli add type=req snr=[*,-8.5]
+< ok OK - rule 1 added
+# 179-byte PATH payload: allowed
+> rx hex=21000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# 180 bytes: dropped by rule 0
+> rx hex=2100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# REQ at -8.5 dB: dropped by rule 1
+> rx hex=010000000000000000000000 snr=-34 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# REQ at -8.25 dB: allowed
+> rx hex=010000000000000000000000 snr=-33 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# REQ at -32 dB: dropped
+> rx hex=010000000000000000000000 snr=-128 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# path: for 10>A1>B2>30, A1>B2 matches; ^A1>B2 and A1>B2$ do not; A1>30 never.
+> cli add path=A1>B2 action=forward
+< ok OK - rule 0 added
+> cli add path=^A1>B2
+< ok OK - rule 1 added
+> cli add path=A1>B2$
+< ok OK - rule 2 added
+> cli add path=A1>30
+< ok OK - rule 3 added
+> cli add path=^10>A1>B2>30$
+< ok OK - rule 4 added
+# flood ACK via 10>A1>B2>30: rule 0 (forward)
+> rx hex=0d0410a1b23000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=forward content=- cand=- dec=-
+> cli disable 0
+< ok OK - rule 0 disabled
+# rule 0 disabled: rules 1..3 miss, rule 4 drops
+> rx hex=0d0410a1b23000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# A1>B2: rule 1 drops (^A1>B2)
+> rx hex=0d02a1b200000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# direct: path= never matches; a direct ACK is answered, not relayed
+> rx hex=0e03eea1b200000000 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=1 check=allow content=- cand=- dec=-
+> cli stats
+< ok lim:0 abort:0 air:0s:0%; hits: 0:1 1:1 2:0 3:0 4:1
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# Entries compare min(entry, hash size) bytes; hsize names the packet's hash size.
+> cli add path=A1B2C3 hsize=3
+< ok OK - rule 0 added
+> cli add path=A1B2 hsize=1
+< ok OK - rule 1 added
+# 3-byte A1B2C3
+> rx hex=0d81a1b2c300000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# 3-byte A1B2C4
+> rx hex=0d81a1b2c400000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# 1-byte A1: rule 1 (one byte compared)
+> rx hex=0d01a100000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# 2-byte A1B2: no hsize
+> rx hex=0d41a1b200000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# chanhash: the on-air tag of group traffic, no key needed.
+> cli add chanhash=7A
+< ok OK - rule 0 added
+# group data tagged 7A: dropped
+> rx hex=19007a0000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=0 dec=0
+# tagged 7B: allowed
+> rx hex=15007b0000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+# a REQ starting 7A is not group traffic
+> rx hex=01007a0000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# region: the arrival region; unscoped is the wildcard; direct packets have none.
+> cli add region=TestNorth
+< ok OK - rule 0 added
+> cli add region=unscoped action=forward
+< ok OK - rule 1 added
+# arrived in TestNorth: dropped
+> rx hex=010000000000000000000000 snr=0 region=TestNorth air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# TestSouth: allowed
+> rx hex=010000000000000000000000 snr=0 region=TestSouth air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# unscoped: forward rule
+> rx hex=010000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=forward content=- cand=- dec=-
+# no region (wildcard denies flooding): not relayed
+> rx hex=010000000000000000000000 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+# transport flood in TestNorth
+> rx hex=00341200000000000000000000000000 snr=0 region=TestNorth air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> cli stats
+< ok lim:0 abort:0 air:0s:0%; hits: 0:2 1:1
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# First match wins; a forward rule stops the list and still counts.
+> cli add type=advert action=forward
+< ok OK - rule 0 added
+> cli add type=advert action=drop
+< ok OK - rule 1 added
+# forwarded by rule 0; rule 1 never runs
+> rx hex=1102102000000000000000000900000000000800000000000700000000000600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=forward content=- cand=- dec=-
+> cli stats
+< ok lim:0 abort:0 air:0s:0%; hits: 0:1 1:0
+> cli off
+< ok OK - filter off
+# filter off: nothing is evaluated
+> rx hex=1102102000000000000000000900000000000800000000000700000000000600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli on
+< ok OK - filter on
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=2 chans=1 rule=0 en=1 act=forward type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=1 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11

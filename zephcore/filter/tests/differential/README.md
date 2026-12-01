@@ -1,0 +1,183 @@
+# Differential testing against the reference
+
+The strongest test of the port: ZephCore's filter, attached to ZephCore's mesh core exactly as the
+repeater attaches it, fed the same protocol sessions as the reference filter on the reference's mesh core
+(`../oracle/`), response by response. Every difference is either named below or a bug.
+
+| File | What it is |
+|---|---|
+| `native_driver.h` | the protocol driver (`../oracle/PROTOCOL.md`) around `../support/filter_mesh.h`; header-only, shared by the program and the replayer |
+| `native_main.cpp` | `filter_native`: the driver on stdin/stdout, with the real `helpers/RegionMap.cpp` |
+| `native_identity.h` | the `mesh::Identity` members the core links against: signatures verify, the shared secret is zero (PROTOCOL.md section 7) |
+| `host/` | the slice of Zephyr's fs API `RegionMap.cpp` compiles against, and inert `ZephyrFS` members |
+| `CMakeLists.txt`, `build.py` | builds `filter_native` into `build-filter-tests/native/` (`native-san/` with `--sanitize`) |
+| `fuzz.py` | the fuzzer, and the record/replay tools |
+| `fuzzgen.py`, `fuzzcmp.py`, `cfgcodec.py`, `sessions.py` | session generator, comparator, config-file codec, session-file format |
+| `mutate.py` | self-test: builds the driver from a copy of `zephcore/filter` with one defect and checks the fuzzer finds it |
+| `sessions/*.session` | curated sessions walking the reference's user guide, with the oracle's responses; the files are the record (a new one is written by hand, `>` lines and comments, and `fuzz.py record FILE` adds the responses) |
+| `sessions/found/*.session` | sessions kept from fuzzing, listed below |
+| `sessions/cap-8x8x64/*.session` | sessions recorded from the reference built with 8 rules, 8 channels, 64 advert origins |
+
+`../unit/vectors_sessions_tests.cpp` (area `vectors`) replays every recorded session in-process with the
+normal unit tests: no network, no reference checkout.
+
+**Capacities.** A recording holds the reference's answers at the capacities it was built with (`filter`'s
+status line, `rule list full`, the store and cache sizes, how a file announcing more records loads), so each
+session file names them on a `#! capacity R C O` line. A `vectors` case replays a file only in a build of
+the same capacities (`run.py run --capacity ...`); in any other build it checks that the file parses and
+writes a `note:` on stderr saying why replay does not apply. Every catalogued case therefore runs, and does
+something true, at every capacity: the sessions in `sessions/` and `sessions/found/` replay at 32/32/512,
+those in `sessions/cap-8x8x64/` at 8/8/64 (FILT-VECTORS-017).
+
+## Commands
+
+From the repository root, with CMake and Ninja on `PATH`. The oracle is built from a reference checkout at
+the pin: `FILTER_ORACLE_SRC=<checkout>`, or else a clone `fetch.py` keeps in `build-filter-tests/oracle-src/`
+(network needed the first time; see `../oracle/README.md`).
+
+```sh
+python3 zephcore/filter/tests/differential/build.py [--sanitize] [--capacity SIZE]   # prints .../filter_native
+python3 zephcore/filter/tests/oracle/build.py [--sanitize] [--capacity SIZE]         # prints .../filter_oracle
+
+python3 zephcore/filter/tests/differential/fuzz.py run --seconds 600              # all cores
+python3 zephcore/filter/tests/differential/fuzz.py run --sessions 5000 --seed 7
+python3 zephcore/filter/tests/differential/fuzz.py --sanitize run --seconds 300   # ASan+UBSan builds of both
+python3 zephcore/filter/tests/differential/fuzz.py --capacity small run --seconds 300   # both at 8/8/64
+python3 zephcore/filter/tests/differential/fuzz.py one 1234 --trace               # one session, shrunk on a mismatch
+python3 zephcore/filter/tests/differential/fuzz.py keep 1234 --name what-it-shows # keep it under sessions/found/
+python3 zephcore/filter/tests/differential/fuzz.py replay --all [--with-oracle]   # replay against the native driver
+python3 zephcore/filter/tests/differential/fuzz.py selfcheck                      # ../oracle/selfcheck.py on ours; exit 0 when
+                                                                                   # its one failure is backup_repair (PARITY #1)
+python3 zephcore/filter/tests/differential/mutate.py                             # the fuzzer's self-test
+```
+
+`--capacity` is `default` (32,32,512), `small` (8,8,64) or `RULES,CHANNELS,ORIGINS` within the Kconfig
+ranges (2..32, 2..32, 1..4096); it builds both drivers alike (the reference through its `-DFILTER_MAX_*`
+flags, ours through the `CONFIG_ZEPHCORE_FILTER_*` values Kconfig sets) into directories named with it, and
+the generator sizes bursts and files to it. Each driver
+reports its capacities on stderr and every session checks they agree. `--oracle EXE` and `--native EXE` skip
+the builds. A mismatch is shrunk (delta debugging over the
+generator's blocks) to a minimal session that mismatches the same way and written to
+`build-filter-tests/fuzz/` as a session file; add it to `sessions/found/` once understood. `run` prints a
+summary: sessions, commands, packets, every verdict and decrypt outcome, the native side's tally (fresh,
+loaded, salvaged and damaged boots, limiter drops, regex aborts, throttle passes, saves), the differences
+each rule excused, and the mismatch classes.
+
+**Bumping the reference pin.** Update `../oracle/PIN`, then one command moves the clone in
+`build-filter-tests/oracle-src/` to the new pin (or checks `FILTER_ORACLE_SRC` is at it), rebuilds the
+drivers at each capacity the sessions name and re-records every session:
+
+```sh
+python3 zephcore/filter/tests/differential/fuzz.py record --all
+git diff zephcore/filter/tests/differential/sessions/
+```
+
+`record` rewrites each `<` line from the oracle, keeps every `!` line, adds a `!` line where the
+comparator excuses a new difference, and lists every other difference as UNEXPLAINED (exit 1). The diff
+is what changed upstream; then port it, or document it, and run `run.py run --area vectors`.
+
+## Session files
+
+```
+# a comment            kept as written
+#! capacity R C O      the capacities the reference was built with (required)
+#! name k=v            a probe directive for the comparator (not sent)
+> command              one protocol command
+< response             the oracle's response
+! TAG response         ours must answer this instead; TAG is PARITY#n (../../PARITY.md) or CORE#n (below)
+```
+
+Replay compares ours with the `!` line when there is one, exactly; otherwise with `<` as PROTOCOL.md
+section 8 says: an `err` compares only the token, `version` only `cfgver`, `fs` not at all. A probe
+directive must give its length (`len=N`, the commands it spans).
+
+Kept from fuzzing, in `sessions/found/`, each for something no curated session records:
+
+- `advert-burst-636.session`: 530 origins overflow the 512-entry advert cache, the only recording of
+  eviction at the default capacity (`cap-8x8x64/advert-burst-230.session` is the 64-entry one).
+- `probes-3797.session`: the CORE#1 probe (a short direct TRACE) amid random traffic, with PARITY #3, #4, #9.
+- `probes-5338.session`: the PARITY #10 probe (a non-finite `snr=`) amid random traffic, with #3, #4, #9.
+- `probes-5798.session`: the PARITY #6 load probe (a file holding an inverted interval) amid random
+  traffic, with #3 and #4.
+
+## How ours is driven
+
+`../support/filter_mesh.h` mirrors `RepeaterFilter.cpp` and the hook lines in `app/RepeaterMesh.cpp`
+function by function (each piece names the firmware function); what the firmware reads from its
+surroundings is an input: `k_uptime_get()` is the protocol clock, `recv_pkt_region` the rx `region`,
+`_radio->getEstAirtimeFor()` the rx `air`, and `stock` stands for `disable_fwd`, the flood hop limits and
+loop detection (the region check is kept as written). `FilterFile.cpp`'s load decision and atomic save run
+over an in-memory file. The packet is parsed by ZephCore's `Dispatcher::tryParsePacket` into a zero-filled
+slot and handed to `Mesh::onRecvPacket` through the mirrored `RepeaterMesh::onRecvPacket` (which clears the
+content verdict before the call), as the oracle does with the reference's core.
+
+Region names: `filter_native` resolves them with the real `RegionMap` (it is identical to the reference's
+for `putRegion`, `findByName` and `findByNamePrefix`) and runs `RuleRegionTable`, a restatement of the same
+functions, beside it, aborting on any disagreement. The `vectors` area cannot compile `RegionMap.cpp` (it
+needs `zephyr/fs/fs.h`, which only `host/` provides) and uses `RuleRegionTable` alone.
+
+The clock is capped below 2^63 - 2^32 ms (`k_uptime_get()` is `int64_t`); a `time`/`adv` beyond answers
+`err`. The generator stays below 2^62.
+
+## What the comparator excuses
+
+Each rule is in `fuzzcmp.py`. Nothing else is excused.
+
+| Rule | Source | Handling |
+|---|---|---|
+| err token, `version`, `fs` | PROTOCOL.md section 8 | as stated |
+| inverted interval | PARITY #6 (+ #2) | the comparator reads the reference's rules from `dump` (one follows every command that can change them). While it holds an interval its loader refuses: its save attempts are excused (retries), ours saves; `cfg get` may differ but the reference's file must not change. A reboot with differing files makes the states differ: nothing is compared until a `wipe`, or `cfg put`/`cfg rm` then `reboot` with no save between. Probe `parity6load`: such a rule in a file loads whole here, only the rules before it in the reference |
+| 32-bit save timer | PARITY #4 | the generator puts a `flush` before any step that would leave 2^31 ms without a loop. Probe `parity4`: an edit, a jump of k*2^32 + d (d < 3000), then the first loop saves here only and the loop at 3000 - d later saves there only, after which the files are equal |
+| v3..6 files | PARITY #3 | probe `parity3`: ours loads the empty state; ends with `wipe` |
+| padding | PARITY #9 | probe `parity9`: after an edit and a save, ours' file is the reference's with padding zeroed and rule CRCs recomputed |
+| non-finite snr | PARITY #10 | probe `parity10`: ours answers `Err - bad snr interval` (unless the list is full); `clear` follows |
+| file larger than the build | PARITY #7 | builds holding fewer than 32 rules or channels only; the generator keeps every other file within the build's capacity. Probe `parity7`: a file announcing more rules or channels than the build holds (at most 32) boots the reference empty and loads the records that fit here; nothing is compared until the probe's `wipe` |
+| short direct TRACE | CORE#1 | probe `core1`, below |
+
+PARITY #1 (file names, backup) shows only through `fs` and through a backup the protocol cannot create
+with `cfg` (`cfg put`/`cfg rm` remove it); `fuzz.py selfcheck` reports the one self-check case it fails,
+`backup_repair`, as expected. #5 is the capacity option itself. Inputs the generator never produces
+outside their probe: version bytes 3..6, non-zero padding, snr endpoints that are not finite or have
+|x * 4| >= 2^31, a node key starting `00`.
+
+Three rows are not observable through the protocol or not handled by the comparator:
+
+- **#8** (`erase`): not observable, `wipe` is an erase plus a reboot on both sides. FILT-MESH-012 checks
+  that an erase cancels a pending save, on `filter_mesh.h`'s copy of `RepeaterMesh::formatFileSystem()`.
+- **#11** (a flood with transport code 0 while the wildcard region denies floods): not reachable, the
+  arrival region is an input (`rx region=`) and is never derived from the packet. No host test covers it.
+- **#12** (the display cut in builds with 4 channels or fewer): not handled. The reference renders each
+  condition into a buffer of `FILTER_MAX_CHANNELS * 16 + 16` bytes (`PacketFilter.cpp:1383`) and cuts a
+  longer one, with `..` (`type=`, `path=`, `hsize=`, `chan=`) or silently (the fields built with
+  `snprintf`); this port shows it whole. At 4 channels only a `type=` list of all 13 names is long enough,
+  at 2 channels any `type=` list over 41 characters. A fuzz run at 4 channels or fewer therefore stops each
+  session at the first listing the reference cuts (a `cli:get` or `cli:list` mismatch); 8 or more channels
+  are not affected. No unit test covers it: a copy of `FilterCli.cpp` that ends a body with `..` at the
+  first field longer than the reference's buffer still passes the `cli`, `vectors` and `mesh` areas at
+  2/2/1 and 4/4/16.
+
+## Mesh core differences
+
+**CORE#1. A direct TRACE with a payload shorter than 9 bytes.** ZephCore's `src/Mesh.cpp` requires the
+9-byte TRACE header (`pkt->payload_len >= 9`, marked `ZEPHCORE: header must be present`) and releases the
+packet. The reference's `Mesh.cpp` reads the tag, auth code and flags past the payload: `len` becomes
+`payload_len - 9` modulo 256 (247..255), `offset` is the path length (flags read as 0), and the next-hop
+test compares this node's first key byte with `payload[9 + offset]`. The oracle zero-fills the slot, so
+the hook (and the filter: rule hits, throttle, airtime) runs exactly when the path length byte is below 64
+and the node key starts with `00`; on a device it depends on stale pool bytes. Everything else on the
+receive path is the same code in both cores for what the protocol can reach: the parser
+(`tryParsePacket`'s added length guards refuse exactly what the reference refuses for want of bytes), the
+GRP_TXT/GRP_DATA, ANON_REQ and ADVERT branches, `routeRecvPacket`, the Packet layout up to the SNR byte
+the TRACE test can read, and `RegionMap`. ZephCore's contention tracking and the PATH inner-path guard do
+not change what the filter sees (no contacts in the protocol).
+
+## Limits
+
+- Duplicate suppression, contacts, transport-code region matching, retransmit timing and packets the core
+  originates are not modelled (PROTOCOL.md section 7); `../unit/mesh_filter_tests.cpp` covers the
+  seen-table and real signatures.
+- Filesystem faults are not reachable through the protocol; `filter_mesh.h` has switches for them.
+- `RepeaterMesh::handleCommand`'s own prefix handling (blank lines, the `XX|` remote header) is not driven;
+  the protocol enters at `handleFilterCommand` with the serial console's reply size.
+- Built and run on macOS (Apple clang 21, arm64) and on Linux (GCC 13.3, Ubuntu 24.04, aarch64, in a
+  container). Not yet built or run on x86-64, which is what GitHub's runners are.

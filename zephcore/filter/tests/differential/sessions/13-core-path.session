@@ -1,0 +1,124 @@
+# What reaches the filter through the mesh core (FILTER.md: What it does; PROTOCOL.md
+# section 5): traffic addressed to this node is handled, not filtered.
+#! capacity 32 32 512
+> cli add
+< ok OK - rule 0 added
+
+# A catch-all drop rule; still, these never reach it:
+# direct, not our hop
+> rx hex=02014100000000000000000000 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# direct with no path (for us)
+> rx hex=020000000000000000000000 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# zero-hop CONTROL
+> rx hex=2e00800000000000 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# CONTROL with the 0x80 bit, even via us
+> rx hex=2e01ee800000000000 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# flood TRACE
+> rx hex=2500000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# flood MULTIPART
+> rx hex=2900000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# flood CONTROL
+> rx hex=2d00000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# flood RAW_CUSTOM
+> rx hex=3d00000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# payload type 12
+> rx hex=3100000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# REQ shorter than 5 bytes
+> rx hex=010000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# ACK shorter than 4 bytes
+> rx hex=0d00000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# advert shorter than 100 bytes
+> rx hex=1100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# flood path full (32 two-byte entries): no room for our hash
+> rx hex=01600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# 21 three-byte entries: no room either
+> rx hex=019500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# ANON_REQ to us that decrypts: consumed, never filtered
+> rx hex=1d00ee0000000000000000000000000000000000000000000000000000000000000000be6092de6f4cda53371a60c67859464500bd snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# ANON_REQ for another node: filtered
+> rx hex=1d00410000000000000000000000000000000000000000000000000000000000000000be6092de6f4cda53371a60c67859464500bd snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+
+# These do reach it:
+# 63 one-byte entries: room for one more
+> rx hex=013f00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# direct via us
+> rx hex=0202ee4100000000000000000000 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# transport direct, 2-byte hashes, via us
+> rx hex=0b0500060042eeee414200000000000000000000 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# direct TRACE naming us next
+> rx hex=2600000000000000000000ee42 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# TRACE with 2-byte hashes, one hop done
+> rx hex=2601100000000000000000014142eeee snr=0 region=none air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# TRACE not for us
+> rx hex=260000000000000000000041 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# TRACE at the end of its path
+> rx hex=260101000000000000000000ee snr=0 region=none air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# flood PATH
+> rx hex=21000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# flood RESPONSE
+> rx hex=05000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# direct ACK: answered
+> rx hex=0e01ee00000000 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# direct multipart ACK: answered
+> rx hex=2a01ee1301020304 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+
+# Malformed frames are refused before anything runs.
+# header only
+> rx hex=15 snr=0 region=* air=0 stock=1
+< ok badpkt
+# payload version 1
+> rx hex=5500 snr=0 region=* air=0 stock=1
+< ok badpkt
+# path mode 3
+> rx hex=11c0 snr=0 region=* air=0 stock=1
+< ok badpkt
+# 5 path entries, 2 bytes present
+> rx hex=11050000 snr=0 region=* air=0 stock=1
+< ok badpkt
+# 63 two-byte entries
+> rx hex=117f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok badpkt
+# version bits
+> rx hex=41000000 snr=0 region=* air=0 stock=1
+< ok badpkt
+# 185-byte payload
+> rx hex=1100ababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab snr=0 region=* air=0 stock=1
+< ok badpkt
+# transport codes cut short
+> rx hex=0012 snr=0 region=* air=0 stock=1
+< ok badpkt
+# transport direct, no path length
+> rx hex=03000000 snr=0 region=* air=0 stock=1
+< ok badpkt
+# 184-byte payload: accepted
+> rx hex=1100abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=11 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11

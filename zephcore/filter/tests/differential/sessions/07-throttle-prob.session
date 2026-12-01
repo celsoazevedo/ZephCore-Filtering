@@ -1,0 +1,190 @@
+# throttle= and prob= (FILTER.md: prob, throttle). Times are uptime ms.
+#! capacity 32 32 512
+> cli add chan=#test sender="^bob" throttle=60
+< ok OK - rule 0 added
+> time 0
+< ok t=0
+# t=0 ms
+> rx hex=1500d9b487f6bf4443b482b72dcb978f55fa18514e snr=0 region=* air=250 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> time 20000
+< ok t=20000
+# t=20000 ms
+> rx hex=1500d993785d0dfd398db49ce047a61259324d21f2 snr=0 region=* air=250 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> time 59999
+< ok t=59999
+# t=59999 ms
+> rx hex=1500d9c974e3d5f6a23779f6e9975119559f5519e3 snr=0 region=* air=250 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> time 60000
+< ok t=60000
+# t=60000 ms
+> rx hex=1500d9d82983118337450ed5b4ea85770372ffc8d3 snr=0 region=* air=250 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> time 60001
+< ok t=60001
+# t=60001 ms
+> rx hex=1500d97d453215fd41d994aa4f444735a6b95faf42 snr=0 region=* air=250 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> time 119999
+< ok t=119999
+# t=119999 ms
+> rx hex=1500d9dd2e615922c3b717af423677dbf84f4dfd56 snr=0 region=* air=250 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> time 120000
+< ok t=120000
+# t=120000 ms
+> rx hex=1500d909d4a73d2064a3d0981eeaeb8e73a8b8628e snr=0 region=* air=250 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli get 0
+< ok drop chan=#test sender=^bob throttle=60 hits=4 pass=3 air=1s
+> cli stats
+< ok lim:0 abort:0 air:1s:57%; hits: 0:4
+
+# Over-rate firings do not extend the window; stats reset keeps the window (no free pass).
+> cli stats reset
+< ok OK - filter stats reset
+> time 150000
+< ok t=150000
+> rx hex=1500d9055a13cf60b7e117db984814964251f0db8d snr=0 region=* air=1 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli get 0
+< ok drop chan=#test sender=^bob throttle=60 hits=1 pass=0 air=0s
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# A throttle rule on adverts: the first match passes free.
+> cli add type=advert throttle=1
+< ok OK - rule 0 added
+> time 200000
+< ok t=200000
+# free pass
+> rx hex=1102102000000000000000000100000000000100000000000100000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# dropped
+> rx hex=1102102000000000000000000100000000000100000000000100000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> adv 999
+< ok t=200999
+# 999 ms later: dropped
+> rx hex=1102102000000000000000000100000000000100000000000100000000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> adv 1
+< ok t=201000
+# 1000 ms after the pass: next pass
+> rx hex=1102102000000000000000000100000000000100000000000100000000000400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=1 eval=1 rules=1 chans=2 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=1 hits=2 air=0 tpass=2 tseen=1 tlast=201000 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=#test secret=9cd8fcf22a47333b591d96a2b848b73f00000000000000000000000000000000 slen=16 hash=d9
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# prob=50: deterministic per packet (same packet, same verdict); a different packet rolls afresh.
+> cli add type=req prob=50
+< ok OK - rule 0 added
+# REQ #0
+> rx hex=0100000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# REQ #1
+> rx hex=0100010101010101010101010101 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# REQ #2
+> rx hex=0100020202020202020202020202 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# REQ #3
+> rx hex=0100030303030303030303030303 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# REQ #4
+> rx hex=0100040404040404040404040404 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# REQ #5
+> rx hex=0100050505050505050505050505 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# REQ #6
+> rx hex=0100060606060606060606060606 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# REQ #7
+> rx hex=0100070707070707070707070707 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# REQ #8
+> rx hex=0100080808080808080808080808 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# REQ #9
+> rx hex=0100090909090909090909090909 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# REQ #10
+> rx hex=01000a0a0a0a0a0a0a0a0a0a0a0a snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# REQ #11
+> rx hex=01000b0b0b0b0b0b0b0b0b0b0b0b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# REQ #3 again
+> rx hex=0100030303030303030303030303 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# REQ #3 via another path: same payload, same roll
+> rx hex=010410203040030303030303030303030303 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli stats
+< ok lim:0 abort:0 air:0s:100%; hits: 0:3
+
+# The roll is salted with the rule's bytes after the enabled byte: disable/enable keeps it, a rule
+# that differs in any other byte (here the action) rolls differently on the same packets.
+> cli disable 0
+< ok OK - rule 0 disabled
+> cli enable 0
+< ok OK - rule 0 enabled
+> cli add type=req prob=50 action=forward
+< ok OK - rule 1 added
+> cli move 1 0
+< ok OK - rule 1 moved to 0
+> rx hex=0100000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=forward content=- cand=- dec=-
+> rx hex=0100010101010101010101010101 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=forward content=- cand=- dec=-
+> rx hex=0100020202020202020202020202 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=0100030303030303030303030303 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=forward content=- cand=- dec=-
+> rx hex=0100040404040404040404040404 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> rx hex=0100050505050505050505050505 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=forward content=- cand=- dec=-
+> cli stats
+< ok lim:0 abort:0 air:0s:100%; hits: 0:4 1:4
+
+# prob=100 is stored and behaves like no prob; prob filters what throttle sees.
+> cli clear
+< ok OK - rules cleared (chans kept)
+> cli add type=ack prob=100
+< ok OK - rule 0 added
+> cli add type=req prob=30 throttle=5
+< ok OK - rule 1 added
+> rx hex=0d0000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> rx hex=0100282828282828282828282828 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=0100292929292929292929292929 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=01002a2a2a2a2a2a2a2a2a2a2a2a snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=01002b2b2b2b2b2b2b2b2b2b2b2b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=01002c2c2c2c2c2c2c2c2c2c2c2c snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> rx hex=01002d2d2d2d2d2d2d2d2d2d2d2d snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> rx hex=01002e2e2e2e2e2e2e2e2e2e2e2e snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> rx hex=01002f2f2f2f2f2f2f2f2f2f2f2f snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=0100303030303030303030303030 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> rx hex=0100313131313131313131313131 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli list
+< ok 0: drop type=ack prob=100\n1: drop type=req prob=30 throttle=5
+> cli get 1
+< ok drop type=req prob=30 throttle=5 hits=4 pass=1 air=0s
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=1 eval=1 rules=2 chans=2 rule=0 en=1 act=drop type=0008 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=100 thr=0 hits=1 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0001 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=30 thr=5 hits=4 air=0 tpass=1 tseen=1 tlast=201000 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=#test secret=9cd8fcf22a47333b591d96a2b848b73f00000000000000000000000000000000 slen=16 hash=d9

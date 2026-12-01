@@ -13,6 +13,9 @@
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK)
 #include "observer_creds.h"
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
+#include <filter/PacketFilter.h>
+#endif
 
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/ClientACL.h>
@@ -137,6 +140,11 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   // thread in maintenanceLoop().
   atomic_t _uplink_connect_pending;
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
+  // ZEPHCORE: packet filter (filter/RepeaterFilter.cpp).
+  PacketFilter _filter;
+  int64_t _filter_save_at = 0;  // k_uptime_get() deadline of the pending save; 0 = none
+#endif
 
   void putNeighbour(const mesh::Identity& id, uint32_t timestamp, float snr);
   uint8_t handleLoginReq(const mesh::Identity& sender, const uint8_t* secret, uint32_t sender_timestamp, const uint8_t* data, bool is_flood);
@@ -227,6 +235,16 @@ protected:
   bool saveUplinkCreds();
   void publishUplinkPacket(mesh::Packet *pkt);
   void publishUplinkStatus(const char *status);
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
+  // ZEPHCORE: packet filter (filter/RepeaterFilter.cpp).
+  int searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channels[], int max_matches) override;
+  void onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel& channel, uint8_t* data, size_t len) override;
+  bool filterDropsPacket(const mesh::Packet* packet);
+  bool handleFilterCommand(const char* command, char* reply);
+  void loadFilter();
+  void runFilterSave();
+  uint32_t msUntilFilterSave() const;
 #endif
 
 public:

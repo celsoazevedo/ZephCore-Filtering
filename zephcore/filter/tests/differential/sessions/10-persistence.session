@@ -1,0 +1,197 @@
+# Saving and reboots (FILTER.md: Limits and good-to-knows). An edit is written
+# about 3 s after the latest edit; a burst costs one write; counters and rate state are RAM only.
+#! capacity 32 32 512
+
+# First boot: Public is provisioned and saved 3 s later without any command.
+> cfg get
+< ok none
+> loop
+< ok save=0
+> time 2999
+< ok t=2999
+> loop
+< ok save=0
+> time 3000
+< ok t=3000
+> loop
+< ok save=1
+> cfg get
+< ok hex=070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+> loop
+< ok save=0
+
+# A burst of edits: the deadline follows the latest edit.
+> time 10000
+< ok t=10000
+> cli add type=advert
+< ok OK - rule 0 added
+> time 12000
+< ok t=12000
+> cli add chan=#test sender=^bob throttle=60
+< ok OK - rule 1 added
+> time 13000
+< ok t=13000
+> loop
+< ok save=0
+> time 14999
+< ok t=14999
+> loop
+< ok save=0
+> time 15000
+< ok t=15000
+> loop
+< ok save=1
+> cfg get
+< ok hex=07010202000000010110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000018e50101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200000000015e626f620000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003c000000a6da5075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011237465737400000000000000000000009cd8fcf22a47333b591d96a2b848b73f0000000000000000000000000000000010d9
+
+# Rejected adds, setting the window to its value and enabling an enabled rule are edits too.
+> cli add foo=bar
+< ok Err - unknown param 'foo'
+> flush
+< ok t=18000 save=1
+> cli ratelimit advert 0
+< ok OK - advert ratelimit 0h
+> flush
+< ok t=21000 save=1
+> cli enable 0
+< ok OK - rule 0 enabled
+> flush
+< ok t=24000 save=1
+> cli get 0
+< ok drop type=advert hits=0 air=0s
+> loop
+< ok save=0
+
+# Counters, hits and throttle state are lost on reboot; rules, channels, on/off and window are kept.
+> cli ratelimit advert 5
+< ok OK - advert ratelimit 5h
+> cli off
+< ok OK - filter off
+> cli on
+< ok OK - filter on
+# hits rule 0
+> rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> flush
+< ok t=27000 save=1
+> reboot
+< ok
+> cli 
+< ok on; rules 2/32; chans 2/32; ratelimit advert 5h; cache 0/512; limiter 0; aborted 0
+> cli list
+< ok 0: drop type=advert\n1: drop chan=#test sender=^bob throttle=60
+> cli stats
+< ok lim:0 abort:0 air:0s:0%; hits: 0:0 1:0
+> cli ratelimit
+< ok ratelimit advert 5h; cache 0/512
+> dump
+< ok enabled=1 rl=5 lim=0 cache=0 abort=0 saved=0 eval=0 rules=2 chans=2 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000002 chash=00 cflags=1 sender=^bob text= region= prob=0 thr=60 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=#test secret=9cd8fcf22a47333b591d96a2b848b73f00000000000000000000000000000000 slen=16 hash=d9
+
+# An edit followed by a reboot within 3 s is lost.
+> cli add type=trace
+< ok OK - rule 2 added
+> time 2000
+< ok t=2000
+> reboot
+< ok
+> cli list
+< ok 0: drop type=advert\n1: drop chan=#test sender=^bob throttle=60
+> loop
+< ok save=0
+> flush
+< ok t=3000 save=0
+
+# off persists.
+> cli off
+< ok OK - filter off
+> flush
+< ok t=6000 save=1
+> reboot
+< ok
+> cli 
+< ok off; rules 2/32; chans 2/32; ratelimit advert 5h; cache 0/512; limiter 0; aborted 0
+> cli on
+< ok OK - filter on
+> flush
+< ok t=3000 save=1
+
+# wipe: an empty filesystem, a first boot again (Public, saved 3 s later).
+> wipe
+< ok
+> cli chan list
+< ok 0:Public:11
+> reboot
+< ok
+> cli chan list
+< ok 0:Public:11
+> flush
+< ok t=3000 save=1
+> reboot
+< ok
+> cli chan list
+< ok 0:Public:11
+
+# cfg rm: the next boot is a first boot.
+> cli chan del Public
+< ok OK - chan Public deleted
+> flush
+< ok t=3000 save=1
+> cfg get
+< ok hex=07010000000000
+> cfg rm
+< ok
+> reboot
+< ok
+> cli chan list
+< ok 0:Public:11
+> flush
+< ok t=3000 save=1
+> cfg get
+< ok hex=070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+
+# A round trip of every field through the file.
+> region TestNorth
+< ok
+> cli chan add #chan32 aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899
+< ok OK - chan #chan32 h=13
+> cli add chan=#chan32 hops=[2,*] type=txt,data region=TestNorth,unscoped action=forward sender=^X text=^y
+< ok OK - rule 0 added
+> cli add route=direct len=(4,9) snr=[-3.25,*] path=^A1>B2C3$ hsize=2,3 chanhash=11 prob=7 throttle=9
+< ok OK - rule 1 added
+> cli disable 1
+< ok OK - rule 1 disabled
+> flush
+< ok t=6000 save=1
+> cfg get
+< ok hex=0701020200000001026000020000000b0000000000000000000000000000000000000000000000000000000000000000000000000000000200000000015e580000000000000000000000000000000000000000000000000000000000005e790000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000546573744e6f7274682c756e73636f70656400000000000000000000000000000000000000005a9400010002000000000000040009001000f3ff00000b00a1000000b2c300000000000000000000010200000203060000000000000011020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000070009000000bf655075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011236368616e3332000000000000000000aabbccddeeff00112233445566778899aabbccddeeff001122334455667788992013
+> reboot
+< ok
+> cli get 0
+< ok forward type=txt,data hops=[2,*] chan=#chan32 region=TestNorth,unscoped sender=^X text=^y hits=0 air=0s
+> cli get 1
+< ok disabled drop route=direct len=(4,9) snr=[-3.25,*] path=^A1>B2C3$ hsize=2,3 chanhash=11 prob=7 throttle=9 hits=0 pass=0 air=0s
+> cli chan list
+< ok 0:Public:11 1:#chan32:13
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=2 chans=2 rule=0 en=1 act=forward type=0060 route=0 hops=2:0:0b len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000002 chash=00 cflags=1 sender=^X text=^y region=TestNorth,unscoped prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=0 act=drop type=0000 route=2 hops=0:0:00 len=4:9:10 snr=-13:0:0b path=2:3:a1,b2c3 hsize=6 cmask=00000000 chash=11 cflags=2 sender= text= region= prob=7 thr=9 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=#chan32 secret=aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899 slen=32 hash=13
+
+# Throttle grants a free pass after a reboot.
+> cli clear
+< ok OK - rules cleared (chans kept)
+> cli add type=req throttle=60
+< ok OK - rule 0 added
+# free pass
+> rx hex=010000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# dropped
+> rx hex=010001010101010101010101 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> flush
+< ok t=3000 save=1
+> reboot
+< ok
+# free pass again
+> rx hex=010002020202020202020202 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=2 rule=0 en=1 act=drop type=0001 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=60 hits=0 air=0 tpass=1 tseen=1 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=#chan32 secret=aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899 slen=32 hash=13

@@ -1,0 +1,302 @@
+# Kept by `fuzz.py keep 5798 --length 120` (the file is the record: a later generator may not reproduce it
+# from the seed). The dumps the fuzzer inserts are written out as commands.
+# Random traffic around probes of PARITY #3, #4 and #6 (a file holding an inverted interval).
+#! capacity 32 32 512
+> rx hex=1dc8301010bdeea15d30ee79f5b0d56ccac6b8b3f56ee054c81607e0e09dc5be568b6d7921d38f1e13b999a1b9192c58fd60083b5bd10a611c86ca9efe snr=32 region=none air=0 stock=1
+< ok badpkt
+> rx hex=1bdc3d601a3f10a13010a1a1a16c3010ee51a1efee1010b1a184ceee1010ee1083ee3f309a10ee0610a130de101410ee109fa110799414101030302630a1a1eef0ee30a1ee4d40abc7ae331c21616b146ca988fbaecfbbf7 snr=35 region=none air=1 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+#! parity4 len=7
+> cli ratelimit advert 90
+< ok OK - advert ratelimit 90h
+> dump
+< ok enabled=1 rl=90 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> adv 4294967336
+< ok t=4294967336
+> loop
+< ok save=0
+! PARITY#4 ok save=1
+> cfg get
+< ok none
+! PARITY#4 ok hex=07010001005a005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+> adv 2960
+< ok t=4294970296
+> loop
+< ok save=1
+! PARITY#4 ok save=0
+> cfg get
+< ok hex=07010001005a005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+> rx hex=1504a1309e304ea7c1a19191bab05e705defe066ddfe7f2ffb snr=-92 region=none air=4294967295 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=0 dec=0
+> rx hex=190011ca01a880d93b26b136c87fc506b7d26d9a900c8a7d5ad2d97d8329a91df541a7529a05364954d085f86b2734856f25971841 snr=114 region=none air=0 stock=1
+< ok relay=0 hook=0 check=allow content=allow cand=1 dec=1
+> cli get +1
+< ok Err - rule index required
+> cli move 0 0
+< ok Err - no such rule
+> dump
+< ok enabled=1 rl=90 lim=0 cache=0 abort=0 saved=0 eval=4294967295 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> rx hex=34000014269477614feeeeeeeeeeeeeeeeeea91c96a1b2c3eeeeeea1b2c3303132eeeeee101112101112101112a1b2c3303132eeeeee303132101112a1b2c3eeeeee6e782e82 snr=114 region=none air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> rx hex=3c0000461d05eea1ee306636dc1cdd3da0baa45d01fc84be4fac67164e85737b7be7f119dd41e6af78a04925c8aec2c6bc2a4a81ce2ec41f54b0c7c99f3b41374452b7b70a1a299777c417e1e72320be665f9ec3864d827b5926d63134727de4dc8468df7d2d067e005cb8e72ff46afca2aeea5b970e3d0493554af40b24e400d19dfe8e9f0e95bb8775283d09d883338dd1b75e3e7541431a74dacc6b snr=118 region=* air=2500 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> cli enable 0
+< ok Err - no such rule
+> dump
+< ok enabled=1 rl=90 lim=0 cache=0 abort=0 saved=0 eval=4294967295 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> adv 3001
+< ok t=4294973297
+> cli add action=ban
+< ok Err - action must be drop|forward
+> dump
+< ok enabled=1 rl=90 lim=0 cache=0 abort=0 saved=0 eval=4294967295 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> rx hex=1101ee323c39e4d31a4737dec544f56217ad8b5b09fde1be659902bb48ef23142bed531a8843fb9cdb896d739ad1ad73e03f9c978bb801d908bf769a2988fb45910b365a2443ebb78e5e106f43dc65537357a942bcacaa3d4780abb94974dd9164b86ee50440601304cf14a867cfbbd7c74d21cf8b222d0950abe10acac4e7fca6f603e6961b34 snr=23 region=* air=3838 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli ratelimit bogus
+< ok Err - usage: ratelimit [advert <hours>|clear]
+> dump
+< ok enabled=1 rl=90 lim=0 cache=1 abort=0 saved=0 eval=4294971133 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> adv 10
+< ok t=4294973307
+> cli get 0 1
+< ok Err - no such rule
+> cli del 0
+< ok Err - no such rule
+> dump
+< ok enabled=1 rl=90 lim=0 cache=1 abort=0 saved=0 eval=4294971133 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+#! parity6load len=4 k=0 n=4
+> cfg put 070104010000000101000035003300100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000615c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002de10101e60200000000000000000000000000000000000030313200000000000000000000000000040000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008e00565301014a010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000820028e0010200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000049443a203034320000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200b3fc2377617264726976696e670000000000e3c26491e9cd321e3a6be50d57d54acf000000000000000000000000000000001081
+< ok
+> reboot
+< ok
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=#wardriving secret=e3c26491e9cd321e3a6be50d57d54acf00000000000000000000000000000000 slen=16 hash=81
+! PARITY#6 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=4 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=53:51:10 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=a\\ region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=8ee6 route=2 hops=0:0:00 len=0:0:00 snr=0:0:00 path=1:0:30313200 hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=824a route=1 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=16 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=3 en=1 act=forward type=0200 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=ID:\x20042 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=#wardriving secret=e3c26491e9cd321e3a6be50d57d54acf00000000000000000000000000000000 slen=16 hash=81
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=#wardriving secret=e3c26491e9cd321e3a6be50d57d54acf00000000000000000000000000000000 slen=16 hash=81
+! PARITY#6 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=4 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=53:51:10 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=a\\ region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=8ee6 route=2 hops=0:0:00 len=0:0:00 snr=0:0:00 path=1:0:30313200 hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=824a route=1 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=16 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=3 en=1 act=forward type=0200 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=ID:\x20042 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=#wardriving secret=e3c26491e9cd321e3a6be50d57d54acf00000000000000000000000000000000 slen=16 hash=81
+> wipe
+< ok
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> rx hex=15804ea7c1a19191bab05e705defe066ddfe7f2ffb snr=-7 region=none air=3482521569 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=0 dec=0
+> rx hex=163feea1106430f317ad2fa1eed010eeee3030ee30e73010a1eeeefe2172ee30a1a0ee30a110bceea19310ee10a15c3037a1a1fb10eea110a18e44f7a1ee30caee4ea7c1a19191bab05e705defe066ddfe7f2ffb snr=31 region=none air=2475 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=1502c4eeb823e0bc9f7b301816abf203202b618f635048 snr=-4 region=* air=190014281 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> cli enable 4294967296
+< ok Err - no such rule
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=3672538325 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> time 323939999
+< ok t=323939999
+> loop
+< ok save=1
+> flush
+< ok t=323942999 save=0
+> adv 4233600000
+< ok t=4557542999
+> flush
+< ok t=4557545999 save=0
+> time 4881485998
+< ok t=4881485998
+> region XX
+< ok
+> rx hex=110130eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee1fad25270659ffab56ff84891352ff8e01bb5abfa49bc6b70d07465ccbbe223f5e9a449e4dc4e2b767f21f466d9538729c00c0650b324f9c65dfad69676086607585c4f85131a823382b8d38dc286ef8fd88232f54bcf317340f85731460a90c46d0a0fb7ff51ceb54cf0026 snr=39 region=* air=3393652506 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> cfg get
+< ok hex=070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+> cli chan list
+< ok 0:Public:11
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=3672538325 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> rx hex=3540cfc049d9e39b15757ad9303145ec79300d39856951f8a010784f228323a02139ba43a681d10247a3d27d032545b346add0ebbac715f6c4838885253954cb7ca0499d3bf8b672013c2ae6d7c78bdad0123cc7da24d42c2d847983b32aa5a91585383c57 snr=91 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> rx hex=1181a1b2c3b4 snr=125 region=* air=1000 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> rx hex=13a1583b530210305419e0d330868381de22009a1f81adf212424117bee583ca33f2ef44bf94a942f424ca8c snr=-39 region=none air=1 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> rx hex=1280958dd63bb40fedf9de04e43cb896ad628d3d98abbef039abaf8fefc058d4a10090ffae07132160e3ec564cf98b330b5ad3c230c276b8da1749007c30f059887f2eb9ff5b89e82513948e43608e50f886d3ecb9b27ffea2177a9d249f507cfa5a2517c3274e2932c527b7cb045a0277c210e4d64bce82047857be63d88c3b9ccc8c449920 snr=-33 region=none air=1000 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> rx hex=190110ea45d38d64a10e0bfe36e69e548ee09a84e4e50bf19f06171b6fff156ef36fbaae260727f704a37ce6ec2589f92d5785e104d7de30b98b5b26472de0e0162968942d3621858d13b10f43706399b08d7af7b2ba3295677131b2f035b442f59f198bf7264f41d9a41b5cacf5a717ed95972b2c2d4a21c1d4f8cfa9752de12bec0ff485492495a577ebd11923201111357bfe09a4 snr=8 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> region Bar
+< ok
+> adv 10
+< ok t=4881486008
+> cli chan add Public
+< ok Err - channel exists
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=3672538325 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> time 5205486007
+< ok t=5205486007
+> adv 3001
+< ok t=5205489008
+> rx hex=1a31eea1eea510ebeeee081030eea10430eeeeeea10dee1010971f721030f0f63030864ceea1eeee30ee303056ee30303010b6114d02ca9333d4ac9fb694d78e09cdf5529a07985e5e75355373c65a203acf3c94f8a881b918bf00f791358e6d519052c6cb4f888719ca8bfead403971b6f81f3c16a3 snr=-11 region=Bar air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli   
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+> cfg get
+< ok hex=070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+> rx hex=2605ee7130304611d0acc17d0c7bdea04ab26303 snr=-25 region=* air=1247703624 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> rx hex=1588eeeeeeeeeeee303132303132bd166730313202790810111211a8cc20ff8255025d67dcfa45bcc8f080810e9a8aabfc4d10437ed1cb93b39eee1519e57431ff4f82141c5922b21aa9de617a snr=-49 region=* air=50 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> rx hex=190011a28a9a296e0e278f234b39e0249be34efe2184b876b58059fcdbc69304e3fac1375a29595a70f220bbaec50bfd8b682b7396e8f375ef75e599def93dbf10e283e0d7380ec416294c0e0f9ae1af78b3991264 snr=66 region=* air=4294967295 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=7967505670 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> rx hex=15401116679e8f7c083633b58f95ae81a5c82991969a8aabfc4d10437ed1cb93b39eee1519e57431ff4f82141c5922b21aa9de617aee826ceab87b2b8d4c60a6835781383d snr=-72 region=Bar air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli chan add "two words" d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1
+< ok OK - chan two words h=D3
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=7967505670 rules=0 chans=2 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3
+> self 6bdb901b66644bd177e3111f7d1ad34843f2303b11310cccc1b3c3c1d97c3b12
+< ok
+> region Fo,o
+< err region rejected
+> rx hex=08263d75bf02a110 snr=127 region=* air=4355 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> rx hex=3f0000e26f036b4beed2b9370d0111a38593 snr=127 region=* air=1 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> self 111111111111111111111111111111111111111111111111111111111111111111
+< err usage
+> adv 1000
+< ok t=5205490008
+> cli clear
+< ok OK - rules cleared (chans kept)
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=7967505671 rules=0 chans=2 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3
+> cli chan add #memes
+< ok OK - chan #memes h=1F (derived)
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=7967505671 rules=0 chans=3 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
+> loop
+< ok save=0
+> rx hex=1d0d1a10a1a1a1ee30ee10bba1eea16b4d6e316d61a0460fc84a968e5581dc7a78f43db9564412ac4295222739dc71b9ab83f632df6f0a10b87d1e77a4e3c5c4af2a snr=-10 region=* air=2500 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=11 snr=0 region=nowhere air=0 stock=1
+< err unknown region
+> rx hex=1700005bdf956bdb90eeeeee303132eeeeee303132eeeeee3031326364a0101112101112eeeeeea2c480a1b2c3303132cb94a0a1b2c33721edeeeeeeeeeeeeeeeeee30313211a8cc20ff8255025d67dcfa45bcc8f080810e9a8aabfc4d10437ed1cb93b39eee1519e57431ff4f82141c5922b21aa9de617a snr=83 region=none air=0 stock=0
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> rx hex=19027bee11ffc10c0e88ecf016c986cf47442df0cc7344d2bc2c36c2b992 snr=45 region=none air=1 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=1 dec=0
+> rx hex=8ae8c367138751022430f10eead0a88e5cf1895f19b813e23a0c18ddf04ddd64176d8d87f1c7a7c68f5e9aa00a8bceefd450f70c5f6ff4c9e8a44febca4992119117692b8189336da4b5daf154bdfc82228fedc5ea7c370bde248a944aa2aeaf4e99988f6ca9680a3bea565ddcbfbf3535506639a570b2e7d0af3962d90a9d8c280bbf1d09d13578f87f7719152d67408476858e1b5877233375e1304c2324a6630eefb9cb004b951403ff1183a7cb020a9691ee82a1fc9c43a26b5199623a00fc46ae153a3817b433cf8820e0b62e snr=-17 region=none air=120 stock=1
+< ok badpkt
+> cli enable 0
+< ok Err - no such rule
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=7967508172 rules=0 chans=3 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
+> flush
+< ok t=5205493008 save=1
+> cli add
+< ok OK - rule 0 added
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=7967508172 rules=1 chans=3 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
+> rx hex=b6816bdb903344 snr=-93 region=none air=0 stock=1
+< ok badpkt
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=7967508172 rules=1 chans=3 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
+> rx hex=190554a110eea11f4c2358dc1cc00fff8cc0d2594b71 snr=-51 region=* air=159 stock=0
+< ok relay=0 hook=0 check=drop content=- cand=1 dec=0
+> cli enable 0
+< ok OK - rule 0 enabled
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=159 eval=7967508331 rules=1 chans=3 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=1 air=159 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
+> adv 323939999
+< ok t=5529433007
+> rx hex=3903a130eeb8206c185ec6de50759ce67c74bad462a2c49f099e3aa1fdaa1effcc5c8f897622393b snr=97 region=* air=250 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> rx hex=1b0000e2f800523c snr=46 region=none air=1000 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> cli get 0
+< ok drop hits=1 air=0s
+> rx hex=1a486bdbeeeeeeee9ff38a7a9956101110114e5b363222646d063a2000c3f60daab53fe3fb snr=-9 region=none air=2500 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> rx hex=19c01a290e snr=-73 region=Bar air=0 stock=1
+< ok badpkt
+> rx hex=3941a1b2def6f40cd8a9b000cad3a53fa1f94ddc17874e3a639209daaf1fff9df6f463d9e11a2dddb4 snr=-78 region=* air=737452352 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> rx hex=17000087c3416bdb116c3d1bef831b6816ea679ce9a2ff02f28d9f snr=-52 region=none air=4294967295 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> cli move 0 0
+< ok Err - move: source and target are the same rule
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=4294969954 eval=12262478126 rules=1 chans=3 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=3 air=4294969954 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
+> cli del 32
+< ok Err - no such rule
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=4294969954 eval=12262478126 rules=1 chans=3 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=3 air=4294969954 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
+> cli get 0
+< ok drop hits=3 air=4294969s
+> cli get 4294967296
+< ok Err - no such rule
+> rx hex=170000fc760130cc9e3247529ae2ce1db2b156078864e5d2c5eaa8fee6438cbbbcdb3ff9c33cbe260a1e90b2ba4aab9059e0867859d2fab7ee6ef3978c25c2f4efdc7403e207c448d2029f8c99e363dd5365d3f0d2720855acd62d244ff934700e5382f553bed63392b0ae5069fda7003ac553fb062992decae72e9fa9172d731c5fa463afa24c3e9dd39020375d252fbafa7b4815fb1ce619f55cccb8ccf38409211741852e80f2a19671f0b0f5ab553dd714868d31f0ffa9f5fe09618bacac2fb281124996bb7bd94c190fb41b278111c70ae69729706f92 snr=90 region=none air=3252822994 stock=1
+< ok badpkt
+> cli ratelimit
+< ok ratelimit advert 0h; cache 0/512
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=4294969954 eval=12262478126 rules=1 chans=3 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=3 air=4294969954 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
+> cli add xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd x
+< ok Err - command too long
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=4294969954 eval=12262478126 rules=1 chans=3 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=3 air=4294969954 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
+> rx hex=270000a58c0830303010a1a1e8eeff29ee033558b26111562f014e2d snr=50 region=none air=1 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> rx hex=10f72954c002107c635693dcff229653defc9b59b2d0ad810d2966cebe9cedef5b08ef71f23af783b13d2c2b76d7b5f202ac92c0004eb5d28b1827f767231e10ad0e88530335dea2caebc73f0c67ea9ad1c97fd23873b58a96c1481a86c64ca3abb6027ce98891840aed78 snr=0 region=* air=3457525142 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> rx hex=19001f9528a7762f195be9803ca1dba7aab8a30e43f2f1eec4e554bf278238446e878331d465377f843e3528abfde864026b5cdcfe5b6b4eb60c8e4e14b0cd3be7220d17a1d719e528b18e09c05f81ef5b5798613b89a993185e7a4d06832e1d4bfcc96a9d49555966e3f8dbca623dfb70fcaace7d096b0119053e2404aba3cb964d0ee2a240ed345975d9a38c0eeb79c160ff729a1ad3ee7acac047a52bbb3b8cee603130 snr=-61 region=* air=2782 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=4294972736 eval=12262480908 rules=1 chans=3 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=4 air=4294972736 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
+> rx hex=39413031fd7d21 snr=20 region=none air=1000 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> cfg get
+< ok hex=070100030000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000101174776f20776f72647300000000000000d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de120d3236d656d6573000000000000000000005b36bb8722a8c1741127266299439cdd00000000000000000000000000000000101f
+> rx hex=170000e55b086b3030eea12110ee60fe5994d49f02052fefed91ba00c4c16935f6fb6346965aceddf496578498401763a1 snr=109 region=none air=250 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> rx hex=7103c0112f snr=97 region=* air=70 stock=1
+< ok badpkt
+> cli list
+< ok 0: drop
+> rx hex=1985a1b2c3d5c2573031323031321eaba8 snr=68 region=* air=120 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> adv 4951
+< ok t=5529437958
+> rx hex=1800006bc74810113031303160f930318400e012a1b21197023374f6c78de2ac2b7ebb3af724331e62c74df15e362766372798794ae970a73e1be819bc6312627d43adcd2d73c46108ee7bdb8fa33f63ac5eb935312d2362a16325cac93b7a512b5746564e0ac5b7d92faeb84c1db960045aae28f0d56427b202f2e4a9bc2b875550e5733fb80b37fbe6e338e9761f1629ced8216d5aeab158 snr=29 region=* air=1 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cfg put 07010001000000236c6f63616c00000000000000000000d2d35fa76be9875ed254db8039
+< ok
+> cli add prob=75 hsize=2 path=30 route=flood sender=^Weath.*
+< ok OK - rule 1 added
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=4294972987 eval=12262481159 rules=2 chans=3 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=6 air=4294972987 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=1 hops=0:0:00 len=0:0:00 snr=0:0:00 path=1:0:30 hsize=2 cmask=00000000 chash=00 cflags=0 sender=^Weath.* text= region= prob=75 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
+> cli add region=Bar path=^a1b2c3>10>eeeeeeea>101112$
+< ok OK - rule 2 added
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=4294972987 eval=12262481159 rules=3 chans=3 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=6 air=4294972987 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=1 hops=0:0:00 len=0:0:00 snr=0:0:00 path=1:0:30 hsize=2 cmask=00000000 chash=00 cflags=0 sender=^Weath.* text= region= prob=75 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=4:3:a1b2c3,10,eeeeeeea,101112 hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region=Bar prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
+#! parity3 len=6
+> cfg put 0601000200000061646d696e0000000000000000000000f8b02342def997c6d09a3b89473376ef9b5f76fae6cfbc7460818b853c004382205bc3a974c3a9000000000000
+< ok
+> reboot
+< ok
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=admin secret=f8b02342def997c6d09a3b89473376ef9b5f76fae6cfbc7460818b853c004382 slen=32 hash=5b
+! PARITY#3 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=admin secret=f8b02342def997c6d09a3b89473376ef9b5f76fae6cfbc7460818b853c004382 slen=32 hash=5b
+! PARITY#3 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
+> cli list
+< ok no rules
+> cli chan list
+< ok 0:admin:5B
+! PARITY#3 ok no channels
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=admin secret=f8b02342def997c6d09a3b89473376ef9b5f76fae6cfbc7460818b853c004382 slen=32 hash=5b
+! PARITY#3 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
+> wipe
+< ok
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11

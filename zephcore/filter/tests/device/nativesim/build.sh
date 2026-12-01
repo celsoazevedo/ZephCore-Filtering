@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Build the native_sim firmware variants the filter's device checks run, plus lfsimg and filter_native.
+# Run inside the west workspace container (docs/LINUX_NATIVE.md); needs a 64-bit host.
+#
+#   build.sh [variant ...]        default: every variant
+#
+# Variants (output in $OUT/<variant>/zephyr/zephcore_native_linux.exe):
+#   rep            repeater, Femtofox preset: the stock native build, no radio present
+#   rep-inject     repeater, test-only lora_inject radio (inject.conf + ./lora_inject module)
+#   rep-inject-small  rep-inject at the small-RAM capacities (8 rules, 8 channels, 64 advert origins)
+#   rep-inject-log rep-inject + boards/common/packet_logging.conf + printk_pty.conf (shadow.py's self-test)
+#   rep-nofilter   repeater with -DCONFIG_ZEPHCORE_PACKET_FILTER=n
+#   room, comp     room server and companion of this tree
+#   room-up, comp-up  the same roles from an unmodified zephcore/ in $PRISTINE (skipped when absent)
+#
+# Environment: WS (west workspace, default /work/ws), OUT (default /work/build/filter-device),
+# PRISTINE (an unmodified zephcore/ app directory beside $WS/zephyr, default $WS/zephcore-up; from the
+# host, keeping .gitattributes' CRLF for the loramac-node patches: git archive HEAD zephcore, unpacked
+# and renamed to $WS/zephcore-up; see ../README.md).
+set -u
+WS=${WS:-/work/ws}
+OUT=${OUT:-/work/build/filter-device}
+PRISTINE=${PRISTINE:-$WS/zephcore-up}
+HERE=$(cd "$(dirname "$0")" && pwd)
+BOARD=native_sim/native/64
+FEMTO=boards/linux_native/femtofox.conf
+REP=boards/common/repeater.conf
+mkdir -p "$OUT"
+cd "$WS" || exit 1
+
+variants=("$@")
+[ ${#variants[@]} -eq 0 ] && variants=(tools rep rep-inject rep-inject-small rep-inject-log rep-nofilter room comp \
+	room-up comp-up)
+
+wb() {
+	local name=$1 app=$2
+	shift 2
+	echo "=== $name ($(date +%H:%M:%S))"
+	rm -rf "${OUT:?}/$name"
+	if west build -b $BOARD "$app" --pristine -d "$OUT/$name" -- "$@" > "$OUT/$name.log" 2>&1; then
+		echo "    ok: $OUT/$name/zephyr/zephcore_native_linux.exe"
+	else
+		echo "    FAILED, see $OUT/$name.log"; tail -20 "$OUT/$name.log"; return 1
+	fi
+}
+
+rc=0
+for v in "${variants[@]}"; do
+	case $v in
+	tools)
+		L=$WS/modules/fs/littlefs
+		gcc -O1 -I"$L" -D__maybe_unused="__attribute__((unused))" -DLFS_NO_MALLOC -DLFS_NO_DEBUG \
+			-DLFS_NO_WARN -o "$OUT/lfsimg" "$HERE/lfsimg.c" "$L/lfs.c" "$L/lfs_util.c" || rc=1
+		python3 "$WS/zephcore/filter/tests/differential/build.py" --build-dir "$OUT/filter_native-build" \
+			> "$OUT/filter_native.log" 2>&1 || { echo "filter_native build failed"; rc=1; }
+		python3 "$WS/zephcore/filter/tests/differential/build.py" --capacity small \
+			--build-dir "$OUT/filter_native-8x8x64" > "$OUT/filter_native-8x8x64.log" 2>&1 \
+			|| { echo "filter_native (8x8x64) build failed"; rc=1; }
+		echo "=== tools: $OUT/lfsimg $OUT/filter_native-build/filter_native $OUT/filter_native-8x8x64/filter_native"
+		;;
+	rep) wb rep zephcore -DEXTRA_CONF_FILE="$FEMTO;$REP" || rc=1 ;;
+	rep-inject)
+		wb rep-inject zephcore -DEXTRA_CONF_FILE="$HERE/inject.conf;$REP" \
+			-DZEPHYR_EXTRA_MODULES="$HERE/lora_inject" || rc=1 ;;
+	rep-inject-log)
+		wb rep-inject-log zephcore \
+			-DEXTRA_CONF_FILE="$HERE/inject.conf;$REP;boards/common/packet_logging.conf;$HERE/printk_pty.conf" \
+			-DZEPHYR_EXTRA_MODULES="$HERE/lora_inject" || rc=1 ;;
+	rep-inject-small)
+		wb rep-inject-small zephcore -DEXTRA_CONF_FILE="$HERE/inject.conf;$REP" \
+			-DZEPHYR_EXTRA_MODULES="$HERE/lora_inject" -DCONFIG_ZEPHCORE_FILTER_MAX_RULES=8 \
+			-DCONFIG_ZEPHCORE_FILTER_MAX_CHANNELS=8 -DCONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE=64 || rc=1 ;;
+	rep-nofilter) wb rep-nofilter zephcore -DEXTRA_CONF_FILE="$FEMTO;$REP" -DCONFIG_ZEPHCORE_PACKET_FILTER=n || rc=1 ;;
+	room) wb room zephcore -DEXTRA_CONF_FILE="$FEMTO;boards/common/room_server.conf" || rc=1 ;;
+	comp) wb comp zephcore -DEXTRA_CONF_FILE="$FEMTO" || rc=1 ;;
+	room-up|comp-up)
+		if [ ! -f "$PRISTINE/CMakeLists.txt" ]; then
+			echo "=== $v skipped: no unmodified tree in $PRISTINE"
+			continue
+		fi
+		if [ $v = room-up ]; then
+			wb room-up "$PRISTINE" -DEXTRA_CONF_FILE="$FEMTO;boards/common/room_server.conf" || rc=1
+		else
+			wb comp-up "$PRISTINE" -DEXTRA_CONF_FILE="$FEMTO" || rc=1
+		fi
+		;;
+	*) echo "unknown variant $v"; rc=2 ;;
+	esac
+done
+exit $rc

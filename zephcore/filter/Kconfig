@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: MIT
+# Repeater packet filter (zephcore/filter/), sourced from zephcore/Kconfig.
+
+config ZEPHCORE_PACKET_FILTER
+	bool "Repeater packet filter"
+	depends on ZEPHCORE_ROLE_REPEATER
+	default y
+	help
+	  Relay rules, a keyed channel store and a per-origin advert rate
+	  limiter, configured at runtime with `filter ...` CLI commands and
+	  saved in /lfs/repeater/filter. See zephcore/filter/README.md.
+	  Off, the repeater is built as without this directory.
+
+if ZEPHCORE_PACKET_FILTER
+
+# The chosen node's name has a comma, which a function argument cannot hold.
+FILTER_DT_CHOSEN_SRAM := zephyr,sram
+
+# Size of the devicetree's chosen SRAM in kB; 0 when the devicetree names none.
+config ZEPHCORE_FILTER_SRAM_KB
+	int
+	default $(dt_chosen_reg_size_int,$(FILTER_DT_CHOSEN_SRAM),0,K)
+
+config ZEPHCORE_FILTER_MAX_RULES
+	int "Packet filter: maximum rules"
+	default 8 if ZEPHCORE_FILTER_SRAM_KB > 0 && ZEPHCORE_FILTER_SRAM_KB <= 64
+	default 32
+	range 2 32
+	help
+	  Rules the filter holds (about 220 bytes of RAM each). The default
+	  is 8 on a SoC with 64 KB of RAM or less.
+
+config ZEPHCORE_FILTER_MAX_CHANNELS
+	int "Packet filter: maximum keyed channels"
+	default 8 if ZEPHCORE_FILTER_SRAM_KB > 0 && ZEPHCORE_FILTER_SRAM_KB <= 64
+	default 32
+	range 2 32
+	help
+	  Channel keys stored for chan=, sender= and text= rules (50 bytes
+	  of RAM each). A rule names channels by bit in a 32-bit mask. The
+	  default is 8 on a SoC with 64 KB of RAM or less.
+
+config ZEPHCORE_FILTER_ADVERT_CACHE_SIZE
+	int "Packet filter: advert rate-limit origins"
+	default 64 if ZEPHCORE_FILTER_SRAM_KB > 0 && ZEPHCORE_FILTER_SRAM_KB <= 64
+	default 512
+	range 1 4096
+	help
+	  Advert origins the rate limiter remembers (8 bytes of RAM each).
+	  When full, the oldest origin is forgotten. The default is 64 on a
+	  SoC with 64 KB of RAM or less.
+
+endif # ZEPHCORE_PACKET_FILTER

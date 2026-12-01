@@ -1,0 +1,1333 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Console conformance and persistence checks of the repeater packet filter on the real firmware.
+
+    check.py --port /dev/ttyACM0                 a repeater on a serial port
+    check.py --native EXE --lfsimg TOOL          the native_sim build (nativesim/run.sh does this)
+
+Groups (--only, comma-separated; default: every group the target supports):
+
+  dispatch   `filter` recognised exactly as RepeaterMesh::handleCommand says; other commands still work
+  replies    recorded reference sessions (tests/differential/sessions) replayed on the console, byte
+             for byte; prefixes that depend only on `filter` and `region` commands
+  generated  cli-only sequences from the fuzzer's generator, expected replies from filter_native
+  persist    save delay and power-cut boundary, one write per burst, `reboot` after an edit, first
+             boot, saved bytes against filter_native
+  capacity   32 rules and 32 channels at maximum length, saved and reloaded
+  erase      factory reset, and an edit followed quickly by `erase`
+  damaged    damaged filter files at boot (native only: the flash image is edited offline)
+  rx         injected packets through the receive hooks (native build with the lora_inject radio)
+  remote     admin login and `filter` commands as CLI messages over injected packets (same build)
+
+On a serial port the tool refuses to start unless the filter is in a fresh node's state (no rules,
+only Public, defaults), or --discard-filter-config is given; it puts the filter back in that state at
+the end. It never sends `erase` to a serial port unless --allow-erase is given (erase wipes the whole
+node: identity, name, password, radio settings). Every byte sent and received goes to the log file.
+"""
+
+import argparse
+import json
+import os
+import random
+import re
+import struct
+import sys
+import time
+import traceback
+
+import devlib
+from devlib import (CheckError, LinkClosed, FilterNative, PUBLIC_PSK_HEX, SAVE_DELAY_S, filter_snapshot,
+                    is_fresh, parse_status, reset_fresh, session_prefix)
+
+FRESH_STATUS = "on; rules 0/{r}; chans 1/{c}; ratelimit advert 0h; cache 0/{n}; limiter 0; aborted 0"
+
+
+class Results:
+    def __init__(self, log):
+        self.log = log
+        self.items = []
+        self.group = "-"
+
+    def _add(self, status, name, detail):
+        self.items.append({"group": self.group, "name": name, "status": status, "detail": detail})
+        line = "%-4s %-9s %s%s" % (status, self.group, name, (" -- " + detail) if detail else "")
+        print(line, flush=True)
+        self.log.write(status.lower(), "%s %s %s" % (self.group, name, detail))
+
+    def check(self, name, ok, detail=""):
+        self._add("PASS" if ok else "FAIL", name, "" if ok else detail)
+        return ok
+
+    def expect(self, name, got, want):
+        ok = got == want
+        return self.check(name, ok, "got %r, want %r" % (got, want))
+
+    def skip(self, name, why):
+        self._add("SKIP", name, why)
+
+    def info(self, name, text):
+        self._add("INFO", name, text)
+
+    def counts(self):
+        c = {}
+        for i in self.items:
+            c[i["status"]] = c.get(i["status"], 0) + 1
+        return c
+
+
+class Ctx:
+    def __init__(self, args, target, log, res):
+        self.args = args
+        self.t = target
+        self.log = log
+        self.res = res
+        self.con = None
+        self.caps = None
+        self.native = target.kind == "native"
+        self.fn_exe = None          # filter_native at the device's capacity (set in preflight)
+        self.dirty = False          # the filter may not be fresh (restore at the end)
+        self.regions_added = []
+        self.repeat_saved = None    # serial: `get repeat` before the check turned relaying off
+        self.counter_only = 0
+
+    # -- restarts
+
+    def boot(self, erase_flash=False):
+        self.con = self.t.boot(erase_flash=erase_flash)
+        return self.con
+
+    def fresh_boot(self):
+        """Native: power off, remove the filter file, power on (a first boot of the filter)."""
+        self.t.stop()
+        self.t.file_rm()
+        return self.boot()
+
+    def restart(self):
+        """A power cycle that keeps the flash: power cut on native, `reboot` on a serial port."""
+        if self.native:
+            self.t.stop()
+            return self.boot()
+        self.con = self.t.reboot()
+        return self.con
+
+    def cmd(self, line, **kw):
+        return self.con.cmd(line, **kw)
+
+    def fn(self):
+        if not self.fn_exe:
+            return None
+        return FilterNative(self.fn_exe)
+
+    def wait_saved(self):
+        time.sleep(SAVE_DELAY_S + 0.6)
+
+
+# ---------------------------------------------------------------- preflight
+
+def preflight(ctx):
+    res = ctx.res
+    res.group = "preflight"
+    con = ctx.con
+    ver = ctx.cmd("ver").s
+    res.info("firmware", ver or "(no reply)")
+    st = ctx.cmd("filter")
+    p = parse_status(st.s)
+    if p is None:
+        res.check("filter command present", False, "`filter` answered %r" % st.s)
+        return False
+    ctx.caps = (p["max_rules"], p["max_chans"], p["max_cache"])
+    res.info("capacity", "rules %d, channels %d, advert origins %d" % ctx.caps)
+    ctx.fn_exe = devlib.find_filter_native(ctx.args.filter_native, ctx.caps)
+    res.info("filter_native", str(ctx.fn_exe) if ctx.fn_exe else
+             "none built at %d/%d/%d: checks against it are skipped (tests/differential/build.py --capacity "
+             "R,C,O)" % ctx.caps)
+    snap = filter_snapshot(con)
+    ctx.initial = snap
+    ctx.region_initial = ctx.cmd("region").s
+    res.info("regions", repr(ctx.region_initial))
+    if not is_fresh(snap):
+        ctx.log.note("filter state at start: %r" % snap)
+        if ctx.native:
+            res.info("start state", "not fresh (native image reused)")
+        elif not ctx.args.discard_filter_config:
+            print("\nThe filter on this repeater is not in a fresh node's state:\n  %s\n  rules: %s\n"
+                  "  channels: %s\nThe checks replace it. Re-run with --discard-filter-config to accept "
+                  "that (private channel keys cannot be read back, so they are lost)." %
+                  (snap["status"], snap["rules"], snap["chans"]), file=sys.stderr)
+            res.check("fresh filter at start", False, "not fresh; nothing was changed")
+            return False
+        else:
+            res.info("start state", "not fresh; discarded as requested: %r" % snap)
+    return True
+
+
+def restore(ctx):
+    """Leave the filter fresh and the region table as found; say what was left otherwise."""
+    if ctx.con is None:
+        return
+    for name in reversed(ctx.regions_added):
+        ctx.cmd(b"region remove " + name)
+    ctx.regions_added = []
+    reset_fresh(ctx.con)
+    snap = filter_snapshot(ctx.con)
+    ok = is_fresh(snap)
+    regions = ctx.cmd("region").s
+    ctx.res.group = "restore"
+    if ctx.repeat_saved == "> on":
+        r = ctx.cmd("set repeat on").s
+        ctx.res.check("relaying turned back on", ctx.cmd("get repeat").s == "> on", "set repeat on: %r" % r)
+        ctx.repeat_saved = None
+    ctx.res.check("filter left fresh", ok, repr(snap))
+    ctx.res.check("regions left as found", regions == getattr(ctx, "region_initial", regions),
+                  "now %r, was %r" % (regions, getattr(ctx, "region_initial", None)))
+    if ok:
+        time.sleep(SAVE_DELAY_S + 0.6)   # the fresh state is what the file holds
+        ctx.dirty = False
+
+
+# ---------------------------------------------------------------- dispatch
+
+def check_dispatch(ctx):
+    res = ctx.res
+    res.group = "dispatch"
+    r, c, n = ctx.caps
+    status = FRESH_STATUS.format(r=r, c=c, n=n)
+    usage = ("Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats")
+    cases = [
+        ("filter", status, "the filter's status line"),
+        ("filter   ", status, "trailing spaces: args empty"),
+        (" filter", status, "leading space stripped by handleCommand"),
+        ("   filter list", "no rules", "leading spaces"),
+        ("filterx", "Unknown command", "not the filter command: the stock CLI"),
+        ("filters list", "Unknown command", "not the filter command"),
+        ("FILTER", "Unknown command", "commands are case-sensitive"),
+        ("Filter list", "Unknown command", "commands are case-sensitive"),
+        ("filter\tlist", "Unknown command", "a tab is not the separator"),
+        ("filter bogus", usage, "the filter's usage line"),
+        ("filter ON", usage, "sub-commands are case-sensitive"),
+        ("ab|filter", "ab|" + status, "remote 'xx|' header reflected, rest dispatched"),
+        ("ab|filter list", "ab|no rules", "remote header"),
+        ("ab|filterx", "ab|Unknown command", "remote header, then the stock CLI"),
+    ]
+    for line, want, why in cases:
+        res.expect("%r (%s)" % (line, why), ctx.cmd(line).s, want)
+    got = ctx.cmd("", expect_reply=False).text
+    res.check("blank line: no reply", got is None, "got %r" % got)
+
+    # `region load`: an unindented name-like line ends the load uncommitted and runs as a command
+    before = ctx.cmd("region").s
+    ctx.cmd("region load")
+    res.expect("'filter' ends `region load` and runs", ctx.cmd("filter").s, status)
+    res.expect("region map unchanged after the aborted load", ctx.cmd("region").s, before)
+
+    # the rest of the CLI
+    v = ctx.cmd("ver").s or ""
+    res.check("ver", " (Build: " in v, "got %r" % v)
+    name = ctx.cmd("get name").s or ""
+    res.check("get name", name.startswith("> "), "got %r" % name)
+    orig = name[2:]
+    probe = (orig[:20] + "-fc") if orig else "fc"
+    res.expect("set name", ctx.cmd("set name " + probe).s, "OK")
+    res.expect("get name after set", ctx.cmd("get name").s, "> " + probe)
+    res.expect("set name restored", ctx.cmd("set name " + orig).s, "OK")
+    res.expect("get name restored", ctx.cmd("get name").s, "> " + orig)
+    res.expect("region listing", ctx.cmd("region").s, ctx.region_initial)
+    nb = ctx.cmd("neighbors").s
+    res.check("neighbors", nb is not None and nb != "Unknown command", "got %r" % nb)
+    res.expect("filter still answers", ctx.cmd("filter").s, status)
+
+
+# ---------------------------------------------------------------- replies
+
+COUNTERS = [
+    (re.compile(rb"\b(hits|pass)=\d+"), rb"\1=#"),
+    (re.compile(rb"\bair=\d+s"), rb"air=#s"),
+    (re.compile(rb"lim:\d+ abort:\d+ air:\d+s:\d+%"), rb"lim:# abort:# air:#s:#%"),
+    (re.compile(rb"\b(\d+):\d+(?=( \d+:\d+)*$)"), rb"\1:#"),
+    (re.compile(rb"\bcache \d+/"), rb"cache #/"),
+    (re.compile(rb"\blimiter \d+; aborted \d+"), rb"limiter #; aborted #"),
+]
+
+
+def without_counters(b):
+    """A reply with every traffic counter blanked: on a live repeater packets keep arriving while the
+    recorded sessions assume none."""
+    for rx, rep in COUNTERS:
+        b = rx.sub(rep, b)
+    return b
+
+
+def replay_steps(ctx, steps, label, fn=None):
+    """Run session steps on the console (and on filter_native when given); returns (pass, fail)."""
+    res = ctx.res
+    ok_n = bad_n = 0
+    for st in steps:
+        if st[0] == "region":
+            r = ctx.cmd(b"region put " + st[1])
+            if r.s != "OK - (flood allowed)":
+                res.check("%s: region put %r" % (label, st[1]), False, "got %r" % r.s)
+                bad_n += 1
+            else:
+                if st[1] not in ctx.regions_added:
+                    ctx.regions_added.append(st[1])
+            if fn:
+                fn.raw("region " + devlib.esc(st[1]))
+            continue
+        _, text, want, tag = st
+        line = b"filter" + ((b" " + text) if text else b"")
+        got = ctx.cmd(line).text
+        got = b"" if got is None else got
+        if fn:
+            fn.cli(text)
+        if got == want:
+            ok_n += 1
+        elif not ctx.native and without_counters(got) == without_counters(want):
+            ok_n += 1
+            ctx.counter_only += 1
+            ctx.log.note("counters differ (live traffic): %r vs recorded %r" % (got, want))
+        else:
+            bad_n += 1
+            res.check("%s: %s%s" % (label, devlib.show(line), (" [%s]" % tag) if tag else ""), False,
+                      "got %r, want %r" % (got, want))
+    return ok_n, bad_n
+
+
+def repeat_guard(ctx):
+    """Serial: the replayed sessions add arbitrary drop rules (`filter add` alone drops everything), so
+    the repeater stops relaying while they run (`set repeat off`), and relays again at the end."""
+    if ctx.native:
+        return True
+    if ctx.args.keep_repeating:
+        ctx.res.skip("%s on a live repeater" % ctx.res.group, "--keep-repeating: these sessions install drop rules")
+        return False
+    if ctx.repeat_saved is None:
+        ctx.repeat_saved = ctx.cmd("get repeat").s
+        if ctx.repeat_saved == "> on":
+            r = ctx.cmd("set repeat off").s
+            ctx.res.info("relaying", "turned off for the replayed sessions (%r); turned back on at the end" % r)
+    return True
+
+
+def fresh_for_replay(ctx):
+    if ctx.native and ctx.args.reset == "boot":
+        ctx.fresh_boot()
+    else:
+        for name in reversed(ctx.regions_added):
+            ctx.cmd(b"region remove " + name)
+        ctx.regions_added = []
+        reset_fresh(ctx.con)
+    ctx.dirty = True
+
+
+def check_replies(ctx):
+    res = ctx.res
+    res.group = "replies"
+    if not repeat_guard(ctx):
+        return
+    user_regions = ctx.region_initial not in ("*^ F\n", "*^ \n")
+    total_ok = total_bad = 0
+    full = partial = skipped = other_cap = 0
+    for path in devlib.all_sessions():
+        entries = devlib.sessions.load(path)
+        name = str(path.relative_to(devlib.SESSION_DIR))
+        cap = devlib.session_capacity(entries, name)
+        if cap != ctx.caps:
+            other_cap += 1          # recorded at another capacity: its replies name other limits
+            continue
+        steps, stop = session_prefix(entries)
+        if not any(s[0] == "cli" for s in steps):
+            skipped += 1
+            res.skip(name, "no replayable prefix (stops at: %s)" % stop)
+            continue
+        uses_regions = any(s[0] == "region" or b"region=" in s[1] for s in steps if s[0] in ("cli", "region"))
+        if uses_regions and user_regions:
+            skipped += 1
+            res.skip(name, "the repeater has regions defined; region names would resolve differently")
+            continue
+        fresh_for_replay(ctx)
+        fn = ctx.fn() if (ctx.native and ctx.args.reset == "boot") else None
+        ok_n, bad_n = replay_steps(ctx, steps, name, fn)
+        total_ok += ok_n
+        total_bad += bad_n
+        if stop == "end":
+            full += 1
+        else:
+            partial += 1
+        ncli = sum(1 for s in steps if s[0] == "cli")
+        res.check("%s: %d commands%s" % (name, ncli, "" if stop == "end" else " (prefix; stops at %s)" % stop),
+                  bad_n == 0, "%d of %d replies differ" % (bad_n, ncli))
+        if fn:
+            # the file the firmware saved for these commands, against filter_native's
+            fn.raw("flush")
+            want = fn.cfg()
+            fn.close()
+            ctx.wait_saved()
+            ctx.t.stop()
+            got = ctx.t.file_get()
+            res.check("%s: saved file equals filter_native's" % name, got == want,
+                      "got %s, want %s" % (got.hex() if got else got, want.hex() if want else want))
+            ctx.boot()
+    res.info("summary", "capacity %d/%d/%d: %d sessions whole, %d as a prefix, %d skipped (no replayable "
+             "prefix), %d not replayed (recorded at another capacity); %d replies equal, %d differ" %
+             (ctx.caps + (full, partial, skipped, other_cap, total_ok, total_bad)))
+    if full + partial == 0:
+        res.skip("recorded sessions", "none recorded at this device's capacity %d/%d/%d" % ctx.caps)
+    if ctx.counter_only:
+        res.info("live traffic", "%d of the equal replies differed only in traffic counters (see the log)"
+                 % ctx.counter_only)
+
+
+def check_generated(ctx):
+    res = ctx.res
+    res.group = "generated"
+    if not ctx.fn_exe:
+        res.skip("generated sequences", "no filter_native at this capacity (tests/differential/build.py)")
+        return
+    if not repeat_guard(ctx):
+        return
+    import fuzzgen
+    total = bad = 0
+    for seed in range(ctx.args.gen_seeds):
+        items = devlib.sessions.items(devlib.sessions.parse("\n".join(
+            "> " + x for x in fuzzgen.flatten(fuzzgen.generate(1000 + seed, capacity=ctx.caps)) if not x.startswith("#!"))))
+        fresh_for_replay(ctx)
+        fn = ctx.fn()
+        steps = []
+        for it in items:
+            verb, _, rest = it.partition(" ")
+            if verb == "region":
+                try:
+                    name = devlib.unesc(rest)
+                except ValueError:
+                    continue
+                if fn.raw(it).startswith("ok"):
+                    steps.append(("region", name))
+                continue
+            if verb != "cli":
+                continue
+            try:
+                text = devlib.unesc(rest)
+            except ValueError:
+                continue
+            if not devlib.typeable(text):
+                continue
+            resp = fn.raw(it)
+            if not resp.startswith("ok"):
+                continue
+            steps.append(("cli", text, devlib.unesc(resp[3:]) if len(resp) > 2 else b"", None))
+        fn.close()
+        ok_n, bad_n = replay_steps(ctx, steps, "seed %d" % (1000 + seed))
+        total += ok_n + bad_n
+        bad += bad_n
+    res.check("%d generated commands over %d sequences" % (total, ctx.args.gen_seeds), bad == 0,
+              "%d replies differ from filter_native" % bad)
+
+
+# ---------------------------------------------------------------- persistence
+
+EDITS = [
+    "filter add type=advert",
+    "filter add chan=#test sender=^bob throttle=60",
+    'filter add type=txt,data route=flood hops=[2,*] len=(10,100) snr=[*,-8.6] text="^RX in place"',
+    "filter add path=^a1>b2c3$ hsize=2,3 prob=25 action=forward",
+    "filter add chanhash=1f region=unscoped",
+    "filter chan add priv 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+    "filter add chan=priv,Public sender=^Spam|^Bot[0-9]+$",
+    "filter disable 1",
+    "filter move 3 0",
+    "filter ratelimit advert 48",
+    "filter off",
+]
+
+
+def run_fn(ctx, lines):
+    fn = ctx.fn()
+    for l in lines:
+        fn.cli(l[len("filter "):].encode() if l.startswith("filter ") else b"")
+    fn.raw("flush")
+    data = fn.cfg()
+    fn.close()
+    return data
+
+
+def check_persist(ctx):
+    res = ctx.res
+    res.group = "persist"
+    if ctx.native:
+        persist_native(ctx)
+    else:
+        persist_serial(ctx)
+
+
+def persist_native(ctx):
+    res = ctx.res
+    t = ctx.t
+    fresh_file = None
+    if ctx.fn_exe:
+        fn = ctx.fn()
+        fn.raw("flush")
+        fresh_file = fn.cfg()
+        fn.close()
+
+    # first boot: Public is provisioned and saved about 3 s after boot, with no command
+    t.stop()
+    t.file_rm()
+    mark = t.out_mark()
+    ctx.boot()
+    time.sleep(SAVE_DELAY_S + 0.8)
+    saves = t.saves_since(mark)
+    res.check("first boot saves once, unprompted", len(saves) == 1, "saves at uptime %r ms" % saves)
+    # RepeaterMesh::begin() loads the filter and logs "RepeaterMesh started" at the same uptime
+    began = next((t.log_uptime_ms(l) for _, l in t.out_since(mark) if "RepeaterMesh started" in l), None)
+    if saves and began is not None:
+        res.check("first-boot save 3000 ms after the load (+1 tick)", 3000 <= saves[0] - began <= 3060,
+                  "load at %r ms, save at %r ms" % (began, saves[0]))
+    t.stop()
+    got = t.file_get()
+    if fresh_file is not None:
+        res.check("first-boot file equals filter_native's", got == fresh_file,
+                  "got %s" % (got.hex() if got else got))
+    ctx.boot()
+    res.expect("first boot status", ctx.cmd("filter chan list").s, "0:Public:11")
+
+    # delay measured on the firmware's own clock: CLI log line to save log line
+    mark = t.out_mark()
+    r = ctx.cmd("filter add type=advert")
+    ctx.wait_saved()
+    lines = t.out_since(mark)
+    t_cmd = next((t.log_uptime_ms(l) for _, l in lines if "CLI cmd" in l and "filter add" in l), None)
+    saves = t.saves_since(mark)
+    if t_cmd is None or len(saves) != 1:
+        res.check("save follows the edit by 3000 ms", False, "cmd at %r, saves %r" % (t_cmd, saves))
+    else:
+        d = saves[0] - t_cmd
+        res.check("save follows the edit by 3000 ms (uptime clock, +1 tick)", 3000 <= d <= 3060,
+                  "%.0f ms" % d)
+        res.info("save delay", "%.0f ms after the command on the firmware clock" % d)
+
+    # burst: the deadline follows the latest edit; one write
+    mark = t.out_mark()
+    burst_uptimes = []
+    for i in range(5):
+        ctx.cmd("filter add type=txt hops=%d" % i)
+        time.sleep(0.8)
+    lines = t.out_since(mark)
+    burst_uptimes = [t.log_uptime_ms(l) for _, l in lines if "CLI cmd" in l and "filter add" in l]
+    time.sleep(SAVE_DELAY_S + 0.6)
+    saves = t.saves_since(mark)
+    res.check("a burst of 5 edits 0.8 s apart is written once", len(saves) == 1, "saves %r" % saves)
+    if saves and burst_uptimes:
+        d = saves[0] - burst_uptimes[-1]
+        res.check("burst saved 3000 ms after its latest edit", 3000 <= d <= 3060, "%.0f ms" % d)
+
+    # what writes and what does not
+    quiet_cmds = ["filter", "filter list", "filter get 0", "filter stats", "filter stats reset",
+                  "filter ratelimit", "filter ratelimit clear", "filter chan", "filter chan list", "filter on"]
+    mark = t.out_mark()
+    for c in quiet_cmds:
+        ctx.cmd(c)
+    time.sleep(SAVE_DELAY_S + 0.6)
+    res.check("show commands, stats reset, ratelimit clear and a no-op `on` write nothing",
+              t.saves_since(mark) == [], "saves %r" % t.saves_since(mark))
+    for c, why in (("filter add foo=bar", "a rejected add"), ("filter ratelimit advert 0", "window set to its value"),
+                   ("filter enable 0", "enabling an enabled rule")):
+        mark = t.out_mark()
+        rr = ctx.cmd(c)
+        time.sleep(SAVE_DELAY_S + 0.6)
+        res.check("%s is an edit and writes once (PARITY 'same on purpose')" % why,
+                  len(t.saves_since(mark)) == 1, "reply %r, saves %r" % (rr.s, t.saves_since(mark)))
+
+    # the power-cut boundary, by bisection on the wall clock
+    def survives(delay):
+        t.stop()
+        t.file_rm()
+        ctx.boot()
+        time.sleep(0.05)
+        t0 = ctx.cmd("filter add type=ack").t_reply
+        time.sleep(max(0.0, delay - (time.monotonic() - t0)))
+        t.stop()
+        ctx.boot()
+        lst = ctx.cmd("filter list").s
+        return lst == "0: drop type=ack"
+
+    lo, hi = 2.0, 4.0
+    lo_ok, hi_ok = survives(lo), survives(hi)
+    res.check("power cut 2.0 s after an edit loses it", not lo_ok, "edit survived")
+    res.check("power cut 4.0 s after an edit keeps it", hi_ok, "edit lost")
+    if not lo_ok and hi_ok:
+        for _ in range(6):
+            mid = (lo + hi) / 2
+            if survives(mid):
+                hi = mid
+            else:
+                lo = mid
+        res.info("power-cut boundary", "between %.3f and %.3f s after the edit's reply (documented: about 3 s)"
+                 % (lo, hi))
+        res.check("power-cut boundary within 3.0 s +- 0.15 s", 2.85 <= lo and hi <= 3.15,
+                  "boundary %.3f..%.3f s" % (lo, hi))
+
+    # `reboot` typed after an edit: the reboot runs 2 s after the command
+    for wait, want in ((0.0, False), (1.5, True), (3.6, True)):
+        t.stop()
+        t.file_rm()
+        ctx.boot()
+        t0 = ctx.cmd("filter add type=path").t_reply
+        time.sleep(max(0.0, wait - (time.monotonic() - t0)))
+        mark = t.out_mark()
+        rr = ctx.cmd("reboot")
+        exited = t.wait_exit(8)
+        saved_before = t.saves_since(mark)
+        ctx.boot()
+        kept = ctx.cmd("filter list").s == "0: drop type=path"
+        res.check("`reboot` %.1f s after an edit %s it" % (wait, "keeps" if want else "loses"),
+                  exited and kept == want and rr.s == "OK - rebooting",
+                  "reply %r, exited %r, kept %r, saves before exit %r" % (rr.s, exited, kept, saved_before))
+
+    persist_full_volume(ctx)
+
+    # saved bytes against filter_native, for a varied set of edits
+    if not ctx.fn_exe:
+        res.skip("saved bytes equal filter_native's", "filter_native not found")
+        return
+    t.stop()
+    t.file_rm()
+    ctx.boot()
+    for l in EDITS:
+        ctx.cmd(l)
+    ctx.wait_saved()
+    t.stop()
+    got = t.file_get()
+    want = run_fn(ctx, EDITS)
+    res.check("saved bytes equal filter_native's for the same %d commands" % len(EDITS), got == want,
+              "got %s, want %s" % (got.hex() if got else got, want.hex() if want else want))
+    ctx.boot()
+    snap = filter_snapshot(ctx.con)
+    res.check("state after reload is the edited state", snap["on"] is False and snap["hours"] == 48 and
+              len(snap["rules"]) == 6, repr(snap))
+    ctx.dirty = True
+
+
+def persist_full_volume(ctx):
+    """A save that fails because the volume is full: logged, not retried, the old file left whole, the
+    edit lost at the next boot; a later edit tries again (docs/FILTER.md: a failed save)."""
+    res = ctx.res
+    t = ctx.t
+    ctx.fresh_boot()
+    n_rules = min(22, ctx.caps[0] - 1)        # leaves room for the edit; never stored inline by littlefs
+    for i in range(n_rules):
+        ctx.cmd("filter add type=txt hops=%d hsize=4" % i)
+    ctx.wait_saved()
+    t.stop()
+    before = t.file_get()
+    n = 0
+    while n < 200:
+        t.file_put(b"\xa5" * 4000, "/junk%03d" % n)
+        n += 1
+        if int(t.df()["total"]) - int(t.df()["used"]) <= 1:
+            break
+    for _ in range(3):                         # until the last write did not fit
+        try:
+            t.file_put(b"\xa5" * 4000, "/junk%03d" % n)
+            n += 1
+        except CheckError:
+            break
+    df = t.df()
+    res.info("full volume", "%d junk files; %s of %s blocks in use" % (n, df["used"], df["total"]))
+    mark = t.out_mark()
+    ctx.boot()
+    ctx.cmd("filter add type=advert hsize=4")
+    time.sleep(SAVE_DELAY_S + 1.0)
+    errs = [l for _, l in t.out_since(mark) if "<err>" in l and "filter:" in l]
+    res.check("a save that does not fit is logged as an error", len(errs) == 1 and not t.saves_since(mark),
+              "errors %r, saves %r" % (errs, t.saves_since(mark)))
+    time.sleep(6)
+    errs2 = [l for _, l in t.out_since(mark) if "<err>" in l and "filter:" in l]
+    res.check("and not retried", len(errs2) == len(errs), "errors %r" % errs2)
+    st = parse_status(ctx.cmd("filter").s)
+    res.check("the edit stays in RAM", st is not None and st["rules"] == n_rules + 1, repr(st))
+    ctx.cmd("filter ratelimit advert 0")
+    time.sleep(SAVE_DELAY_S + 1.0)
+    errs3 = [l for _, l in t.out_since(mark) if "<err>" in l and "filter:" in l]
+    res.check("a later edit (window set to its value) tries again", len(errs3) == len(errs2) + 1, repr(errs3))
+    t.stop()
+    res.check("the old file is left whole", t.file_get() == before, "file changed")
+    ctx.boot()
+    st = parse_status(ctx.cmd("filter").s)
+    res.check("the unsaved edit is gone after a power cycle", st is not None and st["rules"] == n_rules,
+              repr(st))
+    t.stop()
+    for i in range(n):
+        t.file_rm("/junk%03d" % i)
+
+
+def persist_serial(ctx):
+    res = ctx.res
+    res.info("method", "restarts use the `reboot` command, which runs 2 s after it is typed; there is no "
+             "power cut and no flash access on a serial port")
+    logs_on_console = any("Saved filter" in l for _, l in ctx.con.logs)
+
+    def edit_then_reboot(wait):
+        reset_fresh(ctx.con)
+        time.sleep(SAVE_DELAY_S + 0.6)
+        t0 = ctx.cmd("filter add type=ack hsize=4").t_reply
+        time.sleep(max(0.0, wait - (time.monotonic() - t0)))   # measured from the reply, not the drain
+        ctx.restart()
+        return ctx.cmd("filter list").s == "0: drop type=ack hsize=4"
+
+    ctx.dirty = True
+    res.check("edit kept by `reboot` typed 3.5 s later", edit_then_reboot(3.5), "edit lost")
+    res.check("edit lost by `reboot` typed at once (reboot runs 2 s later, save is due at 3 s)",
+              not edit_then_reboot(0.0), "edit survived")
+    lo, hi = 0.0, 3.5
+    for _ in range(4):
+        mid = (lo + hi) / 2
+        if edit_then_reboot(mid):
+            hi = mid
+        else:
+            lo = mid
+    res.info("reboot boundary", "an edit survives `reboot` typed %.2f..%.2f s after its reply (expected about "
+             "0.95 s: 3 s save delay minus the 2 s reboot delay and ZephyrBoard::reboot()'s 50 ms)" % (lo, hi))
+    res.check("reboot boundary near 1 s", 0.6 <= lo and hi <= 1.5, "%.2f..%.2f s" % (lo, hi))
+
+    # burst / no-write commands: only observable when the firmware logs to this console
+    if logs_on_console:
+        mark = len(ctx.con.logs)
+        for i in range(5):
+            ctx.cmd("filter add type=txt hsize=4 hops=%d" % i)
+            time.sleep(0.8)
+        time.sleep(SAVE_DELAY_S + 0.6)
+        ctx.con.drain()
+        saves = [l for _, l in ctx.con.logs[mark:] if "Saved filter" in l]
+        res.check("a burst of 5 edits is written once (console log)", len(saves) == 1, repr(saves))
+    else:
+        res.skip("one write per burst", "the firmware does not log to this console (release builds log "
+                 "nothing); observable on the native build")
+
+
+# ---------------------------------------------------------------- capacity
+
+def capacity_commands(caps):
+    rules, chans, _ = caps
+    cmds = []
+    names = []
+    for i in range(1, chans):
+        if i % 3 == 0:
+            name = "priv chan %02d" % i            # 13 bytes, a space, a 32-byte key
+            psk = "%02x" % i * 32
+            cmds.append('filter chan add "%s" %s' % (name, psk))
+        elif i % 3 == 1:
+            name = "#cap-channel-%02d" % i          # 15 bytes: the name limit
+            cmds.append("filter chan add %s" % name)
+        else:
+            name = "16key-chan-%02d" % i
+            cmds.append("filter chan add %s %s" % (name, "%02x" % (i + 100) * 16))
+        names.append(name)
+    for i in range(rules):
+        ch = names[i % len(names)] if names else "Public"
+        chq = '"%s"' % ch if " " in ch else ch
+        if i % 2 == 0:
+            sender = ("^S%02d" % i + "abcdefghijk$|^Tuvwxyz012345").ljust(31, "Z")[:31]
+            text = ("^T%02d" % i + "abcdefghijklmnop|qrstuvwxyz0123456|789ABCDEFGHIJKLMN").ljust(63, "Q")[:63]
+            c = "filter add sender=%s text=%s path=^a1b2c3d4>e5f6a7b8>c9d0e1f2>a3b4c5%02x hsize=4 chan=%s" % (
+                sender, text, i, chq)
+        else:
+            c = ("filter add type=advert,txt,data,msg,ack,req,response,path route=flood hops=(2,%d) "
+                 "len=[10,184] snr=[-20.25,10.5] hsize=4 chanhash=%02x prob=%d throttle=65535 action=forward"
+                 % (i + 3, i, i % 100 + 1))
+        cmds.append(c)
+    return cmds
+
+
+def check_capacity(ctx):
+    res = ctx.res
+    res.group = "capacity"
+    rules, chans, _ = ctx.caps
+    if ctx.native:
+        ctx.fresh_boot()
+    else:
+        reset_fresh(ctx.con)
+    ctx.dirty = True
+    cmds = capacity_commands(ctx.caps)
+    bad = []
+    for i, c in enumerate(cmds):
+        assert len(c) - len("filter ") <= 184, c
+        r = ctx.cmd(c).s or ""
+        if not r.startswith("OK"):
+            bad.append((c, r))
+        if i == chans - 2:
+            # channel store full, rule list not yet
+            res.expect("`filter chan add` on a full store", ctx.cmd("filter chan add #one-more").s,
+                       "Err - bad psk or store full")
+            res.expect("`filter add chan=#new` on a full store", ctx.cmd("filter add chan=#one-more hsize=4").s,
+                       "Err - chan store full")
+    res.check("%d channel and %d rule commands accepted" % (chans - 1, rules), not bad, repr(bad[:3]))
+    st = parse_status(ctx.cmd("filter").s)
+    res.check("store full", st and st["rules"] == rules and st["chans"] == chans, repr(st))
+    res.expect("one rule more is refused", ctx.cmd("filter add type=advert hsize=4").s, "Err - rule list full")
+    before = filter_snapshot(ctx.con)
+    gets = [ctx.cmd("filter get %d" % i).s for i in range(rules)]
+    ctx.wait_saved()
+    if ctx.native:
+        ctx.t.stop()
+        data = ctx.t.file_get()
+        size = len(data) if data else 0
+        res.expect("file size: 7 + 190 per rule + 50 per channel", size, 7 + 190 * rules + 50 * chans)
+        df = ctx.t.df()
+        used, total, blk = int(df["used"]), int(df["total"]), int(df["block"])
+        res.info("filesystem", "filter file %d bytes; volume %d of %d blocks of %d bytes in use (%d KB free)"
+                 % (size, used, total, blk, (total - used) * blk // 1024))
+        if ctx.fn_exe:
+            want = run_fn(ctx, cmds)
+            res.check("full file equals filter_native's", data == want, "differs")
+        ctx.boot()
+    else:
+        res.info("file size", "%d bytes by the format (not observable here)" % (7 + 190 * rules + 50 * chans))
+        ctx.restart()
+    after = filter_snapshot(ctx.con)
+    res.check("listings identical after restart", after == before, "before %r, after %r" % (before, after))
+    gets2 = [ctx.cmd("filter get %d" % i).s for i in range(rules)]
+    res.check("`filter get` of every rule identical after restart", gets2 == gets,
+              "first difference at %r" % next((i for i in range(rules) if gets[i] != gets2[i]), None))
+
+
+# ---------------------------------------------------------------- erase
+
+def check_erase(ctx):
+    res = ctx.res
+    res.group = "erase"
+    if not ctx.native and not ctx.args.allow_erase:
+        res.skip("factory reset", "needs --allow-erase (wipes identity, name, password and radio settings)")
+        return
+    t = ctx.t
+    ctx.dirty = True
+
+    def do_erase():
+        mark = t.out_mark() if ctx.native else None
+        r = ctx.cmd("erase")
+        ok = r.s == "File system erase: OK - rebooting"
+        if ctx.native:
+            exited = t.wait_exit(8)
+            saves = t.saves_since(mark)
+            ctx.boot()
+            return ok and exited, saves, r.s
+        try:
+            while True:
+                ctx.con.pump(0.2)
+        except LinkClosed:
+            pass
+        except Exception:
+            pass
+        t.stop()
+        time.sleep(4)
+        ctx.con = t.connect()
+        return ok, [], r.s
+
+    reset_fresh(ctx.con)
+    ctx.cmd("filter add type=advert hsize=4")
+    ctx.cmd("filter chan add #erase-test")
+    ctx.cmd("filter ratelimit advert 5")
+    ctx.wait_saved()
+    ok, saves, reply = do_erase()
+    res.check("erase answers and reboots", ok, "reply %r" % reply)
+    snap = filter_snapshot(ctx.con)
+    res.check("after erase the filter is a fresh node's", is_fresh(snap), repr(snap))
+    if ctx.native:
+        time.sleep(SAVE_DELAY_S + 0.6)
+        t.stop()
+        data = t.file_get()
+        ctx.boot()
+        res.check("and has saved its Public channel by 3 s after boot", data is not None and
+                  data[:4] == bytes([7, 1, 0, 1]), "file %r" % (data.hex() if data else data))
+
+    for delay in (0.2, 1.5):
+        ctx.cmd("filter add type=advert hsize=4")
+        time.sleep(delay)
+        ok, saves, reply = do_erase()
+        snap = filter_snapshot(ctx.con)
+        res.check("edit then `erase` %.1f s later: rules do not come back" % delay,
+                  ok and is_fresh(snap), "reply %r, state %r" % (reply, snap))
+        if ctx.native:
+            res.check("edit then `erase` %.1f s later: nothing saved between erase and reboot" % delay,
+                      saves == [], "saves at %r" % saves)
+
+
+# ---------------------------------------------------------------- damaged files
+
+def check_damaged(ctx):
+    res = ctx.res
+    res.group = "damaged"
+    if not ctx.native:
+        res.skip("damaged files", "needs offline access to the flash (native build)")
+        return
+    t = ctx.t
+    setup = ["filter add type=advert", "filter add type=txt hops=[2,*]", "filter add chan=#dmg-a sender=^x",
+             "filter add route=direct action=forward", "filter chan add #dmg-b", "filter ratelimit advert 3"]
+    ctx.fresh_boot()
+    for c in setup:
+        ctx.cmd(c)
+    ctx.wait_saved()
+    t.stop()
+    good = t.file_get()
+    res.check("baseline file: 4 rules, 3 channels", good is not None and len(good) == 7 + 4 * 190 + 3 * 50,
+              "len %r" % (len(good) if good else None))
+    if not good:
+        return
+
+    def flip(b, i):
+        b = bytearray(b)
+        b[i] ^= 0x5A
+        return bytes(b)
+
+    r1 = 7 + 190
+    variants = [
+        ("unknown version", bytes([8]) + good[1:], "empty"),
+        ("version 6", bytes([6]) + good[1:], "empty"),
+        ("bad header: enabled byte 2", good[:1] + bytes([2]) + good[2:], "empty"),
+        ("bad header: 40 rules", good[:2] + bytes([40]) + good[3:], "empty"),
+        ("bad header: window 721 h", good[:5] + struct.pack("<H", 721) + good[7:], "empty"),
+        ("header cut short", good[:4], "empty"),
+        ("empty file", b"", "empty"),
+        ("bad CRC in rule 1", flip(good, r1 + 10), "salvaged"),
+        ("bad CRC in rule 0", flip(good, 7 + 3), "salvaged"),
+        ("cut inside rule 2", good[:7 + 2 * 190 + 50], "salvaged"),
+        ("cut inside channel 1", good[:7 + 4 * 190 + 60], "salvaged"),
+        ("bad channel record 2 (secret length 7)", good[:7 + 4 * 190 + 2 * 50 + 48] + bytes([7]) +
+         good[7 + 4 * 190 + 2 * 50 + 49:], "salvaged"),
+    ]
+    for label, data, kind in variants:
+        t.stop()
+        t.file_put(data)
+        ctx.boot()
+        snap = filter_snapshot(ctx.con)
+        if kind == "empty":
+            ok = snap["on"] and snap["hours"] == 0 and snap["rules"] == ["no rules"] and snap["chans"] == []
+            res.check("%s: empty filter (on, no rules, no channels, window 0)" % label, ok, repr(snap))
+        if ctx.fn_exe:
+            fn = ctx.fn()
+            fn.raw("cfg put" + (" " + data.hex() if data else ""))
+            fn.raw("reboot")
+            want = {"status": fn.cli(b"").decode("latin-1")}
+            fn.close()
+            res.expect("%s: status equals filter_native's" % label, snap["status"], want["status"])
+            fn = ctx.fn()
+            fn.raw("cfg put" + (" " + data.hex() if data else ""))
+            fn.raw("reboot")
+            want_rules = fn.cli(b"list").decode("latin-1").split("\n")
+            want_chans = fn.cli(b"chan list").decode("latin-1")
+            fn.close()
+            res.expect("%s: rules equal filter_native's" % label, snap["rules"], want_rules)
+            got_chans = ctx.cmd("filter chan list").s
+            res.expect("%s: channels equal filter_native's" % label, got_chans, want_chans)
+        time.sleep(SAVE_DELAY_S + 0.6)
+        t.stop()
+        after = t.file_get()
+        res.check("%s: file left as it is" % label, after == data, "rewritten: %s" % (after.hex() if after else after))
+    t.stop()
+    t.file_rm()
+    ctx.boot()
+    res.check("absent file: a fresh node (Public stored)", is_fresh(filter_snapshot(ctx.con)), "")
+
+
+# ---------------------------------------------------------------- receive path (lora_inject build)
+
+class Radio:
+    """Injected receptions and the transmits they cause (native build with the lora_inject radio)."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.t = ctx.t
+        self.rng = random.Random(7)
+        self.self_hash = None
+        for _, line in self.t.out:
+            m = devlib.re.search(r"Repeater ID: ([0-9a-f]{2})", line)
+            if m:
+                self.self_hash = int(m.group(1), 16)
+
+    def unique(self, n):
+        return bytes(self.rng.randrange(256) for _ in range(n))
+
+    def flood_msg(self, ptype=2, path=b""):
+        dest = (self.self_hash + 1) & 0xFF
+        payload = bytes([dest, (dest + 7) & 0xFF]) + self.unique(18)
+        return devlib.oracle_client.packet(1, ptype, payload, path=path)
+
+    def group_text(self, psk, sender, text):
+        ts = self.rng.randrange(1 << 30)
+        pl = devlib.oracle_client.group_payload(psk, devlib.oracle_client.group_text(sender, text, ts=ts))
+        return devlib.oracle_client.packet(1, 5, pl)
+
+    def inject_ok(self, wire):
+        return self.t.inject_armed(wire)
+
+    def send(self, wire, wait=3.0):
+        """Inject one packet; True if the repeater retransmitted its payload within `wait` seconds."""
+        n0 = self.inject_ok(wire)
+        payload = parse_wire(wire)[3]
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            for ev in self.t.radio_events()[n0:]:
+                if ev[0] == "tx":
+                    p = parse_wire(ev[2])
+                    if p and p[3] == payload:
+                        return True
+            time.sleep(0.05)
+        return False
+
+
+def parse_wire(b):
+    """(header, transport codes, path, payload) of a wire packet, or None."""
+    if len(b) < 2:
+        return None
+    hdr = b[0]
+    i = 1
+    codes = None
+    if hdr & 3 in (0, 3):
+        codes = b[1:5]
+        i = 5
+    if i >= len(b):
+        return None
+    pl = b[i]
+    hs = (pl >> 6) + 1
+    n = (pl & 63) * hs
+    return hdr, codes, b[i + 1:i + 1 + n], b[i + 1 + n:]
+
+
+def check_rx(ctx):
+    res = ctx.res
+    res.group = "rx"
+    if not (ctx.native and ctx.t.inject):
+        res.skip("receive path", "needs the native build with the lora_inject radio (nativesim)")
+        return
+    ctx.fresh_boot()
+    time.sleep(12)    # let the boot advert go out first
+    radio = Radio(ctx)
+    if radio.self_hash is None:
+        res.check("repeater id in the log", False, "no 'Repeater ID' line")
+        return
+    oc = devlib.oracle_client
+    psk = bytes.fromhex(PUBLIC_PSK_HEX)
+    ctx.dirty = True
+
+    res.check("no rules: a flood TXT_MSG is relayed", radio.send(radio.flood_msg()), "not relayed")
+    res.expect("count rule added", ctx.cmd("filter add type=msg action=forward").s, "OK - rule 0 added")
+    res.check("counting rule: still relayed", radio.send(radio.flood_msg()), "not relayed")
+    res.check("counting rule: still relayed (2)", radio.send(radio.flood_msg()), "not relayed")
+    res.expect("counting rule: hits 2", ctx.cmd("filter get 0").s, "forward type=msg hits=2 air=0s")
+    res.check("other types not counted", radio.send(radio.flood_msg(ptype=0)), "REQ not relayed")
+    res.expect("counting rule: still hits 2", ctx.cmd("filter get 0").s, "forward type=msg hits=2 air=0s")
+    ctx.cmd("filter clear")
+    res.expect("drop rule added", ctx.cmd("filter add type=msg").s, "OK - rule 0 added")
+    res.check("drop rule: TXT_MSG not relayed", not radio.send(radio.flood_msg()), "relayed")
+    res.check("drop rule: REQ still relayed", radio.send(radio.flood_msg(ptype=0)), "not relayed")
+    g = ctx.cmd("filter get 0").s or ""
+    res.check("drop rule: hits 1", g.startswith("drop type=msg hits=1 air="), "got %r" % g)
+    st = ctx.cmd("filter stats").s or ""
+    res.check("stats show the hit", st.startswith("lim:0 abort:0 air:") and st.endswith("hits: 0:1"), repr(st))
+    res.expect("filter off", ctx.cmd("filter off").s, "OK - filter off")
+    res.check("filter off: TXT_MSG relayed despite the rule", radio.send(radio.flood_msg()), "not relayed")
+    ctx.cmd("filter on")
+    res.check("filter on: dropped again", not radio.send(radio.flood_msg()), "relayed")
+    ctx.cmd("filter clear")
+
+    # content rules: Public is stored on a fresh node, so its messages are decrypted
+    res.expect("content rule", ctx.cmd("filter add chan=Public text=^drop-me").s, "OK - rule 0 added")
+    res.check("content rule: matching Public message not relayed",
+              not radio.send(radio.group_text(psk, "Alice", "drop-me 1")), "relayed")
+    res.check("content rule: other Public message relayed",
+              radio.send(radio.group_text(psk, "Alice", "keep me")), "not relayed")
+    ctx.cmd("filter add sender=^Bob$ action=forward")
+    res.check("sender counting rule: relayed", radio.send(radio.group_text(psk, "Bob", "hello")), "not relayed")
+    g0, g1 = ctx.cmd("filter get 0").s or "", ctx.cmd("filter get 1").s or ""
+    res.check("content hits", g0.startswith("drop chan=Public text=^drop-me hits=1") and
+              g1.startswith("forward sender=^Bob$ hits=1"), "%r / %r" % (g0, g1))
+    other = bytes(range(16))
+    res.check("a channel the repeater does not store is relayed (no decrypt)",
+              radio.send(radio.group_text(other, "Alice", "drop-me 2")), "not relayed")
+    ctx.cmd("filter chan del Public")
+    res.check("Public deleted: its messages are no longer decrypted, so relayed",
+              radio.send(radio.group_text(psk, "Alice", "drop-me 3")), "not relayed")
+    ctx.cmd("filter clear")
+    ctx.cmd("filter chan add Public %s" % PUBLIC_PSK_HEX)
+
+    # regions: the arrival region the repeater derives from a transport code (RepeaterFilter.cpp
+    # filterRegion), against region= rules resolved by name prefix
+    import hashlib
+    import hmac
+
+    def transport_code(name, ptype, payload):
+        key = hashlib.sha256(("#" + name).encode()).digest()[:16]      # RegionMap: implicit hashtag key
+        d = hmac.new(key, bytes([ptype]) + payload, hashlib.sha256).digest()
+        code = d[0] | d[1] << 8
+        return 1 if code == 0 else 0xFFFE if code == 0xFFFF else code
+
+    def scoped_msg(region):
+        payload = bytes([(radio.self_hash + 1) & 0xFF, 0x33]) + radio.unique(18)
+        code = transport_code(region, 2, payload) if region else 0x1234
+        return oc.packet(0, 2, payload, codes=(code, 0))
+
+    res.expect("region put", ctx.cmd("region put FiltTest").s, "OK - (flood allowed)")
+    ctx.regions_added.append(b"FiltTest")
+    res.expect("region rule (prefix resolved)", ctx.cmd("filter add region=FiltT action=forward").s,
+               "OK - rule 0 added")
+    res.expect("region rule listed by its full name", ctx.cmd("filter list").s, "0: forward region=FiltTest")
+    ctx.cmd("filter add region=unscoped action=forward")
+    res.check("transport flood in the region relayed", radio.send(scoped_msg("FiltTest")), "not relayed")
+    res.check("plain flood (unscoped) relayed", radio.send(radio.flood_msg()), "not relayed")
+    res.check("transport flood with an unknown code not relayed (stock region check)",
+              not radio.send(scoped_msg(None)), "relayed")
+    g0, g1 = ctx.cmd("filter get 0").s or "", ctx.cmd("filter get 1").s or ""
+    res.check("region hits: 1 in FiltTest, 1 unscoped, the unknown code in neither",
+              g0.startswith("forward region=FiltTest hits=1") and g1.startswith("forward region=unscoped hits=1"),
+              "%r / %r" % (g0, g1))
+    ctx.cmd("filter clear")
+    ctx.cmd("region remove FiltTest")
+    ctx.regions_added.remove(b"FiltTest")
+
+    # advert limiter: needs signed adverts
+    try:
+        import nacl.signing
+    except ImportError:
+        res.skip("advert limiter", "PyNaCl is not installed (needed to sign adverts)")
+        return
+    key = nacl.signing.SigningKey(bytes(range(32)))
+    pub = bytes(key.verify_key)
+
+    def advert(ts):
+        app = bytes([0x82]) + b"lim-test"   # repeater type, name
+        sig = key.sign(pub + struct.pack("<I", ts) + app).signature
+        return oc.packet(1, 4, pub + struct.pack("<I", ts) + sig + app)
+
+    res.expect("ratelimit 1 h", ctx.cmd("filter ratelimit advert 1").s, "OK - advert ratelimit 1h")
+    res.check("first advert of a node relayed", radio.send(advert(1800000000)), "not relayed")
+    res.check("its next advert within the window dropped", not radio.send(advert(1800000100)), "relayed")
+    st = parse_status(ctx.cmd("filter").s)
+    res.check("limiter counted one drop, one origin cached", st and st["limiter"] == 1 and st["cache"] == 1,
+              repr(st))
+    res.expect("ratelimit clear", ctx.cmd("filter ratelimit clear").s, "OK - advert cache cleared")
+    res.check("after clear the node's advert is relayed again", radio.send(advert(1800000200)), "not relayed")
+    ctx.cmd("filter ratelimit advert 0")
+
+
+# ---------------------------------------------------------------- remote admin over the mesh
+
+def check_remote(ctx):
+    """Log in as admin over injected packets, send `filter` commands as CLI text messages, decrypt the
+    repeater's replies from its transmits and compare them with the console's."""
+    res = ctx.res
+    res.group = "remote"
+    if not (ctx.native and ctx.t.inject):
+        res.skip("remote admin", "needs the native build with the lora_inject radio (nativesim)")
+        return
+    try:
+        import nacl.bindings as nb
+        import nacl.signing
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    except ImportError as e:
+        res.skip("remote admin", "needs PyNaCl and cryptography (%s)" % e)
+        return
+    import hashlib
+    import hmac
+    oc = devlib.oracle_client
+    ctx.fresh_boot()
+    time.sleep(12)
+    radio = Radio(ctx)
+    ctx.dirty = True
+    rep_pub = bytes.fromhex((ctx.cmd("get public.key").s or "> ")[2:])
+    if len(rep_pub) != 32:
+        res.check("repeater public key", False, "get public.key gave %r" % rep_pub.hex())
+        return
+    for i in range(1, 256):
+        key = nacl.signing.SigningKey(bytes([i]) * 32)
+        pub = bytes(key.verify_key)
+        if pub[0] != rep_pub[0]:
+            break
+    secret = nb.crypto_scalarmult(nb.crypto_sign_ed25519_sk_to_curve25519(bytes(key) + pub),
+                                  nb.crypto_sign_ed25519_pk_to_curve25519(rep_pub))
+
+    def seal(plain):
+        return oc.group_payload(secret, plain)[1:]          # MAC(2) | AES-128-ECB, as encryptThenMAC
+
+    def unseal(mac_ct):
+        mac, ct = mac_ct[:2], mac_ct[2:]
+        if hmac.new(secret, ct, hashlib.sha256).digest()[:2] != mac or not ct or len(ct) % 16:
+            return None
+        d = Cipher(algorithms.AES(secret[:16]), modes.ECB()).decryptor()
+        return d.update(ct) + d.finalize()
+
+    def wait_tx(n0, pred, wait=6.0):
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            for ev in ctx.t.radio_events()[n0:]:
+                if ev[0] == "tx":
+                    p = parse_wire(ev[2])
+                    if p and pred(p):
+                        return p
+            time.sleep(0.05)
+        return None
+
+    ts = [1800000000]
+
+    def remote(cmd):
+        ts[0] += 5
+        body = struct.pack("<I", ts[0]) + bytes([1 << 2]) + cmd.encode("latin-1")   # TXT_TYPE_CLI_DATA
+        wire = oc.packet(1, 2, bytes([rep_pub[0], pub[0]]) + seal(body))
+        n0 = radio.inject_ok(wire)
+        p = wait_tx(n0, lambda p: (p[0] >> 2) & 15 == 2 and p[3][:2] == bytes([pub[0], rep_pub[0]]))
+        if p is None:
+            return None
+        plain = unseal(p[3][2:])
+        if plain is None:
+            return b"<undecryptable>"
+        return plain[5:].split(b"\0", 1)[0]
+
+    mark = ctx.t.out_mark()
+    login = oc.packet(1, 7, bytes([rep_pub[0]]) + pub + seal(struct.pack("<I", ts[0]) + b"password"))
+    n0 = radio.inject_ok(login)
+    resp = wait_tx(n0, lambda p: p[3][:2] == bytes([pub[0], rep_pub[0]]))
+    logged = ctx.t.wait_out("Login success", mark, 3)
+    res.check("admin login over the mesh (default password)", logged and resp is not None,
+              "login log %r, response %r" % (logged, resp))
+    if not logged:
+        return
+
+    def same(cmd, want=None):
+        got = remote(cmd)
+        local = ctx.cmd(cmd).text
+        if want is not None:
+            res.expect("remote %r" % cmd, got, want)
+        res.check("remote %r equals the console's reply" % cmd, got == local, "remote %r, console %r" % (got, local))
+
+    r_, c_, n_ = ctx.caps
+    same("filter", FRESH_STATUS.format(r=r_, c=c_, n=n_).encode())
+    mark = ctx.t.out_mark()
+    got = remote("filter add type=advert hsize=4")
+    res.expect("remote edit", got, b"OK - rule 0 added")
+    res.expect("remote edit visible on the console", ctx.cmd("filter list").s, "0: drop type=advert hsize=4")
+    time.sleep(SAVE_DELAY_S + 0.6)
+    res.check("remote edit saved 3 s later", len(ctx.t.saves_since(mark)) == 1, "saves %r" % ctx.t.saves_since(mark))
+    for i in range(6):
+        ctx.cmd("filter add type=txt,data,msg route=flood hops=(1,%d) len=[10,120] chanhash=%02x hsize=4 "
+                "action=forward" % (i + 3, i))
+    same("filter list")
+    same("filter list 3")
+    same("ab|filter list")
+    same("ab|filter")
+    same("filter get 1")
+    same("filter chan list")
+    same("filterx", b"Unknown command")
+    got = remote("filter clear")
+    res.expect("remote clear", got, b"OK - rules cleared (chans kept)")
+    res.expect("cleared on the console", ctx.cmd("filter list").s, "no rules")
+
+
+# ---------------------------------------------------------------- main
+
+GROUPS = [("dispatch", check_dispatch), ("replies", check_replies), ("generated", check_generated),
+          ("persist", check_persist), ("capacity", check_capacity), ("erase", check_erase),
+          ("damaged", check_damaged), ("rx", check_rx), ("remote", check_remote)]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    tg = ap.add_mutually_exclusive_group(required=True)
+    tg.add_argument("--port", help="serial port of a repeater (e.g. /dev/ttyACM0, COM5)")
+    tg.add_argument("--native", help="native_sim repeater executable (zephcore_native_linux.exe)")
+    ap.add_argument("--baud", type=int, default=115200, help="serial baud rate (USB CDC ignores it)")
+    ap.add_argument("--lfsimg", help="lfsimg tool (native; nativesim/run.sh builds it)")
+    ap.add_argument("--workdir", default="device-check-work", help="native: flash image and logs go here")
+    ap.add_argument("--inject", action="store_true", help="native: the build has the lora_inject radio")
+    ap.add_argument("--filter-native", action="append",
+                    help="filter_native executable; repeat for several capacities, the one matching the "
+                    "device is used (default: build-filter-tests/native[-RxCxO])")
+    ap.add_argument("--only", help="comma-separated groups (default: all)")
+    ap.add_argument("--skip", help="comma-separated groups to leave out")
+    ap.add_argument("--reset", choices=("boot", "cli"), default=None,
+                    help="how sessions start fresh: boot (native default: remove the file, power on) or "
+                    "cli (serial: commands only)")
+    ap.add_argument("--gen-seeds", type=int, default=6, help="generated sequences to replay")
+    ap.add_argument("--log", default=None, help="log file (default: filter-check-<time>.log)")
+    ap.add_argument("--json", default=None, help="also write the results as JSON here")
+    ap.add_argument("--discard-filter-config", action="store_true",
+                    help="serial: run although the filter is not fresh; its rules and channels are lost")
+    ap.add_argument("--allow-erase", action="store_true",
+                    help="serial: also run the factory-reset checks (wipes the whole node)")
+    ap.add_argument("--keep-repeating", action="store_true",
+                    help="serial: never turn relaying off; the session replays (which add drop rules) are skipped")
+    args = ap.parse_args()
+    if args.reset is None:
+        args.reset = "boot" if args.native else "cli"
+    logpath = args.log or "filter-check-%s.log" % time.strftime("%Y%m%d-%H%M%S")
+    os.makedirs(os.path.dirname(os.path.abspath(logpath)), exist_ok=True)
+    log = devlib.RunLog(logpath)
+    res = Results(log)
+    log.note("argv: %r" % sys.argv)
+    if args.native:
+        if not args.lfsimg:
+            ap.error("--native needs --lfsimg")
+        target = devlib.NativeTarget(args.native, args.workdir, log, args.lfsimg, inject=args.inject)
+    else:
+        target = devlib.SerialTarget(args.port, args.baud, log)
+    ctx = Ctx(args, target, log, res)
+    only = set(args.only.split(",")) if args.only else None
+    skip = set(args.skip.split(",")) if args.skip else set()
+    started = time.monotonic()
+    rc = 0
+    try:
+        ctx.boot(erase_flash=bool(args.native))
+        if preflight(ctx):
+            for name, fn in GROUPS:
+                if (only and name not in only) or name in skip:
+                    continue
+                try:
+                    if ctx.con is None or not target.alive():
+                        ctx.boot()
+                    fn(ctx)
+                except (CheckError, LinkClosed) as e:
+                    res.group = name
+                    res.check("group ran to the end", False, "%s: %s" % (type(e).__name__, e))
+                    log.note(traceback.format_exc())
+                    try:
+                        if args.native:
+                            ctx.boot()
+                        else:
+                            ctx.con = target.connect()
+                    except Exception as e2:
+                        log.note("reconnect failed: %s" % e2)
+            if target.alive() or not args.native:
+                restore(ctx)
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        rc = 130
+    except Exception as e:
+        res.group = "tool"
+        res.check("tool ran", False, "%s: %s" % (type(e).__name__, e))
+        log.note(traceback.format_exc())
+    finally:
+        if ctx.dirty and not args.native:
+            print("\nWARNING: the filter may not be in a fresh state. Check with `filter`, `filter list`, "
+                  "`filter chan list`; restore with `filter clear`, `filter chan del <name>` for each channel, "
+                  "`filter chan add Public %s`, `filter ratelimit advert 0`, `filter on`." % PUBLIC_PSK_HEX,
+                  file=sys.stderr)
+            if ctx.regions_added:
+                print("Regions added by the check (RAM only, gone at the next reboot): %r" % ctx.regions_added,
+                      file=sys.stderr)
+        if ctx.repeat_saved == "> on" and not args.native:
+            print("WARNING: relaying was turned off for the check and may still be off (it is saved): "
+                  "send `set repeat on`.", file=sys.stderr)
+        target.stop()
+    c = res.counts()
+    summary = "%d passed, %d failed, %d skipped in %.0f s; log: %s" % (
+        c.get("PASS", 0), c.get("FAIL", 0), c.get("SKIP", 0), time.monotonic() - started, logpath)
+    print("\n" + ("FAIL: " if c.get("FAIL") else "PASS: ") + summary)
+    log.note(summary)
+    log.close()
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump({"results": res.items, "counts": c}, f, indent=1)
+    if rc:
+        return rc
+    return 1 if c.get("FAIL") else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

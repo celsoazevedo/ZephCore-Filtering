@@ -1,0 +1,84 @@
+# Status line, on/off, usage and protocol framing (FILTER.md: Command reference).
+#! capacity 32 32 512
+
+# A fresh node: filter on, Public stored, nothing else.
+> version
+< ok pin=602d3f4bc4c0c040597f4aacc155d098bc07299d cfgver=7
+> selftest
+< ok sha256 hmac aes mesh
+> cli 
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+> cli chan list
+< ok 0:Public:11
+> cli list
+< ok no rules
+> cli stats
+< ok lim:0 abort:0 air:0s:0%; hits:
+> cli ratelimit
+< ok ratelimit advert 0h; cache 0/512
+
+# on/off are edits only when they change the state; extra words are refused with a usage line.
+> cli off
+< ok OK - filter off
+> cli 
+< ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+> cli off
+< ok OK - filter off
+> cli on
+< ok OK - filter on
+> cli on now
+< ok Err - usage: on
+> cli off x
+< ok Err - usage: off
+
+# Anything else prints the usage line; quotes must balance; 185 bytes or more is too long.
+> cli bogus
+< ok Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats
+> cli ON
+< ok Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats
+> cli status
+< ok Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats
+> cli    
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+> cli add text="unbalanced
+< ok Err - unbalanced quotes
+> cli add xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+< ok Err - command too long
+> cli add xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+< ok Err - expected key=value, got 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+# Protocol errors change nothing (only the err token is compared).
+> 
+< err empty line
+> bogus
+< err unknown command
+> cli \q
+< err bad escape
+> cli a\x00b
+< err NUL in command
+> time -1
+< err usage
+> adv
+< err usage
+> loop 1
+< err unknown command
+> rx hex=00
+< err missing snr
+> self zz
+< err usage
+> region none
+< err bad region name
+> region *
+< err region rejected
+> rx hex=1100 snr=0 region=nowhere air=0 stock=1
+< err unknown region
+> time
+< ok t=0
+> time 500
+< ok t=500
+> adv 250
+< ok t=750
+> time 100
+< err time goes backwards
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11

@@ -1,0 +1,79 @@
+# Shadow mode (action=forward), hit counters and the airtime estimate
+# (FILTER.md: Trying a rule before enforcing it). air= is the radio's estimate per packet.
+#! capacity 32 32 512
+> cli add chan=#test action=forward
+< ok OK - rule 0 added
+# #test, air 120 ms: counted, still relayed
+> rx hex=1500d9210f7a09c4eb16e3d6d2315f05ffdadc745f snr=0 region=* air=120 stock=1
+< ok relay=1 hook=1 check=forward content=forward cand=1 dec=1
+# #test, air 250 ms: counted, still relayed
+> rx hex=1500d945f838d8a35dc379719d6e2b50e561416364 snr=0 region=* air=250 stock=1
+< ok relay=1 hook=1 check=forward content=forward cand=1 dec=1
+# #test, air 80 ms: counted, still relayed
+> rx hex=1500d991848ed920fe8e9b4febac3fedb6796850a6 snr=0 region=* air=80 stock=1
+< ok relay=1 hook=1 check=forward content=forward cand=1 dec=1
+> cli stats
+< ok lim:0 abort:0 air:0s:0%; hits: 0:3
+> cli get 0
+< ok forward chan=#test hits=3 air=0s
+
+# Flip the probe to drop: the same traffic now bills airtime saved.
+> cli del 0
+< ok OK - rule 0 deleted
+> cli add chan=#test
+< ok OK - rule 0 added
+# #test dropped, air 120
+> rx hex=1500d9973767b166bcbf99999c658389addc541e7e snr=0 region=* air=120 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+# #test dropped, air 250
+> rx hex=1500d90e105165b7b287590f5b7bd18fd6230cfbad snr=0 region=* air=250 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+# Public, allowed, air 1000: evaluated only
+> rx hex=15001128cc3bc6580f621b18172374269433da1654 snr=0 region=* air=1000 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+# a REQ, allowed: evaluated only
+> rx hex=010000000000000000000000 snr=0 region=* air=500 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli stats
+< ok lim:0 abort:0 air:0s:16%; hits: 0:2
+> cli get 0
+< ok drop chan=#test hits=2 air=0s
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=370 eval=2320 rules=1 chans=2 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000002 chash=00 cflags=1 sender= text= region= prob=0 thr=0 hits=2 air=370 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=#test secret=9cd8fcf22a47333b591d96a2b848b73f00000000000000000000000000000000 slen=16 hash=d9
+
+# A log-what-passes probe at the end of the list sees only what survived.
+> cli add type=txt action=forward
+< ok OK - rule 1 added
+# #test: rule 0 drops; rule 1 never sees it
+> rx hex=1500d9372fe91aae6c340c2c54fb1f8da6dc4e9686 snr=0 region=* air=10 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+# Public: rule 1 counts it
+> rx hex=150011e243c146e7ffbf0a3da8175394030baa4283 snr=0 region=* air=10 stock=1
+< ok relay=1 hook=1 check=forward content=forward cand=1 dec=1
+> cli stats
+< ok lim:0 abort:0 air:0s:16%; hits: 0:3 1:1
+
+# stats reset zeroes counters but not throttle windows or the advert cache.
+> cli stats reset
+< ok OK - filter stats reset
+> cli stats
+< ok lim:0 abort:0 air:0s:0%; hits: 0:0 1:0
+> cli stats reset now
+< ok Err - usage: stats [reset]
+
+# Air figures with the filter off are not evaluated at all.
+> cli off
+< ok OK - filter off
+> rx hex=1500d9ac49cd0acce23d7556272660f20aa3eac945 snr=0 region=* air=777 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> cli on
+< ok OK - filter on
+> cli stats
+< ok lim:0 abort:0 air:0s:0%; hits: 0:0 1:0
+# the largest estimate
+> rx hex=010000000000000000000000 snr=0 region=* air=4294967295 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli stats
+< ok lim:0 abort:0 air:0s:0%; hits: 0:0 1:0
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=4294967295 rules=2 chans=2 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000002 chash=00 cflags=1 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=forward type=0020 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=#test secret=9cd8fcf22a47333b591d96a2b848b73f00000000000000000000000000000000 slen=16 hash=d9

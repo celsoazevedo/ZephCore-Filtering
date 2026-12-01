@@ -1,0 +1,97 @@
+# Long listings (FILTER.md: Reading filter list output): a page ends with
+# '...' and resumes at the next index; a rule too long for its line is cut with '..'.
+#! capacity 32 32 512
+> cli add type=txt,data,req,response,msg,ack route=flood hops=[1,30] len=(4,180) snr=[-20.25,9.75] path=^A1B2>C3D4 hsize=1,2 chanhash=7A prob=55 throttle=600
+< ok OK - rule 0 added
+> cli add chan=Public sender="^SpamBot$|^Bot[0-9]+$" text="^BEACON|^RX in place|ID:" region=unscoped
+< ok OK - rule 1 added
+> cli list
+< ok 0: drop type=txt,data,req,response,msg,ack route=flood hops=[1,30] len=(4,180) snr=[-20.25,9.75] path=^A1B2>C3D4 hsize=1,2 chanhash=7A prob=55..\n...
+> cli get 0
+< ok drop type=txt,data,req,response,msg,ack route=flood hops=[1,30] len=(4,180) snr=[-20.25,9.75] path=^A1B2>C3D4 hsize=1,2 chanhash=7A prob=55 throttle=600 hit
+> cli get 1
+< ok drop chan=Public region=unscoped sender=^SpamBot$|^Bot[0-9]+$ text="^BEACON|^RX in place|ID:" hits=0 air=0s
+> cli add type=advert hops=0 len=[0,*] action=forward
+< ok OK - rule 2 added
+> cli add type=advert hops=1 len=[10,*] action=forward
+< ok OK - rule 3 added
+> cli add type=advert hops=2 len=[20,*] action=forward
+< ok OK - rule 4 added
+> cli add type=advert hops=3 len=[30,*] action=forward
+< ok OK - rule 5 added
+> cli add type=advert hops=4 len=[40,*] action=forward
+< ok OK - rule 6 added
+> cli add type=advert hops=5 len=[50,*] action=forward
+< ok OK - rule 7 added
+> cli add type=advert hops=6 len=[60,*] action=forward
+< ok OK - rule 8 added
+> cli add type=advert hops=7 len=[70,*] action=forward
+< ok OK - rule 9 added
+> cli add type=advert hops=8 len=[80,*] action=forward
+< ok OK - rule 10 added
+> cli add type=advert hops=9 len=[90,*] action=forward
+< ok OK - rule 11 added
+> cli add type=advert hops=10 len=[100,*] action=forward
+< ok OK - rule 12 added
+> cli add type=advert hops=11 len=[110,*] action=forward
+< ok OK - rule 13 added
+> cli add type=advert hops=12 len=[120,*] action=forward
+< ok OK - rule 14 added
+> cli add type=advert hops=13 len=[130,*] action=forward
+< ok OK - rule 15 added
+> cli list
+< ok 0: drop type=txt,data,req,response,msg,ack route=flood hops=[1,30] len=(4,180) snr=[-20.25,9.75] path=^A1B2>C3D4 hsize=1,2 chanhash=7A prob=55..\n...
+> cli list 3
+< ok 3: forward type=advert hops=[1,1] len=[10,*]\n4: forward type=advert hops=[2,2] len=[20,*]\n5: forward type=advert hops=[3,3] len=[30,*]\n...
+> cli list 9
+< ok 9: forward type=advert hops=[7,7] len=[70,*]\n10: forward type=advert hops=[8,8] len=[80,*]\n11: forward type=advert hops=[9,9] len=[90,*]\n...
+> cli list 15
+< ok 15: forward type=advert hops=[13,13] len=[130,*]
+> cli list 16
+< ok Err - start index 16 is past the last rule (15)
+> cli list +1
+< ok 1: drop chan=Public region=unscoped sender=^SpamBot$|^Bot[0-9]+$ text="^BEACON|^RX in place|ID:"\n2: forward type=advert hops=[0,0] len=[0,*]\n...
+> cli list -1
+< ok Err - usage: list [<start-idx>]
+> cli list 1 2
+< ok Err - usage: list [<start-idx>]
+> cli stats
+< ok lim:0 abort:0 air:0s:0%; hits: 0:0 1:0 2:0 3:0 4:0 5:0 6:0 7:0 8:0 9:0 10:0 11:0 12:0 13:0 14:0 15:0
+> cli add text=p00p00p00p00p00p00
+< ok OK - rule 16 added
+> cli add text=p01p01p01p01p01p01
+< ok OK - rule 17 added
+> cli add text=p02p02p02p02p02p02
+< ok OK - rule 18 added
+> cli add text=p03p03p03p03p03p03
+< ok OK - rule 19 added
+> cli add text=p04p04p04p04p04p04
+< ok OK - rule 20 added
+> cli add text=p05p05p05p05p05p05
+< ok OK - rule 21 added
+> cli add text=p06p06p06p06p06p06
+< ok OK - rule 22 added
+> cli add text=p07p07p07p07p07p07
+< ok OK - rule 23 added
+> cli add text=p08p08p08p08p08p08
+< ok OK - rule 24 added
+> cli add text=p09p09p09p09p09p09
+< ok OK - rule 25 added
+> cli add text=p10p10p10p10p10p10
+< ok OK - rule 26 added
+> cli add text=p11p11p11p11p11p11
+< ok OK - rule 27 added
+> cli add text=p12p12p12p12p12p12
+< ok OK - rule 28 added
+> cli add text=p13p13p13p13p13p13
+< ok OK - rule 29 added
+> cli add text=p14p14p14p14p14p14
+< ok OK - rule 30 added
+> cli add text=p15p15p15p15p15p15
+< ok OK - rule 31 added
+> cli stats
+< ok lim:0 abort:0 air:0s:0%; hits: 0:0 1:0 2:0 3:0 4:0 5:0 6:0 7:0 8:0 9:0 10:0 11:0 12:0 13:0 14:0 15:0 16:0 17:0 18:0 19:0 20:0 21:0 22:0 23:0 24:0 25:0 26:0 
+> cli list 20
+< ok 20: drop text=p04p04p04p04p04p04\n21: drop text=p05p05p05p05p05p05\n22: drop text=p06p06p06p06p06p06\n23: drop text=p07p07p07p07p07p07\n...
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=32 chans=1 rule=0 en=1 act=drop type=006f route=1 hops=1:30:03 len=4:180:10 snr=-81:39:03 path=2:1:a1b2,c3d4 hsize=3 cmask=00000000 chash=7a cflags=2 sender= text= region= prob=55 thr=600 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000001 chash=00 cflags=1 sender=^SpamBot$|^Bot[0-9]+$ text=^BEACON|^RX\x20in\x20place|ID: region=unscoped prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=forward type=0010 route=0 hops=0:0:03 len=0:0:0b snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=3 en=1 act=forward type=0010 route=0 hops=1:1:03 len=10:0:0b snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=4 en=1 act=forward type=0010 route=0 hops=2:2:03 len=20:0:0b snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=5 en=1 act=forward type=0010 route=0 hops=3:3:03 len=30:0:0b snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=6 en=1 act=forward type=0010 route=0 hops=4:4:03 len=40:0:0b snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=7 en=1 act=forward type=0010 route=0 hops=5:5:03 len=50:0:0b snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=8 en=1 act=forward type=0010 route=0 hops=6:6:03 len=60:0:0b snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=9 en=1 act=forward type=0010 route=0 hops=7:7:03 len=70:0:0b snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=10 en=1 act=forward type=0010 route=0 hops=8:8:03 len=80:0:0b snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=11 en=1 act=forward type=0010 route=0 hops=9:9:03 len=90:0:0b snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=12 en=1 act=forward type=0010 route=0 hops=10:10:03 len=100:0:0b snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=13 en=1 act=forward type=0010 route=0 hops=11:11:03 len=110:0:0b snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=14 en=1 act=forward type=0010 route=0 hops=12:12:03 len=120:0:0b snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=15 en=1 act=forward type=0010 route=0 hops=13:13:03 len=130:0:0b snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=16 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p00p00p00p00p00p00 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=17 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p01p01p01p01p01p01 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=18 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p02p02p02p02p02p02 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=19 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p03p03p03p03p03p03 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=20 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p04p04p04p04p04p04 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=21 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p05p05p05p05p05p05 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=22 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p06p06p06p06p06p06 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=23 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p07p07p07p07p07p07 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=24 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p08p08p08p08p08p08 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=25 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p09p09p09p09p09p09 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=26 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p10p10p10p10p10p10 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=27 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p11p11p11p11p11p11 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=28 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p12p12p12p12p12p12 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=29 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p13p13p13p13p13p13 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=30 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p14p14p14p14p14p14 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=31 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=p15p15p15p15p15p15 region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11

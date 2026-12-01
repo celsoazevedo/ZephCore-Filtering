@@ -1,0 +1,11 @@
+/* Test-only: the lora0 radio is the lora_inject device (paired with inject.conf). */
+/ {
+	aliases {
+		lora0 = &lora_inject;
+	};
+
+	lora_inject: lora_inject {
+		compatible = "zephcore-test,lora-inject";
+		status = "okay";
+	};
+};

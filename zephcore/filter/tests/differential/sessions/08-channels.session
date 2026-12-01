@@ -1,0 +1,202 @@
+# The keyed channel store (FILTER.md: Channels): derived and explicit keys, shared
+# tags, the 4-key limit, deleting channels, the 32-channel store and its paginated listing.
+#! capacity 32 32 512
+> cli chan add #test
+< ok OK - chan #test h=D9 (derived)
+> cli chan add #test
+< ok Err - channel exists
+> cli chan add priv 00112233445566778899aabbccddeeff
+< ok OK - chan priv h=A8
+> cli chan add k32 aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899
+< ok OK - chan k32 h=13
+> cli chan add k32b AABBCCDDEEFF00112233445566778899AABBCCDDEEFF00112233445566778899
+< ok OK - chan k32b h=13
+> cli chan add #x
+< ok OK - chan #x h=4C (derived)
+> cli chan add #
+< ok Err - empty chan name
+> cli chan add bad
+< ok Err - psk required for non-# names
+> cli chan add short 0011
+< ok Err - psk must be 32 or 64 hex chars
+> cli chan add a,b 00112233445566778899aabbccddeeff
+< ok Err - chan name must not contain , = " or control chars
+> cli chan add x=y 00112233445566778899aabbccddeeff
+< ok Err - chan name must not contain , = " or control chars
+> cli chan add "two words" 00112233445566778899aabbccddeeff
+< ok OK - chan two words h=A8
+> cli chan add nnnnnnnnnnnnnnnn 00112233445566778899aabbccddeeff
+< ok Err - name too long
+> cli chan add nnnnnnnnnnnnnnn 00112233445566778899aabbccddeeff
+< ok OK - chan nnnnnnnnnnnnnnn h=A8
+> cli chan add #h #other
+< ok Err - psk must be 32 or 64 hex chars
+> cli chan add #y zz
+< ok Err - psk must be 32 or 64 hex chars
+> cli chan add
+< ok Err - usage: filter chan add <name> [<psk-hex>]
+> cli chan del
+< ok Err - usage: filter chan del <name>
+> cli chan del nosuch
+< ok Err - unknown channel
+> cli chan bogus
+< ok Err - usage: chan list [<start-idx>]|add <name> [<psk-hex>]|del <name>
+> cli chan list x
+< ok Err - chan list start index must be 0..31
+> cli chan list 99
+< ok Err - chan list start index must be 0..31
+> cli chan list
+< ok 0:Public:11 1:#test:D9 2:priv:A8 3:k32:13 4:k32b:13 5:#x:4C 6:two words:A8 7:nnnnnnnnnnnnnnn:A8
+> cli chan
+< ok 0:Public:11 1:#test:D9 2:priv:A8 3:k32:13 4:k32b:13 5:#x:4C 6:two words:A8 7:nnnnnnnnnnnnnnn:A8
+
+# A 32-byte key decrypts; two names on one key share one candidate slot.
+> cli add chan=k32
+< ok OK - rule 0 added
+> rx hex=150013718a5c8fc30a1685f8c0dc12dd8e095171f1aaef4b775e4c2e65f64d3f96671a0a98 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli chan add alias 00112233445566778899aabbccddeeff
+< ok OK - chan alias h=A8
+# priv and alias: 1 cand
+> rx hex=1500a8de90fbe434a0108d38fc830d7ef4d2e7c982 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+
+# Five distinct keys on the Public tag: the store says so, the core tries only 4.
+> cli chan add col0 51e8715f7c7eb681cfc91c9f74acfb3f
+< ok OK - chan col0 h=11 (multiple keys on this hash; core tries 4)
+> cli chan add col1 caedfeedfd029b6d9977e9b9c9052c05
+< ok OK - chan col1 h=11 (multiple keys on this hash; core tries 4)
+> cli chan add col2 13904a3781e3652822eaf846f66d36ed
+< ok OK - chan col2 h=11 (multiple keys on this hash; core tries 4)
+> cli chan add col3 0f630cd0d3a729691a03ddccc815d915
+< ok OK - chan col3 h=11 (multiple keys on this hash; core tries 4)
+> cli chan add col4 1b7acd786c531ab83157933338bfefd1
+< ok OK - chan col4 h=11 (multiple keys on this hash; core tries 4)
+# key 4 in store order (after Public): decrypted
+> rx hex=150011751096c680a29a1d86bf2e3e2ffca2365f64efb5b0756d8cbc898e5c2396fc687be1 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=4 dec=1
+# the 6th key on the tag: not tried
+> rx hex=15001181a3c707b199319a2b2673ed5a1a1912bc9da8bd2f2c61cac8f8af6c4d0af618d178 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=4 dec=0
+> cli chan del col0
+< ok OK - chan col0 deleted
+# still the 5th key: not tried
+> rx hex=150011374ca8ab766d3de3afa11a0e47d961e18a3fa8bd2f2c61cac8f8af6c4d0af618d178 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=4 dec=0
+> cli chan del col3
+< ok OK - chan col3 deleted
+# now the 4th key: decrypted
+> rx hex=150011a45a25722d28c4edf09ff07a2aba70be3b4ca8bd2f2c61cac8f8af6c4d0af618d178 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=4 dec=1
+
+# Deleting a channel remaps rule masks; deleting a rule's last channel leaves it inert.
+> cli clear
+< ok OK - rules cleared (chans kept)
+> cli add chan=#test,priv
+< ok OK - rule 0 added
+> cli add chan=col1
+< ok OK - rule 1 added
+> cli list
+< ok 0: drop chan=#test,priv\n1: drop chan=col1
+> cli chan del #test
+< ok OK - chan #test deleted
+> cli list
+< ok 0: drop chan=priv\n1: drop chan=col1
+> cli chan del priv
+< ok OK - chan priv deleted
+> cli chan del alias
+< ok OK - chan alias deleted
+> cli list
+< ok 0: drop chan=\n1: drop chan=col1
+> rx hex=1500a888defe0cdeaa352f27861cb6f1f8cd95cf99bbb8e7f8b91d679aed41a51f89143153 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli chan del col1
+< ok OK - chan col1 deleted
+> cli get 1
+< ok drop chan= hits=0 air=0s
+> rx hex=15001125577a88e6c04ddf70a2565696f8ae028b597bd90296e8bb9c1f40b1035af29290eb snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=3 dec=0
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=2 chans=8 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=1 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=1 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=k32 secret=aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899 slen=32 hash=13 chan=2 name=k32b secret=aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899 slen=32 hash=13 chan=3 name=#x secret=acfa92747bb3b6fcdd0e61da682d2fc400000000000000000000000000000000 slen=16 hash=4c chan=4 name=two\x20words secret=00112233445566778899aabbccddeeff00000000000000000000000000000000 slen=16 hash=a8 chan=5 name=nnnnnnnnnnnnnnn secret=00112233445566778899aabbccddeeff00000000000000000000000000000000 slen=16 hash=a8 chan=6 name=col2 secret=13904a3781e3652822eaf846f66d36ed00000000000000000000000000000000 slen=16 hash=11 chan=7 name=col4 secret=1b7acd786c531ab83157933338bfefd100000000000000000000000000000000 slen=16 hash=11
+
+# Fill the store to 32; the listing pages with next=N.
+> cli chan add #c00
+< ok OK - chan #c00 h=21 (derived)
+> cli chan add #c01
+< ok OK - chan #c01 h=2A (derived)
+> cli chan add #c02
+< ok OK - chan #c02 h=5B (derived)
+> cli chan add #c03
+< ok OK - chan #c03 h=36 (derived)
+> cli chan add #c04
+< ok OK - chan #c04 h=34 (derived)
+> cli chan add #c05
+< ok OK - chan #c05 h=0B (derived)
+> cli chan add #c06
+< ok OK - chan #c06 h=ED (derived)
+> cli chan add #c07
+< ok OK - chan #c07 h=DB (derived)
+> cli chan add #c08
+< ok OK - chan #c08 h=5C (derived)
+> cli chan add #c09
+< ok OK - chan #c09 h=B1 (derived)
+> cli chan add #c10
+< ok OK - chan #c10 h=98 (derived)
+> cli chan add #c11
+< ok OK - chan #c11 h=12 (derived)
+> cli chan add #c12
+< ok OK - chan #c12 h=7B (derived)
+> cli chan add #c13
+< ok OK - chan #c13 h=CD (derived)
+> cli chan add #c14
+< ok OK - chan #c14 h=1D (derived)
+> cli chan add #c15
+< ok OK - chan #c15 h=68 (derived)
+> cli chan add #c16
+< ok OK - chan #c16 h=5C (derived) (multiple keys on this hash; core tries 4)
+> cli chan add #c17
+< ok OK - chan #c17 h=10 (derived)
+> cli chan add #c18
+< ok OK - chan #c18 h=BC (derived)
+> cli chan add #c19
+< ok OK - chan #c19 h=38 (derived)
+> cli chan add #c20
+< ok OK - chan #c20 h=CE (derived)
+> cli chan add #c21
+< ok OK - chan #c21 h=C2 (derived)
+> cli chan add #c22
+< ok OK - chan #c22 h=52 (derived)
+> cli chan add #c23
+< ok OK - chan #c23 h=94 (derived)
+> cli chan add #c24
+< ok Err - bad psk or store full
+> cli chan add #c25
+< ok Err - bad psk or store full
+> cli chan add #c26
+< ok Err - bad psk or store full
+> cli chan add #c27
+< ok Err - bad psk or store full
+> cli chan add #c28
+< ok Err - bad psk or store full
+> cli chan add #c29
+< ok Err - bad psk or store full
+> cli chan add #c30
+< ok Err - bad psk or store full
+> cli chan add #c31
+< ok Err - bad psk or store full
+> cli chan list
+< ok 0:Public:11 1:k32:13 2:k32b:13 3:#x:4C 4:two words:A8 5:nnnnnnnnnnnnnnn:A8 6:col2:11 7:col4:11 8:#c00:21 9:#c01:2A 10:#c02:5B 11:#c03:36; next=12
+> cli chan list 7
+< ok 7:col4:11 8:#c00:21 9:#c01:2A 10:#c02:5B 11:#c03:36 12:#c04:34 13:#c05:0B 14:#c06:ED 15:#c07:DB 16:#c08:5C 17:#c09:B1 18:#c10:98 19:#c11:12; next=20
+> cli chan list 20
+< ok 20:#c12:7B 21:#c13:CD 22:#c14:1D 23:#c15:68 24:#c16:5C 25:#c17:10 26:#c18:BC 27:#c19:38 28:#c20:CE 29:#c21:C2 30:#c22:52 31:#c23:94
+> cli chan list 31
+< ok 31:#c23:94
+> cli chan list 32
+< ok Err - chan list start index must be 0..31
+> cli add chan=#new
+< ok Err - chan store full
+> cli 
+< ok on; rules 2/32; chans 32/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=2 chans=32 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=1 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=1 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=k32 secret=aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899 slen=32 hash=13 chan=2 name=k32b secret=aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899 slen=32 hash=13 chan=3 name=#x secret=acfa92747bb3b6fcdd0e61da682d2fc400000000000000000000000000000000 slen=16 hash=4c chan=4 name=two\x20words secret=00112233445566778899aabbccddeeff00000000000000000000000000000000 slen=16 hash=a8 chan=5 name=nnnnnnnnnnnnnnn secret=00112233445566778899aabbccddeeff00000000000000000000000000000000 slen=16 hash=a8 chan=6 name=col2 secret=13904a3781e3652822eaf846f66d36ed00000000000000000000000000000000 slen=16 hash=11 chan=7 name=col4 secret=1b7acd786c531ab83157933338bfefd100000000000000000000000000000000 slen=16 hash=11 chan=8 name=#c00 secret=ccc83a67b33b448403fe86c7e7caf6d800000000000000000000000000000000 slen=16 hash=21 chan=9 name=#c01 secret=7c0a3a2376c97fa360cb3ae91ec3bc1a00000000000000000000000000000000 slen=16 hash=2a chan=10 name=#c02 secret=7252c8977eb7519a5bbcdc7474e41bee00000000000000000000000000000000 slen=16 hash=5b chan=11 name=#c03 secret=4dd4e923a5fb5b82f39b4fa10c031d6f00000000000000000000000000000000 slen=16 hash=36 chan=12 name=#c04 secret=2d4193a67cdb48cc05db0fb4979a2a9000000000000000000000000000000000 slen=16 hash=34 chan=13 name=#c05 secret=5d880b937e0f176322eb754a6f4069db00000000000000000000000000000000 slen=16 hash=0b chan=14 name=#c06 secret=52405208bbaa31ec45acd58dd8f0a1bf00000000000000000000000000000000 slen=16 hash=ed chan=15 name=#c07 secret=6e7050aeec2240bd5aa27309536896f800000000000000000000000000000000 slen=16 hash=db chan=16 name=#c08 secret=a0c2136453dd316534ce3594755948ea00000000000000000000000000000000 slen=16 hash=5c chan=17 name=#c09 secret=c2a7de2e9f75c122595033a6269c8a3200000000000000000000000000000000 slen=16 hash=b1 chan=18 name=#c10 secret=4f5df5962a7cbcda32480206fe51f2d900000000000000000000000000000000 slen=16 hash=98 chan=19 name=#c11 secret=df0cfa4986b0d46385a4e1b654d49d3e00000000000000000000000000000000 slen=16 hash=12 chan=20 name=#c12 secret=428a1d45d21ec04c77125223243104aa00000000000000000000000000000000 slen=16 hash=7b chan=21 name=#c13 secret=56fe7e17445f6241d032c952d701d1f000000000000000000000000000000000 slen=16 hash=cd chan=22 name=#c14 secret=b959b6f27a41491f09bd43d428bb35fb00000000000000000000000000000000 slen=16 hash=1d chan=23 name=#c15 secret=d725e73d408301a65c5e61585696c6d000000000000000000000000000000000 slen=16 hash=68 chan=24 name=#c16 secret=0d773ff2d7991dcab7fb35ba1bda2cd800000000000000000000000000000000 slen=16 hash=5c chan=25 name=#c17 secret=3b721e07651eabb4693cfe0a89677c3900000000000000000000000000000000 slen=16 hash=10 chan=26 name=#c18 secret=3ed040984119e84d2795bd9a4539a24100000000000000000000000000000000 slen=16 hash=bc chan=27 name=#c19 secret=daf717a84b49e91b08b1938faa0e58dd00000000000000000000000000000000 slen=16 hash=38 chan=28 name=#c20 secret=c1f7f8d2336be8d787eafd72f14aa5c300000000000000000000000000000000 slen=16 hash=ce chan=29 name=#c21 secret=51e34877aa47f483aaa5759401374d9400000000000000000000000000000000 slen=16 hash=c2 chan=30 name=#c22 secret=acad65b747737b75ab421115dc2c1a5500000000000000000000000000000000 slen=16 hash=52 chan=31 name=#c23 secret=7cd6fecbfab6eea8c6ff7ddf0faeac7400000000000000000000000000000000 slen=16 hash=94

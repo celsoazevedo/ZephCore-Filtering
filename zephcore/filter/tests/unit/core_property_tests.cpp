@@ -1,0 +1,366 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * PacketFilter properties over generated rule sets and packet sequences: an empty list forwards
+ * everything, a disabled filter is inert, and the persisted form carries every verdict.
+ */
+
+#include "test.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <vector>
+
+#include "PacketFilter.h"
+#include "mem_stream.h"
+#include "packet_builder.h"
+
+using namespace filter_test;
+
+static uint32_t pick(uint32_t &seed, uint32_t n)
+{
+	return nextRandom(seed) % n;
+}
+
+static const char *const NAMES[] = { "alice", "bob", "Bot7", "x", "" };
+static const char *const TEXTS[] = { "hi", "PING", "spam spam", "", "a: b" };
+static const char *const PATTERNS[] = { "^a", "b$", "alice|bob", "^[A-Za-z]+\\d$", "PING", "s.*m", "^$" };
+static const char *const REGIONS[] = { "", "unscoped", "North", "North,unscoped", "South,North" };
+static const char *const ARRIVAL[] = { NULL, "unscoped", "North", "South", "NorthEast" };
+static const uint8_t PATH_BYTES[] = { 0x10, 0x20, 0x30, 0xAB };
+
+static FilterInterval randomInterval(uint32_t &seed, int range, bool is_signed)
+{
+	FilterInterval v;
+	int lo = (int)pick(seed, (uint32_t)range) - (is_signed ? range / 2 : 0);
+	int hi = (int)pick(seed, (uint32_t)range) - (is_signed ? range / 2 : 0);
+	v.lo = (uint16_t)(int16_t)lo;
+	v.hi = (uint16_t)(int16_t)hi;
+	v.flags = (uint8_t)pick(seed, 0x20);
+	return v;
+}
+
+/* A rule with the field values the CLI can store, each predicate set with some probability. */
+static FilterRule randomRule(uint32_t &seed, int num_channels)
+{
+	FilterRule r;
+	memset(&r, 0, sizeof(r));
+	r.enabled = pick(seed, 8) != 0;
+	r.action = pick(seed, 3) ? FILTER_ACT_DROP : FILTER_ACT_FORWARD;
+	if (pick(seed, 3) == 0) r.type_mask = (uint16_t)(nextRandom(seed) & FILTER_TYPE_MASK_ALL);
+	if (pick(seed, 4) == 0) r.route_mask = (uint8_t)(1 + pick(seed, 2));
+	if (pick(seed, 4) == 0) r.hops = randomInterval(seed, 8, false);
+	if (pick(seed, 4) == 0) r.len = randomInterval(seed, 64, false);
+	if (pick(seed, 4) == 0) r.snr = randomInterval(seed, 64, true);
+	if (pick(seed, 5) == 0) {
+		r.path.count = (uint8_t)(1 + pick(seed, 2));
+		r.path.pos = (uint8_t)pick(seed, 4);
+		for (int e = 0; e < r.path.count; e++) {
+			r.path.len[e] = (uint8_t)(1 + pick(seed, 2));
+			for (int b = 0; b < r.path.len[e]; b++) r.path.bytes[e][b] = PATH_BYTES[pick(seed, 4)];
+		}
+	}
+	if (pick(seed, 5) == 0) r.hash_size_mask = (uint8_t)(1 + pick(seed, 15));
+	if (pick(seed, 4) == 0) {
+		r.chan_flags |= FILTER_CHANFLG_MASK_SET;
+		r.chan_mask = nextRandom(seed) & ((1u << num_channels) - 1);
+	}
+	if (pick(seed, 6) == 0) {
+		r.chan_flags |= FILTER_CHANFLG_HASH_SET;
+		r.chan_hash = (uint8_t)pick(seed, 4);
+	}
+	if (pick(seed, 4) == 0) strcpy(r.sender, PATTERNS[pick(seed, 7)]);
+	if (pick(seed, 4) == 0) strcpy(r.text, PATTERNS[pick(seed, 7)]);
+	if (pick(seed, 4) == 0) strcpy(r.regions, REGIONS[pick(seed, 5)]);
+	if (pick(seed, 3) == 0) r.prob = (uint8_t)pick(seed, 101);
+	if (pick(seed, 4) == 0) r.throttle = (uint16_t)(1 + pick(seed, 5));
+	CHECK(filterRuleValid(r));
+	return r;
+}
+
+/* A generated config holds 1 + pick(RULE_SPAN) rules: (1 + RULE_SPAN) / 2 on average. */
+#define RULE_SPAN (FILTER_MAX_RULES < 12 ? FILTER_MAX_RULES : 12)
+
+static void randomConfig(PacketFilter &f, uint32_t &seed)
+{
+	f.resetFresh();
+	/* three channels besides Public, as many as fit; a full store refuses the rest */
+	const char *keys[] = { "#one", "#two", "#three" };
+	for (const char *k : keys) {
+		const int want = f.numChannels() < FILTER_MAX_CHANNELS ? f.numChannels() : -1;
+		CHECK(f.addChannel(k, NULL) == want);
+	}
+	int n = 1 + (int)pick(seed, RULE_SPAN);
+	for (int i = 0; i < n; i++) {
+		int idx = f.addRule();
+		CHECK(idx == i && f.updateRule(idx, randomRule(seed, f.numChannels())));
+	}
+	f.setAdvertRatelimit((uint16_t)pick(seed, 3));
+}
+
+struct Step {
+	mesh::Packet pkt;
+	Bytes body;            /* decrypted body for a group packet that "decrypts" */
+	int channel;           /* store index the body decrypted with, -1 when it does not decrypt */
+	uint64_t now;
+	const char *region;
+	uint32_t air;
+	bool relayed;          /* the stock checks after the filter pass */
+};
+
+static Step randomStep(uint32_t &seed, uint64_t now, int num_channels)
+{
+	Step s;
+	PacketSpec spec;
+	spec.route = (uint8_t)pick(seed, 4);
+	const uint8_t types[] = { PAYLOAD_TYPE_GRP_TXT, PAYLOAD_TYPE_GRP_DATA, PAYLOAD_TYPE_ADVERT, PAYLOAD_TYPE_ACK,
+				  PAYLOAD_TYPE_TRACE, PAYLOAD_TYPE_REQ, PAYLOAD_TYPE_RAW_CUSTOM };
+	spec.type = types[pick(seed, 7)];
+	spec.hash_size = (uint8_t)(1 + pick(seed, 3));
+	spec.hops = (uint8_t)pick(seed, 5);
+	for (int i = 0; i < spec.hops * spec.hash_size; i++) spec.path.push_back(PATH_BYTES[pick(seed, 4)]);
+	size_t len = pick(seed, 60);
+	for (size_t i = 0; i < len; i++) spec.payload.push_back((uint8_t)nextRandom(seed));
+	if (spec.type == PAYLOAD_TYPE_ADVERT) {
+		spec.payload.resize(64);
+		for (int k : { 8, 14, 20, 26 }) spec.payload[k] = (uint8_t)pick(seed, 3);   /* few origins */
+	}
+	if (!spec.payload.empty() && pick(seed, 2)) spec.payload[0] = (uint8_t)pick(seed, 4);
+	spec.snr_qdb = (int8_t)(pick(seed, 80) - 40);
+	if (spec.route == ROUTE_TYPE_TRANSPORT_FLOOD || spec.route == ROUTE_TYPE_TRANSPORT_DIRECT) {
+		spec.transport_codes[0] = (uint16_t)nextRandom(seed);
+	}
+	s.pkt = makePacket(spec);
+	s.channel = -1;
+	if ((spec.type == PAYLOAD_TYPE_GRP_TXT || spec.type == PAYLOAD_TYPE_GRP_DATA) && pick(seed, 3)) {
+		s.channel = (int)pick(seed, (uint32_t)num_channels);
+		s.body = groupTextPlaintext(nextRandom(seed), NAMES[pick(seed, 5)], TEXTS[pick(seed, 5)]);
+		if (pick(seed, 4) == 0) s.body.resize(pick(seed, 6));
+	}
+	s.now = now;
+	s.region = ARRIVAL[pick(seed, 5)];
+	s.air = pick(seed, 500);
+	s.relayed = pick(seed, 4) != 0;
+	return s;
+}
+
+/* One received packet as RepeaterMesh drives the filter: bracket, content check for a decrypted group
+ * packet, the forwarding check unless the content check dropped it, the commit when relayed. */
+static uint8_t receive(PacketFilter &f, Step &s)
+{
+	f.clearContentVerdict();
+	uint8_t v = FILTER_ACT_ALLOW;
+	bool stop = false;
+	if (s.channel >= 0) {
+		mesh::GroupChannel ch;
+		memset(&ch, 0, sizeof(ch));
+		ch.hash[0] = f.channel(s.channel).hash;
+		memcpy(ch.secret, f.channel(s.channel).secret, sizeof(ch.secret));
+		v = f.checkContent(&s.pkt, s.pkt.getPayloadType(), ch, s.body.data(), s.body.size(), s.now, s.region, s.air);
+		stop = v == FILTER_ACT_DROP;
+	}
+	if (!stop) {
+		v = f.checkPacket(&s.pkt, s.now, s.region, s.air);
+		if (v != FILTER_ACT_DROP && s.relayed) f.onForwardAllowed(&s.pkt, s.now);
+	}
+	f.clearContentVerdict();
+	return v;
+}
+
+TEST(propEmpty, "FILT-CORE-090", "Property: with no rules every packet is allowed and nothing is counted but airtime")
+{
+	uint32_t seed = 0x1234;
+	PacketFilter f;
+	f.resetFresh();
+	for (int i = 0; i < 2000; i++) {
+		Step s = randomStep(seed, (uint64_t)i * 1000, 1);
+		CHECK(receive(f, s) == FILTER_ACT_ALLOW);
+	}
+	CHECK(f.airSavedMs() == 0 && f.limiterDrops() == 0 && f.budgetAborts() == 0 && f.advertCacheCount() == 0);
+	CHECK(f.airEvaluatedMs() > 0);
+}
+
+TEST(propDisabled, "FILT-CORE-091", "Property: a disabled filter allows everything, offers no channels and counts nothing")
+{
+	uint32_t seed = 0xBEEF;
+	for (int cfg = 0; cfg < 40; cfg++) {
+		PacketFilter f;
+		randomConfig(f, seed);
+		f.setAdvertRatelimit(1);
+		f.setEnabled(false);
+		for (int i = 0; i < 100; i++) {
+			Step s = randomStep(seed, (uint64_t)i * 500, f.numChannels());
+			CHECK(receive(f, s) == FILTER_ACT_ALLOW);
+			mesh::GroupChannel dest[4];
+			for (int c = 0; c < f.numChannels(); c++) {
+				CHECK(f.searchChannelsByHash(&f.channel(c).hash, dest, 4) == 0);
+			}
+		}
+		CHECK(f.airSavedMs() == 0 && f.airEvaluatedMs() == 0 && f.limiterDrops() == 0);
+		CHECK(f.budgetAborts() == 0 && f.advertCacheCount() == 0);
+		for (int r = 0; r < f.numRules(); r++) {
+			CHECK(f.ruleStats(r).hits == 0 && f.ruleStats(r).throttle_pass == 0 && f.ruleStats(r).air_ms == 0);
+		}
+	}
+}
+
+TEST(propPersist, "FILT-CORE-092", "Property: save then load preserves every verdict and counter over a packet sequence")
+{
+	uint32_t seed = 0xC0FFEE;
+	int decided = 0;
+	/* as many rules in total as 60 configs at RULE_SPAN 12: spread over more configs of 150 packets they
+	 * decide at least as many packets in expectation, so the threshold below holds at every capacity */
+	const int configs = (60 * 13 + RULE_SPAN) / (1 + RULE_SPAN);
+	for (int cfg = 0; cfg < configs; cfg++) {
+		PacketFilter a;
+		randomConfig(a, seed);
+		const std::vector<uint8_t> bytes = saveBytes(a);
+		PacketFilter b;
+		CHECK(loadBytes(b, bytes) == FilterLoadResult::Loaded);
+		CHECK(b.numRules() == a.numRules() && b.numChannels() == a.numChannels());
+
+		uint64_t now = 1000;
+		for (int i = 0; i < 150; i++) {
+			now += pick(seed, 4000);
+			Step s = randomStep(seed, now, a.numChannels());
+			Step t = s;
+			const uint8_t va = receive(a, s);
+			const uint8_t vb = receive(b, t);
+			CHECK(va == vb);
+			if (va != FILTER_ACT_ALLOW) decided++;
+		}
+		for (int r = 0; r < a.numRules(); r++) {
+			CHECK(a.ruleStats(r).hits == b.ruleStats(r).hits);
+			CHECK(a.ruleStats(r).throttle_pass == b.ruleStats(r).throttle_pass);
+			CHECK(a.ruleStats(r).air_ms == b.ruleStats(r).air_ms);
+		}
+		CHECK(a.airSavedMs() == b.airSavedMs() && a.airEvaluatedMs() == b.airEvaluatedMs());
+		CHECK(a.limiterDrops() == b.limiterDrops() && a.budgetAborts() == b.budgetAborts());
+		CHECK(a.advertCacheCount() == b.advertCacheCount());
+		CHECK(saveBytes(b) == bytes);
+	}
+	CHECK(decided > 500);   /* the generated rules do decide packets */
+}
+
+TEST(propSearch, "FILT-CORE-093", "Property: searchChannelsByHash offers each distinct stored key with the hash once, in store order")
+{
+	uint32_t seed = 99;
+	for (int round = 0; round < 50; round++) {
+		PacketFilter f;
+		f.resetFresh();
+		const char *keys[] = { "00112233445566778899aabbccddeeff", "ffeeddccbbaa99887766554433221100",
+				       "8b3387e9c5cdea6ac9e5edbaa115cd72" };
+		/* 1 to capacity - 1 channels besides Public; a store that holds only Public refuses any */
+		int n = FILTER_MAX_CHANNELS > 1 ? 1 + (int)pick(seed, FILTER_MAX_CHANNELS - 1) : 0;
+		if (n == 0) {
+			CHECK(f.addChannel("k0", keys[0]) == -1 && f.addChannel("#t0", NULL) == -1 && f.numChannels() == 1);
+			if (round == 0) fprintf(stderr, "note: the channel store holds only Public: Public alone searched\n");
+		}
+		for (int i = 0; i < n; i++) {
+			char name[16];
+			snprintf(name, sizeof(name), "k%d", i);
+			if (pick(seed, 2)) {
+				snprintf(name, sizeof(name), "#t%u", pick(seed, 6));
+				f.addChannel(name, NULL);
+			} else {
+				f.addChannel(name, keys[pick(seed, 3)]);
+			}
+		}
+		for (int h = 0; h < 256; h++) {
+			const uint8_t hash = (uint8_t)h;
+			mesh::GroupChannel dest[4];
+			int got = f.searchChannelsByHash(&hash, dest, 4);
+			/* expected: stored channels with this hash, first occurrence of each secret, at most 4 */
+			int want = 0;
+			for (int i = 0; i < f.numChannels() && want < 4; i++) {
+				if (f.channel(i).hash != hash) continue;
+				bool seen = false;
+				for (int j = 0; j < i; j++) {
+					if (f.channel(j).hash == hash &&
+					    memcmp(f.channel(j).secret, f.channel(i).secret, PUB_KEY_SIZE) == 0) seen = true;
+				}
+				if (seen) continue;
+				CHECK(want < got && memcmp(dest[want].secret, f.channel(i).secret, PUB_KEY_SIZE) == 0);
+				CHECK(dest[want].hash[0] == hash);
+				want++;
+			}
+			CHECK(got == want);
+		}
+	}
+}
+
+TEST(propLoadAnything, "FILT-CORE-094", "Property: any byte string loads to a valid state that saves and reloads unchanged")
+{
+	/* Random files: random bytes, then the same with a version-7 header in range and rule records whose
+	 * CRC is made valid, so the field checks behind the CRC are reached. */
+	uint32_t seed = 0x5EED;
+	int outcomes[4] = { 0, 0, 0, 0 };
+	int adopted_rules = 0;
+	for (int round = 0; round < 3000; round++) {
+		std::vector<uint8_t> b(pick(seed, 7 + 6 * 190 + 6 * 50));
+		for (uint8_t &x : b) x = (uint8_t)nextRandom(seed);
+		if (round % 3 != 0 && b.size() >= 7) {
+			b[0] = FILTER_FILE_VERSION;
+			b[1] = (uint8_t)pick(seed, 2);
+			b[2] = (uint8_t)pick(seed, 7);
+			b[3] = (uint8_t)pick(seed, 7);
+			b[5] = (uint8_t)pick(seed, 0xD1);
+			b[6] = (uint8_t)pick(seed, 3);
+			for (size_t off = 7; off + 190 <= b.size() && off < 7 + 190u * b[2]; off += 190) {
+				uint8_t *rec = &b[off];
+				/* plausible field values, so some records pass every check */
+				rec[0] = (uint8_t)pick(seed, 2);
+				rec[1] = (uint8_t)(1 + pick(seed, 2));
+				rec[3] &= 3;
+				rec[8] &= 0x1F;
+				rec[14] &= 0x1F;
+				rec[20] &= 0x1F;
+				rec[42] = (uint8_t)pick(seed, 5);
+				for (int e = 0; e < 4; e++) rec[38 + e] = (uint8_t)(1 + pick(seed, 4));
+				rec[43] &= 3;
+				rec[44] &= 0x0F;
+				rec[53] &= 3;
+				rec[54 + pick(seed, 32)] = 0;
+				rec[86 + pick(seed, 64)] = 0;
+				rec[150 + pick(seed, 32)] = 0;
+				rec[182] = (uint8_t)pick(seed, 120);
+				rec[186] &= 0x8F;
+				rec[187] = pick(seed, 8) ? 0 : 1;
+				uint16_t crc = filterCrc16(rec, 188);
+				rec[188] = (uint8_t)crc;
+				rec[189] = (uint8_t)(crc >> 8);
+			}
+		}
+		PacketFilter f;
+		f.resetFresh();
+		FilterLoadResult res = loadBytes(f, b);
+		outcomes[(int)res]++;
+		adopted_rules += f.numRules();
+		CHECK(!f.isDirty());
+		CHECK(f.numRules() >= 0 && f.numRules() <= FILTER_MAX_RULES);
+		CHECK(f.numChannels() >= 0 && f.numChannels() <= FILTER_MAX_CHANNELS);
+		if (res == FilterLoadResult::Damaged || res == FilterLoadResult::UnknownVersion) {
+			CHECK(f.numRules() == 0 && f.numChannels() == 0 && f.isEnabled() && f.advertRatelimit() == 0);
+		}
+		CHECK(f.advertRatelimit() <= FILTER_ADVERT_HOURS_MAX);
+		for (int i = 0; i < f.numRules(); i++) {
+			CHECK(filterRuleValid(f.rule(i)));
+			CHECK((f.rule(i).chan_mask >> f.numChannels()) == 0 || f.numChannels() >= 32);
+		}
+		for (int i = 0; i < f.numChannels(); i++) {
+			const FilterChannel &c = f.channel(i);
+			CHECK(c.name[0] != 0 && memchr(c.name, 0, sizeof(c.name)) != NULL);
+			CHECK(c.secret_len == 16 || c.secret_len == 32);
+		}
+		const std::vector<uint8_t> saved = saveBytes(f);
+		PacketFilter g;
+		CHECK(loadBytes(g, saved) == FilterLoadResult::Loaded);
+		CHECK(saveBytes(g) == saved);
+		/* and it evaluates without fault */
+		Step s = randomStep(seed, (uint64_t)round * 1000, f.numChannels() ? f.numChannels() : 1);
+		if (f.numChannels() == 0) s.channel = -1;
+		receive(f, s);
+	}
+	/* every outcome was reached, and records got past the CRC into the field checks */
+	for (int o = 0; o < 4; o++) CHECK(outcomes[o] > 0);
+	CHECK(adopted_rules > 100);
+}

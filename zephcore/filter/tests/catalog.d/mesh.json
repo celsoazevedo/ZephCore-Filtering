@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "FILT-MESH-001",
+      "name": "Public channel GRP_TXT is decrypted to its exact plaintext, then offered for forwarding",
+      "source": "zephcore/filter/tests/unit/mesh_smoke_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-002",
+      "name": "GRP_TXT with no usable key: no group delivery, forward still consulted",
+      "source": "zephcore/filter/tests/unit/mesh_smoke_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-003",
+      "name": "A repeated frame is dropped by the real seen-table before any hook",
+      "source": "zephcore/filter/tests/unit/mesh_smoke_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-004",
+      "name": "A signed advert reaches the forward hook; an unsigned builder advert does not",
+      "source": "zephcore/filter/tests/unit/mesh_smoke_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-005",
+      "name": "A content rule drops a matching encrypted group message, which is not retransmitted; a non-matching one is",
+      "source": "zephcore/filter/tests/unit/mesh_filter_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-006",
+      "name": "A group packet on a direct route is not decrypted and content rules do not match it",
+      "source": "zephcore/filter/tests/unit/mesh_filter_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-007",
+      "name": "Traffic addressed to the repeater itself is handled and never filtered",
+      "source": "zephcore/filter/tests/unit/mesh_filter_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-008",
+      "name": "A content verdict never carries over to the next packet in the same slot",
+      "source": "zephcore/filter/tests/unit/mesh_filter_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-009",
+      "name": "With the filter off nothing is decrypted, nothing is evaluated and everything is relayed",
+      "source": "zephcore/filter/tests/unit/mesh_filter_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-010",
+      "name": "The advert limiter relays an origin's first signed advert, refuses the next within the window; a refused advert starts no window",
+      "source": "zephcore/filter/tests/unit/mesh_filter_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-011",
+      "name": "A duplicate of an already seen packet is dropped by the core before the filter, and counted once",
+      "source": "zephcore/filter/tests/unit/mesh_filter_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-012",
+      "name": "An edit is saved once, 3 s after the latest edit of a burst; an erase cancels a pending save, also when it fails",
+      "source": "zephcore/filter/tests/unit/mesh_filter_tests.cpp"
+    }
+  ]
+}

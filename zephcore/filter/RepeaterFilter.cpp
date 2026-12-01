@@ -1,0 +1,102 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * RepeaterFilter - the RepeaterMesh members that attach the packet filter (hooks in app/RepeaterMesh.cpp).
+ * Ported from the filter hooks of the reference's examples/simple_repeater/MyMesh.cpp.
+ *
+ * Compiled only with CONFIG_ZEPHCORE_PACKET_FILTER. Main thread only.
+ */
+
+#include "RepeaterMesh.h"
+
+#include <string.h>
+#include <zephyr/kernel.h>
+
+#include "FilterCli.h"
+#include "FilterFile.h"
+
+/* A save follows the latest edit by this much. */
+#define FILTER_SAVE_DELAY_MS 3000
+
+/* handleCommand()'s smallest reply buffer: a remote reply after its 3-byte "xx|" header. */
+static_assert(CLI_REMOTE_REPLY_SIZE - 3 >= FILTER_CLI_REPLY_MAX, "a filter reply needs FILTER_CLI_REPLY_MAX bytes");
+
+namespace {
+
+/* `filter ... region=` names, resolved as RegionMap::findByNamePrefix() does. */
+class RegionResolver final : public FilterRegionResolver {
+public:
+	explicit RegionResolver(RegionMap &map) : _map(map) {}
+
+	const char *resolveRegion(const char *typed) override
+	{
+		RegionEntry *r = _map.findByNamePrefix(typed);
+		return r ? r->name : NULL;
+	}
+
+private:
+	RegionMap &_map;
+};
+
+} /* namespace */
+
+/* The arrival region as the filter names it: none, "unscoped" (the wildcard) or the region's name. */
+static const char *filterRegion(const RegionEntry *r)
+{
+	if (r == NULL) return NULL;
+	return r->isWildcard() ? "unscoped" : r->name;
+}
+
+bool RepeaterMesh::filterDropsPacket(const mesh::Packet *packet)
+{
+	const uint32_t air_ms = _filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
+	return _filter.checkPacket(packet, k_uptime_get(), filterRegion(recv_pkt_region), air_ms) ==
+	       FILTER_ACT_DROP;
+}
+
+int RepeaterMesh::searchChannelsByHash(const uint8_t *hash, mesh::GroupChannel channels[], int max_matches)
+{
+	return _filter.searchChannelsByHash(hash, channels, max_matches);
+}
+
+void RepeaterMesh::onGroupDataRecv(mesh::Packet *packet, uint8_t type, const mesh::GroupChannel &channel,
+				   uint8_t *data, size_t len)
+{
+	const uint32_t air_ms = _filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
+	if (_filter.checkContent(packet, type, channel, data, len, k_uptime_get(), filterRegion(recv_pkt_region),
+				 air_ms) == FILTER_ACT_DROP) {
+		packet->markDoNotRetransmit();
+	}
+}
+
+bool RepeaterMesh::handleFilterCommand(const char *command, char *reply)
+{
+	if (strncmp(command, "filter", 6) != 0 || (command[6] != ' ' && command[6] != 0)) return false;
+	const char *args = command + 6;
+	while (*args == ' ') args++;
+
+	RegionResolver regions(region_map);
+	filterCli(_filter, regions, args, reply);
+
+	if (_filter.takeEdited()) _filter_save_at = k_uptime_get() + FILTER_SAVE_DELAY_MS;
+	return true;
+}
+
+void RepeaterMesh::loadFilter()
+{
+	filterFileLoad(_filter, _store->getBasePath());
+	if (_filter.takeEdited()) _filter_save_at = k_uptime_get() + FILTER_SAVE_DELAY_MS;
+}
+
+void RepeaterMesh::runFilterSave()
+{
+	if (_filter_save_at == 0 || k_uptime_get() < _filter_save_at) return;
+	_filter_save_at = 0;
+	if (_filter.isDirty() && filterFileSave(_filter, _store->getBasePath())) _filter.markSaved();
+}
+
+uint32_t RepeaterMesh::msUntilFilterSave() const
+{
+	if (_filter_save_at == 0) return mesh::MAINTENANCE_IDLE;
+	const int64_t left = _filter_save_at - k_uptime_get();
+	return left > 0 ? (uint32_t)left : 0;
+}

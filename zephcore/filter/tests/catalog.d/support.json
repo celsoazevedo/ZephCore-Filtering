@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "FILT-SUPPORT-001",
+      "name": "SHA-256 FIPS 180-4 vectors through Utils::sha256, with truncation",
+      "source": "zephcore/filter/tests/unit/support_crypto_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-002",
+      "name": "SHA-256 incremental paths: million-a vector, SHA256 class, two-fragment Utils",
+      "source": "zephcore/filter/tests/unit/support_crypto_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-003",
+      "name": "HMAC-SHA-256 RFC 4231 test cases 1-7 via the SHA256 class and the primitive",
+      "source": "zephcore/filter/tests/unit/support_crypto_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-004",
+      "name": "AES-128 FIPS 197 Appendix B and C.1 in both directions via Utils",
+      "source": "zephcore/filter/tests/unit/support_crypto_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-005",
+      "name": "Utils::encrypt zero-pads the final block; decrypt needs whole blocks",
+      "source": "zephcore/filter/tests/unit/support_crypto_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-006",
+      "name": "encryptThenMAC layout matches an independent Public-channel vector and round-trips",
+      "source": "zephcore/filter/tests/unit/support_crypto_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-007",
+      "name": "MACThenDecrypt rejects a tampered MAC or ciphertext, a wrong key and bad lengths",
+      "source": "zephcore/filter/tests/unit/support_crypto_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-008",
+      "name": "Public channel hash byte is 0x11, computed as BaseChatMesh does",
+      "source": "zephcore/filter/tests/unit/support_crypto_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-009",
+      "name": "Utils hex helpers: upper-case toHex, exact-length fromHex",
+      "source": "zephcore/filter/tests/unit/support_crypto_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-010",
+      "name": "Host PSA layer enforces key type, usage, algorithm and buffer sizes",
+      "source": "zephcore/filter/tests/unit/support_crypto_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-011",
+      "name": "Packet builder header, path and transport codes match hand-written wire bytes",
+      "source": "zephcore/filter/tests/unit/support_packet_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-012",
+      "name": "Every route, hash size and hop count round-trips through writeTo and readFrom",
+      "source": "zephcore/filter/tests/unit/support_packet_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-013",
+      "name": "Advert payload is laid out as Mesh::createAdvert",
+      "source": "zephcore/filter/tests/unit/support_packet_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-014",
+      "name": "Group plaintext is laid out as BaseChatMesh sendGroupMessage and sendGroupData",
+      "source": "zephcore/filter/tests/unit/support_packet_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-015",
+      "name": "Group packet matches an independent Public-channel vector and decrypts",
+      "source": "zephcore/filter/tests/unit/support_packet_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-016",
+      "name": "Hashtag and 32-byte channels derive key and hash as the companion does",
+      "source": "zephcore/filter/tests/unit/support_packet_tests.cpp"
+    },
+    {
+      "id": "FILT-SUPPORT-017",
+      "name": "Hex helpers round-trip and reject malformed input",
+      "source": "zephcore/filter/tests/unit/support_packet_tests.cpp"
+    }
+  ]
+}
