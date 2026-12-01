@@ -163,7 +163,7 @@ jobs:
         ccache-cache-key: ${{ github.job }}
 
     - name: build firmwares
-      run: bash build.sh nrf
+      run: bash build.sh nrf repeaters
 
     # Roles no manifest publishes still have to compile. Built, not packaged:
     # nothing here reaches firmware/.
@@ -278,7 +278,7 @@ jobs:
           gcc-aarch64-linux-gnu   g++-aarch64-linux-gnu
 
     - name: build firmwares
-      run: bash build.sh linux
+      run: bash build.sh linux repeaters
 
     - name: ccache stats
       if: always()
@@ -330,57 +330,9 @@ jobs:
 
     - name: build firmwares
       run: |
-        bash build.sh nrf54l
-        bash build.sh mg24
-        bash build.sh stm32wl
-
-    - name: ccache stats
-      if: always()
-      run: ccache -s -vv
-
-    - uses: actions/upload-artifact@v7
-      with:
-        name: firmware-part-${{ github.job }}
-        path: firmware
-        if-no-files-found: error
-        retention-days: 1
-        overwrite: true
-
-  build-esp32-companions:
-    needs: setup-zephyr
-    runs-on: ubuntu-24.04
-
-    steps:
-    - uses: actions/checkout@v6
-
-    - uses: actions/setup-python@v6
-      with:
-        python-version: '${{ env.python_version }}'
-        cache: 'pip'
-    - run: pip install -r requirements.txt
-
-    - uses: actions/cache/restore@v5
-      with:
-        path: modules
-        key: zephyr-modules-${{ runner.os }}-${{ hashFiles('zephcore/west.yml') }}
-
-    - name: Setup Zephyr project
-      uses: zephyrproject-rtos/action-zephyr-setup@be8136a8bba01580485d98b7ad2d32477c36a49a # v1.0.15
-      with:
-        app-path: zephcore
-        toolchains: ${{ env.toolchains }}
-        sdk-version: ${{ env.zephyr_sdk }}
-        ccache-cache-key: ${{ github.job }}
-
-    - name: Download Espressif BLE controller blobs
-      run: west blobs fetch hal_espressif
-
-    - name: build firmwares
-      run: bash build.sh esp32 companions
-
-    # Roles no manifest publishes still have to compile (see build-nrf).
-    - name: compile-only roles
-      run: west build -b xiao_esp32c3 zephcore --pristine -- -DEXTRA_CONF_FILE="boards/common/kiss_modem.conf"
+        bash build.sh nrf54l repeaters
+        bash build.sh mg24 repeaters
+        bash build.sh stm32wl repeaters
 
     - name: ccache stats
       if: always()
@@ -395,7 +347,7 @@ jobs:
         overwrite: true
 
   create-release:
-    needs: [build-nrf, build-esp32-companions, build-esp32-repeaters, build-linux,
+    needs: [build-nrf, build-esp32-repeaters, build-linux,
             build-swd]
     runs-on: ubuntu-24.04
     # Needs write to create the release AND to delete/replace an existing one for

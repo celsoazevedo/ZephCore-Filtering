@@ -98,7 +98,7 @@ Kconfig and CMake entries are single lines, and the rest are whole files of this
 | `zephcore/app/RepeaterMesh.cpp` | `allowPacketForward` (check first, commit last), `onRecvPacket` (verdict scope), `handleCommand` (`filter` commands), `begin` (load), `loop` (deferred save), `msUntilNextMaintenance` (save deadline), `formatFileSystem` (an erase cancels a pending save) |
 | `README.md` | replaced by this fork's own README, which sends readers to upstream for everything but the filter |
 | `.github/workflows/filter-tests.yml` | a new workflow that runs the filter's host tests; upstream's workflows are not edited |
-| `.github/workflows/filter-release.yml` | a new workflow, generated from upstream's `build.yml` by `tools/release_workflow.py`: the same release pipeline, started only by hand |
+| `.github/workflows/filter-release.yml` | a new workflow, generated from upstream's `build.yml` by `tools/release_workflow.py`: the same release pipeline, started only by hand and building repeater firmware only |
 | `releasenotes/RELEASE_NOTES_<version>.md` | one new file per fork version |
 
 No other upstream file changes. Upstream's docs, release notes, `tests/` and CI files are not edited, so that a
@@ -171,7 +171,7 @@ an entry in [CHANGELOG.md](CHANGELOG.md).
 2. Resolve the merge: `README.md` stays this fork's; the version line takes upstream's new version with `-f1`;
    the hooks in §4 are re-placed if upstream moved the code around them.
 3. Run `tools/release_workflow.py` so the release workflow follows upstream's `build.yml`. If it stops, upstream
-   changed one of the three lines it rewrites: adjust the script.
+   changed one of the lines or jobs it rewrites: adjust the script.
 4. Check the one thing the hooks rely on that upstream could change silently: `erase` still reboots sooner than
    the filter's 3 s save delay (`CommonCLI::scheduleReboot` waits 2 s). That is what keeps a save armed after an
    `erase` from landing on the freshly formatted volume. A shrunk remote reply buffer is not silent: a
@@ -185,9 +185,9 @@ an entry in [CHANGELOG.md](CHANGELOG.md).
 diverged, update `PARITY.md` and `docs/FILTER.md`, and increment the version.
 
 **A release.** Releases are built on GitHub by `.github/workflows/filter-release.yml`, which is upstream's
-release pipeline started by hand (`gh workflow run filter-release.yml --ref filter`, or the Actions tab). It
-builds every published board in every role, names the GitHub release after the version string and attaches the
-release notes. It marks the release as a pre-release, which in upstream's pipeline also means no `firmware-dist`
+release pipeline started by hand (`gh workflow run filter-release.yml --ref filter`, or the Actions tab), cut
+down to repeater firmware: it builds every published board in the repeater role only, names the GitHub release
+after the version string and attaches the release notes. It marks the release as a pre-release, which in upstream's pipeline also means no `firmware-dist`
 catalog branch is published. Running it again for the same version replaces that release. Upstream's own
 `build.yml` is disabled in the fork's settings so that updating `master` does not publish upstream's firmware
 from here.

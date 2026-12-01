@@ -24,7 +24,8 @@ It is built by a fork, not by the ZephCore project. Everything in upstream's 1.1
 - A fresh node has the filter on with no rules, which relays everything as before.
 - It costs about 13 KB of RAM and 18 KB of flash. Boards with 64 KB of RAM or less hold 8 rules, 8 channels and
   64 advert origins instead of 32, 32 and 512; the `filter` status line shows what a build holds.
-- **Companion, room server, observer and KISS modem builds** are upstream's, apart from the version string.
+- This release contains **repeater firmware only**. For a companion, room server, observer or KISS modem, use
+  [ZephCore's own releases](https://github.com/liquidraver/ZephCore/releases).
 
 ## Based on
 

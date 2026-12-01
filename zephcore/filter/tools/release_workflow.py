@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Generate .github/workflows/filter-release.yml from upstream's build.yml.
 
-This fork's releases are built by upstream's release pipeline with three changes:
-it runs only when started by hand, it has its own name, and it marks the release
-as a pre-release, which in upstream's pipeline also skips publishing the catalog
-branch. Everything else is upstream's text.
+This fork's releases are built by upstream's release pipeline with these changes:
+it runs only when started by hand, it has its own name, it marks the release as a
+pre-release (which in upstream's pipeline also skips publishing the catalog
+branch), and it builds and publishes repeater firmware only. Everything else is
+upstream's text.
 
 Run it after every merge of upstream. With --check it changes nothing and fails
 if the committed file is out of date.
@@ -27,11 +28,29 @@ CHANGES = [
     ("name: build firmware\n", "name: filter release\n"),
     ('on:\n  push:\n    branches: [ "master" ]\n', "on:\n  workflow_dispatch:\n"),
     ('  prerelease: "false"\n', '  prerelease: "true"\n'),
+    # Repeater firmware only.
+    ("      run: bash build.sh nrf\n", "      run: bash build.sh nrf repeaters\n"),
+    ("      run: bash build.sh linux\n", "      run: bash build.sh linux repeaters\n"),
+    ("        bash build.sh nrf54l\n", "        bash build.sh nrf54l repeaters\n"),
+    ("        bash build.sh mg24\n", "        bash build.sh mg24 repeaters\n"),
+    ("        bash build.sh stm32wl\n", "        bash build.sh stm32wl repeaters\n"),
+    ("    needs: [build-nrf, build-esp32-companions, build-esp32-repeaters, build-linux,\n",
+     "    needs: [build-nrf, build-esp32-repeaters, build-linux,\n"),
+]
+
+# Jobs removed whole: (first line of the job, first line of the job after it).
+DROP_JOBS = [
+    ("  build-esp32-companions:\n", "  create-release:\n"),
 ]
 
 
 def generate():
     text = open(SOURCE, encoding="utf-8").read()
+    for start, end in DROP_JOBS:
+        if text.count(start) != 1 or text.count(end) != 1 or text.index(start) > text.index(end):
+            sys.exit("release_workflow.py: cannot find job %r before %r in build.yml; "
+                     "upstream changed it, update DROP_JOBS" % (start, end))
+        text = text[:text.index(start)] + text[text.index(end):]
     for old, new in CHANGES:
         if text.count(old) != 1:
             sys.exit("release_workflow.py: expected exactly one %r in build.yml, found %d; "

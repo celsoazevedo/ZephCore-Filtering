@@ -38,7 +38,8 @@ along unchanged; read them at the source, where they are current. The filter gui
   everything exactly as ZephCore does.
 - The filter costs a repeater about 13 KB of RAM and 18 KB of flash. Boards with 64 KB of RAM or less hold
   fewer rules.
-- **Companion, room server, observer and KISS modem** firmware is ZephCore's.
+- This fork publishes **repeater firmware only**. For a companion, room server, observer or KISS modem, use
+  [ZephCore's own releases](https://github.com/liquidraver/ZephCore/releases): this fork does not change them.
 - The firmware reports a version such as `1.18.2-zephcore-f1`: the ZephCore version it is based on, then this
   fork's revision on it.
 
