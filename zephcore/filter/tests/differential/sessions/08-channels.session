@@ -1,6 +1,9 @@
 # The keyed channel store (FILTER.md: Channels): derived and explicit keys, shared
 # tags, the 4-key limit, deleting channels, the 32-channel store and its paginated listing.
 #! capacity 32 32 512
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
 > cli chan add #test
 < ok OK - chan #test h=D9 (derived)
 > cli chan add #test

@@ -23,10 +23,12 @@
 
 using namespace filter_test;
 
+/* A fresh node, no rules, filter on (here a fresh node starts off, PARITY #13), nothing unsaved. */
 static void fixture(PacketFilter &f)
 {
 	f.resetFresh();
 	f.clearRules();
+	f.setEnabled(true);
 	f.markSaved();
 	f.takeEdited();
 }
@@ -425,10 +427,11 @@ TEST(persistCapacity, "FILT-CORE-071", "A configuration at capacity, every field
 
 TEST(persistHeader, "FILT-CORE-072", "Header damage, an unknown version and a missing file each leave a defined state")
 {
+	/* The empty state they load is off, where the reference's is on (PARITY #13). The file is saved on and
+	 * each target filter is switched on first, so that off can only come from the load ignoring the file. */
 	PacketFilter f;
 	fixture(f);
 	add(f, R());
-	f.setEnabled(false);
 	f.setAdvertRatelimit(9);
 	const std::vector<uint8_t> good = saveBytes(f);
 
@@ -439,8 +442,9 @@ TEST(persistHeader, "FILT-CORE-072", "Header damage, an unknown version and a mi
 		b[0] = (uint8_t)ver;
 		PacketFilter g;
 		g.resetFresh();
+		g.setEnabled(true);
 		CHECK(loadBytes(g, b) == FilterLoadResult::UnknownVersion);
-		CHECK(g.numRules() == 0 && g.numChannels() == 0 && g.isEnabled() && g.advertRatelimit() == 0);
+		CHECK(g.numRules() == 0 && g.numChannels() == 0 && !g.isEnabled() && g.advertRatelimit() == 0);
 		CHECK(!g.isDirty());
 	}
 
@@ -459,8 +463,9 @@ TEST(persistHeader, "FILT-CORE-072", "Header damage, an unknown version and a mi
 		if (c.off == 5) b[6] = 0x02;
 		PacketFilter g;
 		g.resetFresh();
+		g.setEnabled(true);
 		CHECK(loadBytes(g, b) == FilterLoadResult::Damaged);
-		CHECK(g.numRules() == 0 && g.numChannels() == 0 && g.isEnabled() && g.advertRatelimit() == 0);
+		CHECK(g.numRules() == 0 && g.numChannels() == 0 && !g.isEnabled() && g.advertRatelimit() == 0);
 	}
 	/* 720 h is the largest window loaded */
 	{
@@ -477,26 +482,27 @@ TEST(persistHeader, "FILT-CORE-072", "Header damage, an unknown version and a mi
 		b[4] = 0x5A;
 		PacketFilter g;
 		CHECK(loadBytes(g, b) == FilterLoadResult::Loaded);
-		CHECK(g.numRules() == 1 && !g.isEnabled());
+		CHECK(g.numRules() == 1 && g.isEnabled());
 	}
 	/* short headers; an empty file */
 	for (size_t n = 0; n < FILTER_FILE_HEADER_BYTES; n++) {
 		PacketFilter g;
 		g.resetFresh();
+		g.setEnabled(true);
 		CHECK(loadBytes(g, good.data(), n) == FilterLoadResult::Damaged);
-		CHECK(g.numRules() == 0 && g.numChannels() == 0 && g.isEnabled() && g.advertRatelimit() == 0);
+		CHECK(g.numRules() == 0 && g.numChannels() == 0 && !g.isEnabled() && g.advertRatelimit() == 0);
 	}
 	/* LoadResetsStateTheFileCannotCarry; ReloadCancelsPendingEdits */
 	{
 		PacketFilter g;
 		g.setAdvertRatelimit(9);
-		g.setEnabled(false);
+		g.setEnabled(true);
 		g.addRule();
 		g.addChannel("#x", NULL);
 		CHECK(g.isDirty());
 		const std::vector<uint8_t> nothing;
 		CHECK(loadBytes(g, nothing) == FilterLoadResult::Damaged);
-		CHECK(g.advertRatelimit() == 0 && g.isEnabled() && g.numRules() == 0 && g.numChannels() == 0);
+		CHECK(g.advertRatelimit() == 0 && !g.isEnabled() && g.numRules() == 0 && g.numChannels() == 0);
 		CHECK(!g.isDirty() && !g.takeEdited());
 	}
 	/* bytes after the last record are ignored */
@@ -1597,6 +1603,7 @@ struct Expected {
 	int channels;
 	bool rebuilt;                   /* compare the resaved file to `resaved`, not w.resaved_fnv */
 	std::vector<uint8_t> resaved;
+	bool empty_state = false;       /* the reference loaded its empty state */
 };
 
 static Expected expectAtCapacity(const std::vector<uint8_t> &x, const LoadOutcome &want)
@@ -1613,6 +1620,18 @@ static Expected expectAtCapacity(const std::vector<uint8_t> &x, const LoadOutcom
 		e.rebuilt = true;
 	}
 	if (e.rebuilt) e.resaved = resavedPrefix(x, e.w, e.rules, e.channels);
+	/* Where the reference fell back to its empty state (a refused header: no rules or channels, window 0,
+	 * resaved as the bare header 07 01 00 00 00 00 00), this port's empty state is off: the same header with
+	 * the enabled byte 0 (PARITY #13). */
+	std::vector<uint8_t> empty = { FILTER_FILE_VERSION, 1, 0, 0, 0, 0, 0 };
+	if (want.rules == 0 && want.channels == 0 && want.ratelimit == 0 && fnv(empty) == want.resaved_fnv) {
+		CHECK(want.enabled == 1);
+		empty[1] = 0;
+		e.w.enabled = 0;
+		e.rebuilt = true;
+		e.resaved = empty;
+		e.empty_state = true;
+	}
 	return e;
 }
 
@@ -1630,7 +1649,9 @@ static void checkOutcome(const std::vector<uint8_t> &bytes, const LoadOutcome &w
 	const Expected e = expectAtCapacity(bytes, want);
 	PacketFilter g;
 	g.resetFresh();
-	loadBytes(g, bytes);
+	g.setEnabled(true);   /* so that a load to the empty state is what turns it off */
+	const FilterLoadResult res = loadBytes(g, bytes);
+	if (e.empty_state) CHECK(res == FilterLoadResult::Damaged || res == FilterLoadResult::UnknownVersion);
 	CHECK(g.numRules() == e.rules && g.numChannels() == e.channels);
 	CHECK((g.isEnabled() ? 1 : 0) == e.w.enabled && g.advertRatelimit() == e.w.ratelimit);
 	checkResaved(g, e);

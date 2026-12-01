@@ -42,7 +42,8 @@ public:
 	}
 };
 
-/* A first boot (Public stored, no rules) and its console. */
+/* A first boot (Public stored, no rules), on as the oracle boots (a fresh node starts off here, PARITY #13), and
+ * its console. */
 struct Node {
 	PacketFilter f;
 	Regions regions;
@@ -51,6 +52,7 @@ struct Node {
 	{
 		f.resetFresh();
 		f.clearRules();
+		f.setEnabled(true);
 	}
 
 	/* One `filter` command into a canaried buffer of the reference's reply size. */

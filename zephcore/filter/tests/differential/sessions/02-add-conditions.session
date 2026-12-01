@@ -1,6 +1,9 @@
 # Every filter add condition, accepted and refused forms, as list/get print them
 # (FILTER.md: What you can match on, Interval syntax, Examples for every condition).
 #! capacity 32 32 512
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
 > region TestNorth
 < ok
 > region TestSouth

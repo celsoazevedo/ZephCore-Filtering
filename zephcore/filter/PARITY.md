@@ -19,6 +19,7 @@ that differs from it and is not listed here is a bug.
 | 10 | An `snr=` endpoint that is not a finite number (`nan`, `inf`) or is astronomically large is converted with platform-dependent results (on a PC, `snr=nan` is stored as 0 dB) | Refused with `Err - bad snr interval` | The conversion is undefined behaviour in C; there is no single reference result to match |
 | 11 | A flood packet with transport code 0 arriving while the wildcard region denies floods is seen by the filter as `unscoped` | The filter sees no region for it, so a `region=unscoped` rule does not count it | ZephCore's repeater assigns no region to such a packet before the filter runs (upstream behaviour). The packet is refused by the stock checks in both |
 | 12 | In a build with 4 channels or fewer, `filter list` and `filter get` cut long conditions short, some without a marker, because the display buffer is sized from the channel count | Conditions are shown whole, whatever the channel capacity | The reference's cut is an artefact of a buffer size, and contradicts its own rule that a listing never shows a partial value. Not reachable at the default 32 channels or the small-RAM 8 |
+| 13 | A node with no saved filter configuration (first boot, or with a config file whose header is damaged or whose version is unknown and no usable backup copy) has the filter **on**. With no rules it relays everything, but on a first boot, where it stores `Public`, it decrypts `Public` messages, and it counts airtime | The filter is **off** in those cases. `filter on` switches it on, and that is saved like any other setting. A file that loads (whole or in part) keeps the on/off state it was saved with | The owner's decision: the filter does nothing until an operator chooses to use it |
 
 ## Same on purpose
 
@@ -46,8 +47,8 @@ firmwares decide differently on the same rules.
 - With the rule list full, every `filter add`, even a malformed one, answers `rule list full`.
 - `region=#` resolves to the last defined region, because the `#` is ignored and an empty prefix matches all.
 - `prob=100` is stored and shown although it behaves like no `prob=` at all.
-- With the filter on, the repeater decrypts group messages for every channel key it stores, including `Public`
-  on a fresh node with no rules.
+- With the filter on, the repeater decrypts group messages for every channel key it stores, including `Public`,
+  even with no rules.
 - A pattern's step budget bounds steps, not time: a pathological pattern can cost on the order of 0.1 s per
   evaluation on a microcontroller, and a full list of such rules on the order of seconds per decrypted group
   message, during which the repeater does nothing else (estimated from host measurements, not measured on a

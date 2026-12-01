@@ -791,13 +791,31 @@ def filter_snapshot(con):
             "status": st}
 
 
+def fresh_diff(snap):
+    """How a snapshot differs from a fresh node's filter (off, PARITY #13; no rules; only Public; window 0),
+    one reason per difference; empty when fresh."""
+    out = []
+    if snap["on"] is None:
+        out.append("`filter` gave no status line (%r)" % snap["status"])
+    elif snap["on"]:
+        out.append("the filter is on (as a board that ran 1.18.2-zephcore-f1 saves at its first boot, or "
+                   "because `filter on` was typed)")
+    if snap["hours"]:
+        out.append("advert window %dh" % snap["hours"])
+    if snap["rules"] != ["no rules"]:
+        out.append("%d rule(s)" % len(snap["rules"]))
+    if snap["chans"] != ["0:Public:11"]:
+        out.append("channels %s, not only 0:Public:11" % (" ".join(snap["chans"]) or "none"))
+    return out
+
+
 def is_fresh(snap):
-    return (snap["on"] and snap["hours"] == 0 and snap["rules"] == ["no rules"]
-            and snap["chans"] == ["0:Public:11"])
+    return not fresh_diff(snap)
 
 
 def reset_fresh(con):
-    """Put the filter in a fresh node's state with commands only (no erase). Returns the replies."""
+    """Put the filter in a fresh node's state with commands only (no erase), the filter off. Returns the
+    replies."""
     out = [con.cmd("filter clear").s]
     for _ in range(40):
         items, _ = parse_chans(con.cmd("filter chan list").s)
@@ -807,7 +825,7 @@ def reset_fresh(con):
         out.append(con.cmd('filter chan del "%s"' % name if " " in name else "filter chan del %s" % name).s)
     out.append(con.cmd("filter chan add Public %s" % PUBLIC_PSK_HEX).s)
     out.append(con.cmd("filter ratelimit advert 0").s)
-    out.append(con.cmd("filter on").s)
+    out.append(con.cmd("filter off").s)
     out.append(con.cmd("filter ratelimit clear").s)
     out.append(con.cmd("filter stats reset").s)
     return out

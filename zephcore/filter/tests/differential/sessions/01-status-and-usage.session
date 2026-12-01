@@ -1,13 +1,15 @@
 # Status line, on/off, usage and protocol framing (FILTER.md: Command reference).
 #! capacity 32 32 512
 
-# A fresh node: filter on, Public stored, nothing else.
+# A fresh node: Public stored, nothing else; the filter is off here and on in the reference
+# (PARITY.md #13).
 > version
 < ok pin=602d3f4bc4c0c040597f4aacc155d098bc07299d cfgver=7
 > selftest
 < ok sha256 hmac aes mesh
 > cli 
 < ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
 > cli chan list
 < ok 0:Public:11
 > cli list

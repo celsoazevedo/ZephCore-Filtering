@@ -8,8 +8,9 @@ protocol sessions, compared response by response (fuzzcmp.py names every excused
     fuzz.py record [FILE ... | --all]          re-record the oracle's responses into session files
     fuzz.py replay [FILE ... | --all]          replay session files against the native driver
     fuzz.py keep SEED [--name N]               keep a generated session under sessions/found/
-    fuzz.py selfcheck                          the oracle's own selfcheck.py cases, against the native driver;
-                                               exit 0 when the only failure is the one PARITY #1 expects
+    fuzz.py selfcheck                          the oracle's own selfcheck.py cases, against the native driver
+                                               switched on first (PARITY #13); exit 0 when the only failure is
+                                               the one PARITY #1 expects
 
 Executables come from --oracle/--native, else they are built (oracle/build.py, build.py); the oracle
 from FILTER_ORACLE_SRC, or else from the clone fetch.py keeps in build-filter-tests/oracle-src.
@@ -22,6 +23,7 @@ import collections
 import multiprocessing
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import time
@@ -177,19 +179,21 @@ def execute(items, oracle, native, env=None, aux=True, capacity=None):
     c = fuzzcmp.Comparator()
     o.cmp = c
     j = 0
-    try:
-        for k, t in ex:
-            if k == "dir":
+    for k, t in ex:   # every response is recorded; the comparator stops at the first mismatch
+        if k == "dir":
+            if o.mismatch is None:
                 c.directive(t)
-                o.records.append((k, t, None, None))
-                continue
-            r = ref[j] if j < len(ref) else None
-            u = ours[j] if j < len(ours) else None
-            o.records.append((k, t, r, u))
-            c.feed(j, t, r, u, aux=k == "aux")
-            j += 1
-    except fuzzcmp.Mismatch as m:
-        o.mismatch = m
+            o.records.append((k, t, None, None))
+            continue
+        r = ref[j] if j < len(ref) else None
+        u = ours[j] if j < len(ours) else None
+        o.records.append((k, t, r, u))
+        if o.mismatch is None:
+            try:
+                c.feed(j, t, r, u, aux=k == "aux")
+            except fuzzcmp.Mismatch as m:
+                o.mismatch = m
+        j += 1
     if o.crash and o.mismatch is None:
         o.mismatch = fuzzcmp.Mismatch(j, "", None, None, o.crash, "crash")
     return o
@@ -203,9 +207,11 @@ def signature(o):
 
 def shrink(blocks, oracle, native, env, want, budget=300, capacity=None):
     """Delta debugging over blocks: the smallest list found within budget seconds that still mismatches
-    with signature want."""
+    with signature want. The first block (the first boot's `cli on`/`cli off`, PARITY #13) is kept."""
+    head, blocks = blocks[:1], blocks[1:]
+
     def fails(bl):
-        return signature(execute(fuzzgen.flatten(bl), oracle, native, env, capacity=capacity)) == want
+        return signature(execute(fuzzgen.flatten(head + bl), oracle, native, env, capacity=capacity)) == want
 
     t0 = time.time()
     n = 2
@@ -223,7 +229,7 @@ def shrink(blocks, oracle, native, env, want, budget=300, capacity=None):
             if size == 1:
                 break
             n = min(len(blocks), n * 2)
-    return blocks
+    return head + blocks
 
 
 def truncate_at(blocks, o):
@@ -240,14 +246,25 @@ def truncate_at(blocks, o):
 
 def session_entries(o, header, capacity):
     """A session file from an execution: commands with the oracle's responses, and a `!` line where the
-    comparator excused a difference."""
+    comparator excused a difference. The inserted dumps become commands, so a probe's len= counts those
+    up to its last command."""
     entries = [sessions.Entry("comment", "# " + h) for h in header]
     entries.append(sessions.Entry("directive", sessions.capacity_directive(capacity)))
     j = 0
+    span = None   # [directive entry, its commands still to come, records so far]
     for k, t, r, u in o.records:
         if k == "dir":
             entries.append(sessions.Entry("directive", t))
+            n = re.search(r"\blen=(\d+)", t)
+            span = [entries[-1], int(n.group(1)), 0] if n else None
             continue
+        if span is not None:
+            span[2] += 1
+            if k != "aux":
+                span[1] -= 1
+                if span[1] == 0:
+                    span[0].text = re.sub(r"\blen=\d+", "len=%d" % span[2], span[0].text)
+                    span = None
         e = sessions.Entry("cmd", t, r if r is not None else "(no response)")
         if j in o.cmp.excusals and r != u:
             e.expect = (o.cmp.excusals[j], u)
@@ -265,7 +282,7 @@ def run_seed(job):
     seed, oracle, native, env, out_dir, length, do_shrink, capacity = job
     blocks = fuzzgen.generate(seed, length, capacity)
     o = execute(fuzzgen.flatten(blocks), oracle, native, env, capacity=capacity)
-    res = {"seed": seed, "stats": collect(o), "excused": dict(o.cmp.excused), "skipped": o.cmp.skipped}
+    res = {"seed": seed, "stats": collect(o), "excused": dict(o.cmp.excused), "skipped": dict(o.cmp.skipped_by)}
     if o.mismatch is not None:
         sig = o.mismatch.signature
         res["signature"] = sig
@@ -338,7 +355,7 @@ def cmd_run(args):
     out_dir = args.out or str(REPO / "build-filter-tests" / "fuzz")
     total = collections.Counter()
     excused = collections.Counter()
-    skipped = 0
+    skipped = collections.Counter()
     found = collections.OrderedDict()
     t0 = time.time()
     sessions_run = 0
@@ -358,7 +375,7 @@ def cmd_run(args):
             sessions_run += 1
             total.update(res["stats"])
             excused.update(res["excused"])
-            skipped += res["skipped"]
+            skipped.update(res["skipped"])
             if "signature" in res:
                 sig = res["signature"]
                 if sig not in found:
@@ -387,7 +404,8 @@ def summary(total, excused, skipped, found, n, secs, args):
     print("native: " + ", ".join("%s %d" % (k[7:], v) for k, v in sorted(total.items()) if k.startswith("native:")))
     print("saves seen %d" % total["saves"])
     print("excused differences: " + (", ".join("%s %d" % kv for kv in sorted(excused.items())) or "none") +
-          "; commands not compared while the states differ (after a documented difference): %d" % skipped)
+          "; commands not compared while the states differ (after a documented difference): %d (%s)" %
+          (sum(skipped.values()), ", ".join("%s %d" % kv for kv in sorted(skipped.items())) or "none"))
     print("mismatch classes: %d" % len(found))
     for sig, res in found.items():
         print("  %s x%d  first seed %d  %s" % (sig, res.get("count", 1), res["seed"], res.get("file", "")))
@@ -483,8 +501,9 @@ def cmd_record(args):
                 else:
                     notes.append("command %d: UNEXPLAINED difference: oracle %r, ours %r" % (j, r, u))
                     bad += 1
-        if o.mismatch is not None and o.mismatch.signature == "crash":
-            notes.append(o.mismatch.why)
+        if o.mismatch is not None:
+            notes.append(o.mismatch.why if o.mismatch.signature == "crash" else
+                         "UNEXPLAINED: the comparator stopped at command %d: %s" % (o.mismatch.index, o.mismatch.why))
             bad += 1
         sessions.save(path, entries)
         print("%s: %d commands recorded at capacity %s" % (name, len(cmds), ",".join(map(str, caps))))
@@ -573,7 +592,7 @@ def cmd_selfcheck(args):
     import selfcheck
     os.environ.setdefault("ASAN_OPTIONS", "detect_leaks=0")
     os.environ.setdefault("UBSAN_OPTIONS", "print_stacktrace=1")
-    failed = selfcheck.run(native)
+    failed = selfcheck.run(native, prelude=("cli on",))   # the reference's fixture is on (PARITY #13)
     bad = 0
     for name, (prefix, why) in SELFCHECK_EXPECTED.items():
         if name not in failed:

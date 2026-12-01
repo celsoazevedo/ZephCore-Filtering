@@ -34,8 +34,9 @@ along unchanged; read them at the source, where they are current. The filter gui
 
 ## What is different from ZephCore
 
-- **Repeater** firmware has the `filter` commands. A fresh node has the filter on with no rules, which relays
-  everything exactly as ZephCore does.
+- **Repeater** firmware has the `filter` commands. The filter is off until you switch it on with `filter on`;
+  until then the repeater relays exactly as ZephCore does. (A repeater that ran this fork's first release, f1,
+  keeps the "on" that f1 saved; send `filter` to check.)
 - The filter costs a repeater about 13 KB of RAM and 18 KB of flash. Boards with 64 KB of RAM or less hold
   fewer rules.
 - This fork publishes **repeater firmware only**. For a companion, room server, observer or KISS modem, use

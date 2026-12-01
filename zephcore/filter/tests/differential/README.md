@@ -47,7 +47,9 @@ python3 zephcore/filter/tests/differential/fuzz.py one 1234 --trace             
 python3 zephcore/filter/tests/differential/fuzz.py keep 1234 --name what-it-shows # keep it under sessions/found/
 python3 zephcore/filter/tests/differential/fuzz.py replay --all [--with-oracle]   # replay against the native driver
 python3 zephcore/filter/tests/differential/fuzz.py selfcheck                      # ../oracle/selfcheck.py on ours; exit 0 when
-                                                                                   # its one failure is backup_repair (PARITY #1)
+                                                                                   # its one failure is backup_repair (PARITY #1).
+                                                                                   # Sends `cli on` first: the reference's
+                                                                                   # fixture starts on (PARITY #13)
 python3 zephcore/filter/tests/differential/mutate.py                             # the fuzzer's self-test
 ```
 
@@ -91,6 +93,12 @@ Replay compares ours with the `!` line when there is one, exactly; otherwise wit
 section 8 says: an `err` compares only the token, `version` only `cfgver`, `fs` not at all. A probe
 directive must give its length (`len=N`, the commands it spans).
 
+Because the reference starts with the filter on and this port starts it off (PARITY #13), sessions send
+`cli on` after a boot where the filter's state matters, and carry `! PARITY#13` lines only where the
+difference itself is visible. `14-default-off.session` walks the default-off behaviour. `record` refreshes
+every answer and reports a comparator stop as unexplained; `keep` writes probe lengths that include the
+dumps it adds.
+
 Kept from fuzzing, in `sessions/found/`, each for something no curated session records:
 
 - `advert-burst-636.session`: 530 origins overflow the 512-entry advert cache, the only recording of
@@ -121,7 +129,9 @@ The clock is capped below 2^63 - 2^32 ms (`k_uptime_get()` is `int64_t`); a `tim
 
 ## What the comparator excuses
 
-Each rule is in `fuzzcmp.py`. Nothing else is excused.
+Each rule is in `fuzzcmp.py`. Nothing else is excused. A probe's commands are judged by the probe's own
+rule, and the commands of a diverged stretch (after #6, #7 or #13, listed in the table) are not compared;
+`run` counts the latter per rule.
 
 | Rule | Source | Handling |
 |---|---|---|
@@ -132,7 +142,8 @@ Each rule is in `fuzzcmp.py`. Nothing else is excused.
 | padding | PARITY #9 | probe `parity9`: after an edit and a save, ours' file is the reference's with padding zeroed and rule CRCs recomputed |
 | non-finite snr | PARITY #10 | probe `parity10`: ours answers `Err - bad snr interval` (unless the list is full); `clear` follows |
 | file larger than the build | PARITY #7 | builds holding fewer than 32 rules or channels only; the generator keeps every other file within the build's capacity. Probe `parity7`: a file announcing more rules or channels than the build holds (at most 32) boots the reference empty and loads the records that fit here; nothing is compared until the probe's `wipe` |
-| short direct TRACE | CORE#1 | probe `core1`, below |
+| short direct TRACE | CORE#1 | probe `core1`, below: the rx may differ as described there, and only then the first dump after it, only in the airtime totals and the rule counters the hook moved; the probe ends at its `wipe` |
+| filter off by default | PARITY #13 | `Parity13` models each side's config file and predicts its on/off state at every boot (no file, a damaged header or an unknown version: off here, on there); every dump and status line compared outside a probe or a diverged stretch must show the prediction, even when the two agree. Excused only: until the first `cli on`/`cli off` after a boot, the `enabled` field of a dump and the `on;`/`off;` of a status line, at exactly the predicted values; one lone save on the side where that `on`/`off` was an edit, where a model of both sides' save deadlines (no other edit since the boot or the last joint save) predicts it; `cfg get` answers that differ in exactly the predicted way, until both sides hold the same file again (a joint save, an equal `cfg get`, `cfg put`/`cfg rm`, or the reference's PARITY #4 catch-up save). Divergence: only when such a lone save overwrote a file put after the boot, so that the next boot loads different filters; nothing is compared until a resync, as for #6. Measured over seeds 1..20000 at the default capacity: 2 episodes, both of that kind, 162 commands not compared. The generator follows every boot with `cli on` (80 %) or `cli off` (20 %), so the off state is also compared directly; a reboot inside the `parity3`, `parity9`, `parity6load`, `parity7` and `parity13` probes is followed by the probe's `dump` or `cli` first, and the `cli on` or `cli off` comes after the probe's closing `wipe`. Probe `parity13`: at a fresh boot, our status is the reference's with `off;` for `on;`; a `Public` message is relayed by both, decrypted there only; the dump differs only in `enabled` and the evaluated airtime |
 
 PARITY #1 (file names, backup) shows only through `fs` and through a backup the protocol cannot create
 with `cfg` (`cfg put`/`cfg rm` remove it); `fuzz.py selfcheck` reports the one self-check case it fails,

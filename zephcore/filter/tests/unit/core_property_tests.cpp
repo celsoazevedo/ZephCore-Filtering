@@ -80,9 +80,12 @@ static FilterRule randomRule(uint32_t &seed, int num_channels)
 /* A generated config holds 1 + pick(RULE_SPAN) rules: (1 + RULE_SPAN) / 2 on average. */
 #define RULE_SPAN (FILTER_MAX_RULES < 12 ? FILTER_MAX_RULES : 12)
 
+/* A fresh node with random channels, rules and advert window, filter on (a fresh node starts off here,
+ * PARITY #13). */
 static void randomConfig(PacketFilter &f, uint32_t &seed)
 {
 	f.resetFresh();
+	f.setEnabled(true);
 	/* three channels besides Public, as many as fit; a full store refuses the rest */
 	const char *keys[] = { "#one", "#two", "#three" };
 	for (const char *k : keys) {
@@ -171,6 +174,7 @@ TEST(propEmpty, "FILT-CORE-090", "Property: with no rules every packet is allowe
 	uint32_t seed = 0x1234;
 	PacketFilter f;
 	f.resetFresh();
+	f.setEnabled(true);
 	for (int i = 0; i < 2000; i++) {
 		Step s = randomStep(seed, (uint64_t)i * 1000, 1);
 		CHECK(receive(f, s) == FILTER_ACT_ALLOW);
@@ -247,6 +251,7 @@ TEST(propSearch, "FILT-CORE-093", "Property: searchChannelsByHash offers each di
 	for (int round = 0; round < 50; round++) {
 		PacketFilter f;
 		f.resetFresh();
+		f.setEnabled(true);
 		const char *keys[] = { "00112233445566778899aabbccddeeff", "ffeeddccbbaa99887766554433221100",
 				       "8b3387e9c5cdea6ac9e5edbaa115cd72" };
 		/* 1 to capacity - 1 channels besides Public; a store that holds only Public refuses any */
@@ -332,6 +337,7 @@ TEST(propLoadAnything, "FILT-CORE-094", "Property: any byte string loads to a va
 		}
 		PacketFilter f;
 		f.resetFresh();
+		f.setEnabled(true);   /* so that a load to the empty state is what turns it off */
 		FilterLoadResult res = loadBytes(f, b);
 		outcomes[(int)res]++;
 		adopted_rules += f.numRules();
@@ -339,7 +345,8 @@ TEST(propLoadAnything, "FILT-CORE-094", "Property: any byte string loads to a va
 		CHECK(f.numRules() >= 0 && f.numRules() <= FILTER_MAX_RULES);
 		CHECK(f.numChannels() >= 0 && f.numChannels() <= FILTER_MAX_CHANNELS);
 		if (res == FilterLoadResult::Damaged || res == FilterLoadResult::UnknownVersion) {
-			CHECK(f.numRules() == 0 && f.numChannels() == 0 && f.isEnabled() && f.advertRatelimit() == 0);
+			/* the empty state, off here and on in the reference (PARITY #13) */
+			CHECK(f.numRules() == 0 && f.numChannels() == 0 && !f.isEnabled() && f.advertRatelimit() == 0);
 		}
 		CHECK(f.advertRatelimit() <= FILTER_ADVERT_HOURS_MAX);
 		for (int i = 0; i < f.numRules(); i++) {

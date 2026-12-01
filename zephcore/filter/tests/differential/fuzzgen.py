@@ -9,6 +9,13 @@ is one block. Everything is drawn from one random.Random(seed): a seed reproduce
 The generator keeps a model of what it asked for (channels, regions, rules, the clock) so that
 packets can be derived from the rules just added, and so that inputs with documented
 platform-dependent or deliberately different results only appear inside their probe blocks.
+
+Every boot (the session's start, reboot, wipe) is followed in the same block by `cli on` or
+`cli off`, before anything else reaches the filter: a boot without a usable config file leaves the
+filter off here and on in the reference (PARITY #13). The exception is a reboot inside the parity3,
+parity9, parity6load, parity7 and parity13 probes, which the probe's own `dump` or `cli` follows; the
+`cli on` or `cli off` then comes after the probe's closing `wipe`. The first block holds the first
+boot's, and the shrinker keeps it.
 """
 
 import hashlib
@@ -168,8 +175,13 @@ class Gen:
         """A cli command from text (str, sent as UTF-8) or raw bytes."""
         return "cli " + esc(text)
 
+    def onoff(self):
+        """What follows every boot (PARITY #13): mostly on, sometimes off, which keeps the filter off."""
+        return "cli on" if self.rng.random() < 0.8 else "cli off"
+
     def generate(self):
         g = self.rng
+        self.emit(self.onoff())
         # a little setup so content rules have something to bite on
         for _ in range(g.randint(0, 3)):
             self.gen_region()
@@ -364,15 +376,15 @@ class Gen:
         if x < 0.25:
             self.emit("cfg get")
         elif x < 0.45:
-            self.emit("reboot")
+            self.emit("reboot", self.onoff())
             self.m.boot()
         elif x < 0.55:
-            self.emit("wipe")
+            self.emit("wipe", self.onoff())
             self.m.boot()
             self.m.channels = {"Public": PUBLIC_PSK}
             self.m.nrules = 0
         elif x < 0.62:
-            self.emit("cfg rm", "reboot")
+            self.emit("cfg rm", "reboot", self.onoff())
             self.m.boot()
             self.m.channels = {"Public": PUBLIC_PSK}
             self.m.nrules = 0
@@ -380,7 +392,7 @@ class Gen:
             data = self.gen_cfg_file()
             items = ["cfg put " + data.hex() if data else "cfg put"]
             if g.random() < 0.9:
-                items.append("reboot")
+                items += ["reboot", self.onoff()]
                 self.m.boot()
             self.emit(*items)
 
@@ -509,7 +521,7 @@ class Gen:
 
     def gen_probe(self):
         g = self.rng
-        kinds = ["parity4", "parity4", "parity3", "parity9", "parity10", "core1", "parity6load"]
+        kinds = ["parity4", "parity4", "parity3", "parity9", "parity10", "core1", "parity6load", "parity13"]
         if self.max_rules < 32 or self.max_chans < 32:
             kinds += ["parity7", "parity7"]
         k = g.choice(kinds)
@@ -536,7 +548,7 @@ class Gen:
             self.m.channels = {"Public": PUBLIC_PSK}
             self.m.nrules = 0
             self.emit("#! parity3 len=6", "cfg put " + data.hex() if data else "cfg put", "reboot", "dump",
-                      self.cli("list"), self.cli("chan list"), "wipe")
+                      self.cli("list"), self.cli("chan list"), "wipe", self.onoff())
         elif k == "parity9":
             rules = []
             for _ in range(g.randint(1, min(4, self.max_rules))):
@@ -551,7 +563,7 @@ class Gen:
             self.m.channels = {"Public": PUBLIC_PSK}
             self.m.nrules = 0
             self.emit("#! parity9 len=8", "cfg put " + data.hex(), "reboot", "dump", self.cli("list"),
-                      self.cli("ratelimit advert %d" % n), "flush", "cfg get", "wipe")
+                      self.cli("ratelimit advert %d" % n), "flush", "cfg get", "wipe", self.onoff())
             self.m.boot()
         elif k == "parity6load":
             n = g.randint(1, min(5, self.max_rules))
@@ -567,7 +579,8 @@ class Gen:
             self.m.boot()
             self.m.channels = {"Public": PUBLIC_PSK}
             self.m.nrules = 0
-            self.emit("#! parity6load len=4 k=%d n=%d" % (k_inv, n), "cfg put " + data.hex(), "reboot", "dump", "wipe")
+            self.emit("#! parity6load len=4 k=%d n=%d" % (k_inv, n), "cfg put " + data.hex(), "reboot", "dump", "wipe",
+                      self.onoff())
         elif k == "parity7":
             # a file announcing more rules or channels than this build holds (at most the file's 32)
             nr = g.randint(0, self.max_rules)
@@ -584,7 +597,7 @@ class Gen:
             self.m.nrules = 0
             self.emit("#! parity7 len=4 rules=%d chans=%d enabled=%d rl=%d" %
                       (min(nr, self.max_rules), min(nc, self.max_chans), en, rl),
-                      "cfg put " + data.hex(), "reboot", "dump", "wipe")
+                      "cfg put " + data.hex(), "reboot", "dump", "wipe", self.onoff())
         elif k == "parity10":
             v = self.pick(["nan", "-nan", "inf", "-inf", "infinity", "NAN", "1e10", "-1e10", "1e30", "3e38",
                            "1e39", "536870912", "-536870912", "1073741824", "0x1p40", "9999999999"])
@@ -594,6 +607,18 @@ class Gen:
             self.emit("#! parity10 len=2", self.cli(text), self.cli("clear"))
             self.m.nrules = 0
             self.m.intents = []
+        elif k == "parity13":
+            # a fresh boot: the status line, a Public message, the state
+            boot = ["wipe"] if g.random() < 0.7 else ["cfg rm", "reboot"]
+            air = g.randint(1, 5000)
+            pt = group_text(self.pick(SENDERS), self.pick(TEXTS), ts=g.randrange(1 << 32))
+            wire = packet(R_FLOOD, T_GRP_TXT, group_payload(PUBLIC_PSK, pt[:160]))
+            items = boot + [self.cli(""), "rx hex=%s snr=%d region=* air=%d stock=1" % (wire.hex(), g.randint(-40, 40),
+                                                                                       air), "dump", "wipe"]
+            self.m.boot()
+            self.m.channels = {"Public": PUBLIC_PSK}
+            self.m.nrules = 0
+            self.emit("#! parity13 len=%d air=%d" % (len(items), air), *items, self.onoff())
         else:
             path_len = g.choice([0, 1, 2, 5, 0x41, 0x82, 63])
             plen = g.randrange(9)
@@ -607,11 +632,11 @@ class Gen:
             self.m.boot()
             self.m.channels = {"Public": PUBLIC_PSK}
             self.m.nrules = 0
-            self.emit("#! core1 len=6", "self 00", self.cli(self.pick(["add type=trace", "add", "add route=direct",
+            self.emit("#! core1 len=5", "self 00", self.cli(self.pick(["add type=trace", "add", "add route=direct",
                                                                    "add type=trace action=forward"])),
                       "rx hex=%s snr=%d region=none air=%d stock=%d" % (wire.hex(), g.randint(-128, 127),
                                                                         g.randint(0, 500), g.randint(0, 1)),
-                      "dump", "wipe", "self " + restore.hex())
+                      "dump", "wipe", self.onoff(), "self " + restore.hex())
 
     # ------------------------------------------------------------ cli
 

@@ -60,6 +60,21 @@
       "id": "FILT-MESH-012",
       "name": "An edit is saved once, 3 s after the latest edit of a burst; an erase cancels a pending save, also when it fails",
       "source": "zephcore/filter/tests/unit/mesh_filter_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-013",
+      "name": "A fresh node decrypts nothing and relays everything, rules included; after filter on it decrypts Public and judges",
+      "source": "zephcore/filter/tests/unit/mesh_default_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-014",
+      "name": "A fresh node saves its store off; filter on survives a reboot, filter off too; an erase or a damaged header brings back off",
+      "source": "zephcore/filter/tests/unit/mesh_default_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-015",
+      "name": "A config file that exists but cannot be opened boots the empty state: off, no channels, nothing to save, the file kept",
+      "source": "zephcore/filter/tests/unit/mesh_default_tests.cpp"
     }
   ]
 }

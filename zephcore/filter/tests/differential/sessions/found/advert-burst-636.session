@@ -2,7 +2,10 @@
 # from the seed). The dumps the fuzzer inserts are written out as commands.
 # 530 adverts from distinct origins overflow the 512-entry limiter cache, then the first 30 come again:
 # the earliest inserted were evicted (relayed again), the rest are still in their window (dropped).
+# `cli on` follows each boot that leaves the filter off here and on in the reference (PARITY.md #13).
 #! capacity 32 32 512
+> cli on
+< ok OK - filter on
 > region Fo,o
 < err region rejected
 > rx hex=2400009aa143eeee303130318b10be0d4e6280394b35091fda19a99b1a80e1322033416669255cdd22d229 snr=89 region=* air=2500 stock=0

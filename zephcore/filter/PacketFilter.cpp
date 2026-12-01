@@ -339,7 +339,7 @@ void PacketFilter::resetEmpty()
 	_air_evaluated_ms = 0;
 	_budget_aborts = 0;
 	memset(&_stash, 0, sizeof(_stash));
-	_enabled = true;
+	_enabled = false;
 	_dirty = false;
 	_edited = false;
 }

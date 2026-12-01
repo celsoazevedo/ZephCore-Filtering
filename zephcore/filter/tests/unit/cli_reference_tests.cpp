@@ -41,7 +41,8 @@ public:
 	}
 };
 
-/* The reference fixture: a booted filter (Public stored) with no rules. */
+/* The reference fixture: a booted filter (Public stored) with no rules, on (the reference's default; here a
+ * fresh node starts off, PARITY #13). */
 struct Fixture {
 	PacketFilter f;
 	StubRegions regions;
@@ -50,6 +51,7 @@ struct Fixture {
 	{
 		f.resetFresh();
 		f.clearRules();
+		f.setEnabled(true);
 	}
 
 	/* One command into a canaried reply buffer of the reference's size. */

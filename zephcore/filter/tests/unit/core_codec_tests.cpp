@@ -1144,9 +1144,11 @@ TEST(goldenDefaultRule, "FILT-CORE-004", "Golden G1: a default rule decodes, enc
 	checkGoldenChannels(G1_DEFAULT_RULE + 7 + 190, chans, 1);
 	checkLoadSaveIdentity(G1_DEFAULT_RULE, sizeof(G1_DEFAULT_RULE));
 
-	/* the rule PacketFilter::addRule() appends is that rule; a fresh node's store is that channel */
+	/* the rule PacketFilter::addRule() appends is that rule; a fresh node's store is that channel. G1 was
+	 * recorded with the filter on, the reference's default; here a fresh node starts off (PARITY #13). */
 	PacketFilter f;
 	f.resetFresh();
+	f.setEnabled(true);
 	CHECK(f.addRule() == 0);
 	std::vector<uint8_t> bytes = saveBytes(f);
 	CHECK(bytes.size() == sizeof(G1_DEFAULT_RULE) && memcmp(bytes.data(), G1_DEFAULT_RULE, bytes.size()) == 0);
@@ -1252,6 +1254,7 @@ TEST(goldenUnloadable, "FILT-CORE-006", "Golden G3: inverted exclusive intervals
 	const int nr = FILTER_MAX_RULES < 4 ? FILTER_MAX_RULES : 4;
 	PacketFilter f;
 	f.resetFresh();
+	f.setEnabled(true);   /* G3 was recorded with the filter on, the reference's default (PARITY #13) */
 	for (int i = 0; i < 4; i++) {
 		FilterRule r;
 		rules[i].expected(r);

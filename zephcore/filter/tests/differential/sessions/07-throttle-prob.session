@@ -1,5 +1,8 @@
 # throttle= and prob= (FILTER.md: prob, throttle). Times are uptime ms.
 #! capacity 32 32 512
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
 > cli add chan=#test sender="^bob" throttle=60
 < ok OK - rule 0 added
 > time 0

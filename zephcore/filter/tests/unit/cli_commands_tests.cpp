@@ -362,11 +362,14 @@ bool Replay::chan(const std::vector<std::string> &t, const Step &s, std::string 
 	return true;
 }
 
-/* Replay a session from a first boot, checking every reply, edit mark and saved file. */
+/* Replay a session from a first boot, checking every reply, edit mark and saved file. The sessions were
+ * recorded from the oracle, whose first boot is on; here a first boot is off (PARITY #13), so it is switched
+ * on, which leaves the first boot's pending save as it was. */
 void runSession(const char *const *regions, size_t nregions, const Step *steps, size_t nsteps)
 {
 	PacketFilter f;
 	f.resetFresh();
+	f.setEnabled(true);
 	MapRegions r;
 	for (size_t i = 0; i < nregions; i++) {
 		if (regions[i]) r.names.push_back(regions[i]);

@@ -2,6 +2,9 @@
 # and the one mesh-core difference (CORE#1), with the reference's answer on the '<' line and
 # ours on the '!' line. The '#!' lines tell the comparator which probe follows.
 #! capacity 32 32 512
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
 
 # PARITY #6: filter add accepts an interval the reference's loader refuses ((3,2), snr=(-1,1)).
 # The reference can never save again while the rule exists and loses every later edit at a
@@ -37,11 +40,12 @@
 < ok no rules
 ! PARITY#6 ok 0: drop hops=(3,2)\n1: drop snr=(-1.00,1.00)
 
-# A wipe brings both back to a first boot.
+# A wipe brings both back to a first boot, with the filter off here (PARITY #13).
 > wipe
 < ok
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+! PARITY#13 ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 
 # PARITY #6 at load: a file holding such a rule loads whole here; the reference ends the rule
 # list at that record.
@@ -55,6 +59,9 @@
 ! PARITY#6 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=3 chans=0 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=3:2:10 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=0020 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0
 > wipe
 < ok
+# A first boot again: switch the filter on (PARITY.md #13).
+> cli on
+< ok OK - filter on
 
 # PARITY #4: the reference's save timer is 32-bit millis(); a save pending across 2^32 ms is
 # due here at once, and in the reference only 3000 ms after the edit modulo 2^32.
@@ -79,7 +86,8 @@
 > cfg get
 < ok hex=07010001000c005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
 
-# PARITY #3: a version 3..6 file is migrated by the reference and loads as empty here.
+# PARITY #3: a version 3..6 file is migrated by the reference and loads as empty here, with the
+# filter off (PARITY #13 applies as well).
 #! parity3 len=6
 > cfg put 05010100000000010110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 < ok
@@ -87,7 +95,7 @@
 < ok
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=0 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0
-! PARITY#3 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
+! PARITY#3 ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
 > cli list
 < ok 0: drop type=advert
 ! PARITY#3 ok no rules
@@ -115,6 +123,9 @@
 ! PARITY#9 ok hex=07010100000300010110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000018e5
 > wipe
 < ok
+# A first boot again: switch the filter on (PARITY.md #13).
+> cli on
+< ok OK - filter on
 
 # PARITY #10: an snr endpoint that is not a finite number is refused here; the reference's
 # result is platform-dependent (on this host snr=nan becomes 0 dB).
@@ -133,7 +144,7 @@
 # CORE#1: a direct TRACE shorter than its 9-byte header. ZephCore's Mesh.cpp releases it; the
 # reference reads the zero-filled slot past the payload and, with a node key starting 00, runs
 # the forward hook (and the filter) for it.
-#! core1 len=6
+#! core1 len=5
 > self 00
 < ok
 > cli add type=trace
@@ -147,4 +158,22 @@
 > wipe
 < ok
 > self eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+< ok
+
+# PARITY #13: with no usable config file the filter is off here and on in the reference. Ours
+# reports off, relays a Public message without decrypting it and bills no airtime for it.
+#! parity13 len=5 air=120
+> wipe
+< ok
+> cli 
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+# Public, Alice: hello
+> rx hex=15001147019d386f021e8c2157002b6ac3b761c08ca10f37a224f5064d772354633c4c1f22 snr=0 region=* air=120 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#13 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=120 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+! PARITY#13 ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> wipe
 < ok

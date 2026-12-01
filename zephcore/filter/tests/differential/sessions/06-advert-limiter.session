@@ -2,6 +2,9 @@
 # The window starts when an advert is admitted for relay, is minute-granular, and an advert
 # refused by the stock checks (stock=0) does not spend its origin's budget.
 #! capacity 32 32 512
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
 > cli ratelimit
 < ok ratelimit advert 0h; cache 0/512
 > cli 

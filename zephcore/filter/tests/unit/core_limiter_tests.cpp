@@ -39,10 +39,12 @@ static mesh::Packet advert(const uint8_t key[4])
 	return p;
 }
 
+/* A fresh node, no rules, filter on (here a fresh node starts off, PARITY #13). */
 static void fixture(PacketFilter &f)
 {
 	f.resetFresh();
 	f.clearRules();
+	f.setEnabled(true);
 }
 
 static int addRule(PacketFilter &f, uint16_t type_mask, uint8_t action = FILTER_ACT_DROP, uint16_t throttle = 0)

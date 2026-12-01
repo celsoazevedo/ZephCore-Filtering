@@ -32,7 +32,7 @@ are safe: configure and build hold a lock, and cases run from a copy of the exec
 derives its sizes from `FILTER_MAX_*`, and a part that needs more rules or channels than the build
 holds checks instead that the next one is refused (`fits()` in `support/capacity_fit.h`) and writes
 a `note:` line on stderr. The runner prints every note under its case's `PASS` line and counts the
-passing cases that wrote one, in the summary (`225 passed (21 with a note)`) and in the JSON
+passing cases that wrote one, in the summary (`237 passed (22 with a note)`) and in the JSON
 summary (`passed_with_notes`, and `notes` per case): a run at a smaller capacity is not full
 coverage.
 
@@ -128,4 +128,7 @@ Helpers in `support/`:
   - the reply buffer sizes are literals copied from the firmware;
   - that `loop()` and `msUntilNextMaintenance()` call the save hooks is not exercised;
   - the file store is in memory.
+- That the repeater asks the radio for no airtime estimate while the filter is off (`RepeaterFilter.cpp`
+  passes 0, and so does `filter_mesh.h`) is not observable: `checkPacket` and `checkContent` return
+  before they use the value, so a test passing the real estimate instead gets the same results.
 - The firmware-side check is in [device/](device/README.md).

@@ -197,7 +197,7 @@ const char *const CURATED[] = {
 	"01-status-and-usage", "02-add-conditions", "03-matching-packets", "04-content-rules",
 	"05-shadow-mode-airtime", "06-advert-limiter", "07-throttle-prob", "08-channels",
 	"09-list-pagination", "10-persistence", "11-damaged-files", "12-deliberate-differences",
-	"13-core-path",
+	"13-core-path", "14-default-off",
 };
 
 }
@@ -265,6 +265,11 @@ TEST(vectors_deliberate_differences, "FILT-VECTORS-012", "Recorded session: each
 TEST(vectors_core_path, "FILT-VECTORS-013", "Recorded session: what the mesh core lets reach the filter")
 {
 	replay(CURATED[12]);
+}
+
+TEST(vectors_default_off, "FILT-VECTORS-018", "Recorded session: the filter off with no usable config file, filter on saved, against the reference's on (PARITY #13)")
+{
+	replay(CURATED[13]);
 }
 
 TEST(vectors_found_sessions, "FILT-VECTORS-014", "Every fuzz-found session in sessions/found/ replays")

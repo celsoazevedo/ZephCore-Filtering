@@ -15,10 +15,13 @@ It is a native rewrite of the filter in [jhuebert/MeshCore](https://github.com/j
 2. **ZephCore's structure everywhere else.** Tabs, ZephCore naming, Kconfig, Zephyr storage, the event loop's
    deadlines. No Arduino idioms (`millis()`, `FILESYSTEM`, `ltoa`).
 3. **Contained.** Everything lives in `zephcore/filter/`. Outside it there are only the hook lines listed in §4.
-4. **Inert when off.** With `CONFIG_ZEPHCORE_PACKET_FILTER=n` the build is the upstream build apart from the
-   version string: every hook is inside `#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)`.
+4. **Inert when left out.** With `CONFIG_ZEPHCORE_PACKET_FILTER=n` the build is the upstream build apart from
+   the version string: every hook is inside `#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)`.
 5. **ZephCore invariants hold** (`AGENTS.md`): no heap, main thread only, no polling, bounded work per packet,
    no retries or read-back checks added to make a symptom go away.
+6. **Off until an operator switches it on.** A node with no loadable filter configuration starts with the
+   filter off, unlike the reference, and `filter on` is saved like any other setting
+   ([PARITY.md](PARITY.md) #13).
 
 A deliberate difference from the reference is recorded in [PARITY.md](PARITY.md) with its reason. Anything not
 listed there and not matching the reference is a bug.
@@ -75,6 +78,10 @@ Decisions that shape the code:
   `erase` cancels a pending save, so the erased config is not written back before the reboot. (Without the
   cancel the rules would return only if something else also wrote repeater data in the 2 s before the reboot;
   otherwise the next boot finds no repeater data and formats again.)
+- **Default state.** `resetEmpty()` leaves the filter off, so first boot, `erase`, a damaged header and an
+  unknown version all start off, and the first-boot save writes that; a file that loads keeps the on/off flag
+  in its header. While off, the filter offers no channel keys and evaluates, counts and remembers nothing
+  ([PARITY.md](PARITY.md) #13).
 - **Wake-up.** The save deadline is folded into `RepeaterMesh::msUntilNextMaintenance()`, like the deferred ACL
   write. Nothing polls.
 - **Content rules.** `chan=`, `sender=` and `text=` need a decrypted group payload. `RepeaterMesh` offers the
@@ -143,7 +150,7 @@ test entry point and Zephyr stubs (`tests/unit/main.cpp`, `test.h`, `tests/suppo
 | Unit tests per module | `tests/unit/` | each contract, with expected values taken from the reference, not from this code |
 | Recorded sessions | `tests/differential/sessions/`, replayed by the `vectors` area | the reference's exact answers to curated command and packet sequences, replayed with no network |
 | Differential fuzzing | `tests/differential/fuzz.py`, also under `--sanitize`; in CI | random command and packet sequences fed to this code on ZephCore's mesh core and to the reference built from the pinned commit; every reply, verdict, counter and saved byte is equal or a listed difference |
-| Damaged files | `core_persist` tests, the fuzzer | a file cut or corrupted at any byte loads to the same state as in the reference |
+| Damaged files | `core_persist` tests, the fuzzer | a file cut or corrupted at any byte loads to the same state as in the reference, apart from the on/off state when the header is unusable (PARITY #13) |
 | Mesh integration | `mesh_filter` tests | the real `Mesh.cpp` receive path with real crypto: decrypt, content verdict, forward decision |
 | Capacities | `run.py --capacity` | the suite at the small-RAM sizes as well as the defaults |
 | Mutation | `tests/tools/mutate.py` | how many deliberate breakages of the code the suite notices. A manual tool, not run in CI; the last full run is recorded in `tests/tools/README.md` |

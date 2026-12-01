@@ -321,6 +321,16 @@
       "id": "FILT-CLI-118",
       "name": "The status line shows cache 0 while the advert window is 0, ratelimit the real count",
       "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-120",
+      "name": "A fresh node's status line says off; filter on and filter off switch it, the rest of the line unchanged",
+      "source": "zephcore/filter/tests/unit/cli_default_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-121",
+      "name": "On a fresh node filter on is an edit and filter off is not; after filter on it saves the reference's first-boot file",
+      "source": "zephcore/filter/tests/unit/cli_default_tests.cpp"
     }
   ]
 }

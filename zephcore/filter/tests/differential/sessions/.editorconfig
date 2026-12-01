@@ -1,0 +1,4 @@
+# Session files are protocol transcripts: a trailing space can be part of a command
+# ("> cli " sends a bare `filter`), so it must never be trimmed.
+[*.session]
+trim_trailing_whitespace = false

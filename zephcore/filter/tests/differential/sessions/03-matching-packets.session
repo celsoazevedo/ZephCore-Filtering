@@ -2,6 +2,9 @@
 # (FILTER.md: How rules work, Examples for every condition). Plain payloads; only the first
 # matching enabled rule decides, a forward rule is terminal too.
 #! capacity 32 32 512
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
 > region TestNorth
 < ok
 > region TestSouth

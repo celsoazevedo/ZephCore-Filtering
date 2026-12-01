@@ -98,6 +98,7 @@ TEST(cliArbitraryBytes, "FILT-CLI-060", "Arbitrary bytes, NULs inside the buffer
 {
 	PacketFilter f;
 	f.resetFresh();
+	f.setEnabled(true);   /* as the reference boots: on (a fresh node starts off here, PARITY #13) */
 	Regions r;
 	uint32_t seed = 0xF00D;
 	for (int i = 0; i < 30000; i++) {
@@ -123,6 +124,7 @@ TEST(cliLongLines, "FILT-CLI-061", "Long lines: 185 bytes or more are refused wh
 {
 	PacketFilter f;
 	f.resetFresh();
+	f.setEnabled(true);
 	Regions r;
 	uint32_t seed = 0x10C;
 	for (size_t len = 180; len < 4200; len += (len < 200 ? 1 : 37)) {
@@ -151,6 +153,7 @@ TEST(cliReplyBound, "FILT-CLI-063", "A reply ends within 157 bytes, NUL included
 	/* a full rule list and channel store, a rule with every predicate: the longest replies there are */
 	PacketFilter full;
 	full.resetFresh();
+	full.setEnabled(true);
 	Regions r;
 	runCli(full, r, "add type=txt route=flood hops=1 len=1 snr=0 path=^10$ hsize=1 chan=Public chanhash=AA "
 			"region=Foo sender=\"^X\" text=\"^y\" prob=50 throttle=65535");

@@ -3,7 +3,8 @@
 Lets a repeater decide which packets it relays. Rules match on packet type, route, hop count, size, signal,
 path, region, channel, sender and message text; a rule drops what it matches, or only counts it. There is also a
 per-node advert rate limit. Everything is configured at runtime with `filter ...` commands, over serial or
-remotely as an admin, and survives reboots.
+remotely as an admin, and survives reboots. The filter is off until you switch it on with `filter on` (a
+repeater upgraded from this fork's first release, f1, keeps the "on" that f1 saved).
 
 User guide: [docs/FILTER.md](docs/FILTER.md).
 
@@ -34,11 +35,11 @@ never drop anything, and read the counters before turning anything into a drop.
 
 ## Building
 
-The filter is part of every repeater build of this fork (`CONFIG_ZEPHCORE_PACKET_FILTER`, on by default for the
-repeater role). To build without it, add `-DCONFIG_ZEPHCORE_PACKET_FILTER=n`; the result is then the upstream
-repeater, apart from the version string.
+The filter is part of every repeater build of this fork (the build option `CONFIG_ZEPHCORE_PACKET_FILTER` is
+set by default for the repeater role). To build without it, add `-DCONFIG_ZEPHCORE_PACKET_FILTER=n`; the result
+is then the upstream repeater, apart from the version string.
 
-A fresh node has the filter on with no rules, which relays everything exactly as before.
+Built in does not mean switched on: until `filter on`, the repeater relays exactly as the upstream repeater does.
 
 ## Tests
 

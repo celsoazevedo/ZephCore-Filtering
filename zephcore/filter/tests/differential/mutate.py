@@ -76,6 +76,10 @@ MUTATIONS = [
      "_head = (_head + 1) % FILTER_ADVERT_CACHE_SIZE;",
      "_head = (_head + FILTER_ADVERT_CACHE_SIZE - 1) % FILTER_ADVERT_CACHE_SIZE;",
      "filter: a full advert cache evicts the wrong entry"),
+    ("default-on", "PacketFilter.cpp",
+     "\t_enabled = false;\n\t_dirty = false;",
+     "\t_enabled = true;\n\t_dirty = false;",
+     "filter: a node with no usable config file starts with the filter on (PARITY #13 reverted)"),
 ]
 
 

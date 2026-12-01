@@ -2,6 +2,9 @@
 # firmware default on a SoC with 64 KB of RAM or less; PARITY.md #5), recorded from the reference
 # built with -DFILTER_MAX_RULES=8 -DFILTER_MAX_CHANNELS=8 -DFILTER_ADVERT_CACHE_SIZE=64.
 #! capacity 8 8 64
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
 > version
 < ok pin=602d3f4bc4c0c040597f4aacc155d098bc07299d cfgver=7
 > cli 

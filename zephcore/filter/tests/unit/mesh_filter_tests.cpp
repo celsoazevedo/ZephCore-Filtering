@@ -25,7 +25,8 @@ struct NoRegions final : FilterRegionResolver {
 	const char *resolveRegion(const char *) override { return NULL; }
 };
 
-/* The node under test: a fresh filter (Public stored), floods arrive unscoped. */
+/* The node under test: a fresh filter (Public stored) switched on with `filter on`, as the reference boots (a
+ * fresh node starts off here, PARITY #13); floods arrive unscoped. */
 struct Node : BasicMeshFixture<FilterMesh> {
 	FilterFileStore store;
 	NoRegions regions;
@@ -35,6 +36,7 @@ struct Node : BasicMeshFixture<FilterMesh> {
 	{
 		mesh.attach(store, regions);
 		mesh.recv_pkt_region = &wildcard;
+		CHECK(cli("on") == "OK - filter on");
 	}
 
 	std::string cli(const char *args)
@@ -276,7 +278,7 @@ TEST(mesh_filter_deferred_save, "FILT-MESH-012", "An edit is saved once, 3 s aft
 	 * write)"; RepeaterMesh::formatFileSystem() cancels a pending filter save before it formats (PARITY.md #8).
 	 * One rule and the Public channel: any capacity holds them. */
 	Node n;
-	CHECK(n.mesh._filter_save_at == 3000);   /* first boot: Public, saved 3 s later */
+	CHECK(n.mesh._filter_save_at == 3000);   /* first boot (Public), and Node's `filter on` at 0: saved at 3 s */
 	n.mesh.uptime_ms = 3000;
 	n.mesh.runFilterSave();
 	CHECK(n.store.save_attempts == 1 && n.store.exists);

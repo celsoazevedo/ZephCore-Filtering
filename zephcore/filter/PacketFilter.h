@@ -57,8 +57,9 @@ public:
 
 	/* ---- whole-state transitions */
 
-	/* Empty state: no rules, no channels, filter on, advert window 0, limiter cache and every counter
-	 * cleared, no stashed verdict, no unsaved changes. What load() leaves when it fails. */
+	/* Empty state: no rules, no channels, filter off, advert window 0, limiter cache and every counter
+	 * cleared, no stashed verdict, no unsaved changes. What load() leaves when it fails. A filter only
+	 * runs once switched on (setEnabled(true)), which a loaded file can carry. */
 	void resetEmpty();
 
 	/* State of a node with no saved file: resetEmpty() plus the Public channel. Counts as an edit

@@ -9,11 +9,12 @@ against a prediction from its packet log.
                                                       inject a traffic mix, then compare
 
 The repeater must run a build with boards/common/packet_logging.conf (RAW/RX/TX lines on the console).
-The tool installs counting rules (action=forward: they never drop anything), zeroes the counters,
-records the console's packet log for the chosen time, reads `filter stats`, and puts the filter back in
-a fresh node's state. It then feeds the recorded receptions, in order, to filter_native (ZephCore's
-filter on ZephCore's mesh core, tests/differential) holding the same rules and channels and the
-repeater's public key, and compares the predicted hits per rule with the repeater's.
+The tool switches the filter on (rules count only while it is on), installs counting rules
+(action=forward: they never drop anything), zeroes the counters, records the console's packet log for
+the chosen time, reads `filter stats`, and puts the filter back in a fresh node's state (off). It then
+feeds the recorded receptions, in order, to filter_native (ZephCore's filter on ZephCore's mesh core,
+tests/differential), switched on and holding the same rules and channels and the repeater's public key,
+and compares the predicted hits per rule with the repeater's.
 
 What a console log cannot tell, and how each case is handled (see README.md):
   - duplicates: the repeater drops a flood packet whose hash is in its 160-entry seen table before the
@@ -36,7 +37,7 @@ import sys
 import time
 
 import devlib
-from devlib import CheckError, FilterNative, is_fresh, filter_snapshot, reset_fresh
+from devlib import CheckError, FilterNative, SAVE_DELAY_S, filter_snapshot, fresh_diff, reset_fresh
 
 SEEN_TABLE = 160              # SimpleMeshTables.h MAX_PACKET_HASHES
 SEEN_MARGIN = 20              # marks of unknown hash (own transmissions) the model may have missed
@@ -176,6 +177,7 @@ def predict(fn_exe, node_pub, setup, recs, include_unknown):
     """Feed the receptions to filter_native; returns the per-rule hits it ends with."""
     fn = FilterNative(fn_exe)
     fn.raw("self " + node_pub.hex())
+    fn.cli(b"on")                         # record() counted with the filter on
     for c in setup:
         fn.cli(c[len("filter "):].encode())
     fn.cli(b"stats reset")
@@ -239,7 +241,11 @@ def compare(capture, fn_exe, out=print):
 # ---------------------------------------------------------------- live and native
 
 def record(con, setup, seconds, settle, progress=print, during=None):
-    """Install the rules, zero the counters, record, read the hits. Returns the capture."""
+    """Switch the filter on, install the rules, zero the counters, record, read the hits. Returns the
+    capture."""
+    r = con.cmd("filter on").s
+    if r != "OK - filter on":
+        raise CheckError("filter on answered %r" % r)
     for c in setup:
         r = con.cmd(c).s or ""
         if not r.startswith("OK"):
@@ -373,24 +379,32 @@ def main():
         target = devlib.SerialTarget(args.port, args.baud, log)
         con = target.connect()
     capture = None
+    changed = False         # nothing is sent that changes the board before the freshness gate has passed
     try:
         probe = con.cmd("filter").s or ""
         st = devlib.parse_status(probe)
         if st is None:
             raise CheckError("`filter` answered %r: no filter in this firmware" % probe)
         caps = (st["max_rules"], st["max_chans"], st["max_cache"])
+        snap = filter_snapshot(con)
+        if fresh_diff(snap) and not args.discard_filter_config:
+            raise CheckError("the filter is not in a fresh node's state: %s. Nothing was changed. Re-run with "
+                             "--discard-filter-config to reset it (rules and channels are lost; private keys "
+                             "cannot be read back); it is left fresh, off, at the end" % "; ".join(fresh_diff(snap)))
         fn_exe = fn_for(caps)
         rules = [c for c in setup if c.startswith("filter add ")]
         if len(rules) > caps[0]:            # a small-RAM build: keep the first ones and the catch-all
             setup = rules[:caps[0] - 1] + rules[-1:]
             print("note: the repeater holds %d rules; using %r" % (caps[0], setup), file=sys.stderr)
-        snap = filter_snapshot(con)
-        if not is_fresh(snap) and not args.discard_filter_config:
-            raise CheckError("the filter is not fresh (%r); re-run with --discard-filter-config to replace it" % snap)
-        reset_fresh(con)
-        node_pub = bytes.fromhex((con.cmd("get public.key").s or "> ")[2:])
+        key = con.cmd("get public.key").s or ""
+        try:
+            node_pub = bytes.fromhex(key[2:]) if key.startswith("> ") else b""
+        except ValueError:
+            node_pub = b""
         if len(node_pub) != 32:
-            raise CheckError("could not read the public key")
+            raise CheckError("`get public.key` answered %r, not a 32-byte key in hex" % key)
+        changed = True
+        reset_fresh(con)
         if not args.native:
             time.sleep(1)
             con.drain()
@@ -403,11 +417,15 @@ def main():
         capture["capacity"] = list(caps)
         capture["firmware"] = con.cmd("ver").s
     finally:
-        try:
-            reset_fresh(con)
-        except Exception as e:
-            print("WARNING: could not restore the fresh filter state (%s); restore it by hand" % e,
-                  file=sys.stderr)
+        if changed:
+            try:
+                reset_fresh(con)
+                time.sleep(SAVE_DELAY_S + 0.6)   # the restored state is what the file holds
+            except (Exception, KeyboardInterrupt) as e:
+                print("WARNING: could not restore the fresh filter state (%s: %s); restore it by hand: "
+                      "`filter clear`, `filter chan del <name>` for each channel, `filter chan add Public %s`, "
+                      "`filter ratelimit advert 0`, `filter off`" % (type(e).__name__, e, devlib.PUBLIC_PSK_HEX),
+                      file=sys.stderr)
         target.stop()
         log.close()
     path = args.capture or "shadow-%s.json" % stamp
@@ -425,3 +443,6 @@ if __name__ == "__main__":
     except CheckError as e:
         print("shadow.py: %s" % e, file=sys.stderr)
         sys.exit(2)
+    except KeyboardInterrupt:
+        print("shadow.py: interrupted", file=sys.stderr)
+        sys.exit(130)

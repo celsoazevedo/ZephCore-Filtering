@@ -568,14 +568,17 @@ def core_model(o):
        "relay=1 hook=1 check=allow content=- cand=0 dec=0", "filter off offers no keys")
 
 
-def run(exe):
-    """Runs every case; returns {name: problem} for the cases that failed."""
+def run(exe, prelude=()):
+    """Runs every case; returns {name: problem} for the cases that failed. prelude: commands sent first in
+    each case, to bring another driver to the reference fixture's state."""
     failed = {}
     for name, ref, fn in CASES:
         with tempfile.TemporaryFile() as err:
             o = Oracle(str(exe), stderr=err)
             problem = None
             try:
+                for line in prelude:
+                    o.ok(line)
                 fn(o)
             except Exception as e:   # a mismatch or a protocol failure
                 problem = "%s: %s" % (type(e).__name__, e)

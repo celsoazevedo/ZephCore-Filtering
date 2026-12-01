@@ -1,6 +1,9 @@
 # What reaches the filter through the mesh core (FILTER.md: What it does; PROTOCOL.md
 # section 5): traffic addressed to this node is handled, not filtered.
 #! capacity 32 32 512
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
 > cli add
 < ok OK - rule 0 added
 

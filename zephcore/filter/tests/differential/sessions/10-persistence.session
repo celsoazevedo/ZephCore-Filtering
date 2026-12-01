@@ -17,8 +17,12 @@
 < ok save=1
 > cfg get
 < ok hex=070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+! PARITY#13 ok hex=070000010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
 > loop
 < ok save=0
+# The filter is off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
 
 # A burst of edits: the deadline follows the latest edit.
 > time 10000
@@ -118,10 +122,16 @@
 # wipe: an empty filesystem, a first boot again (Public, saved 3 s later).
 > wipe
 < ok
+# A first boot again: switch the filter on (PARITY.md #13).
+> cli on
+< ok OK - filter on
 > cli chan list
 < ok 0:Public:11
 > reboot
 < ok
+# A first boot again: switch the filter on (PARITY.md #13).
+> cli on
+< ok OK - filter on
 > cli chan list
 < ok 0:Public:11
 > flush
@@ -142,6 +152,9 @@
 < ok
 > reboot
 < ok
+# A first boot again: switch the filter on (PARITY.md #13).
+> cli on
+< ok OK - filter on
 > cli chan list
 < ok 0:Public:11
 > flush

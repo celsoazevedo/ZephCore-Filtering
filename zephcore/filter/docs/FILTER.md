@@ -12,11 +12,13 @@ people who run repeaters on a busy mesh and want to cut traffic that does not ne
 > this page is adapted from. The ZephCore port was written entirely by AI and has not yet been run on real
 > hardware; [../README.md](../README.md) says exactly what has and has not been done.
 >
-> In practice: start with counting rules (`action=forward`), which never drop anything. Read the counters
-> (`filter stats`, `filter get <idx>`) for a while, and only then turn a rule into a drop. Keep serial access to
-> the repeater the first time you enforce a drop.
+> In practice: the filter is **off until you type `filter on`**. Start with counting rules (`action=forward`),
+> which never drop anything, then switch the filter on. Read the counters (`filter stats`, `filter get <idx>`)
+> for a while, and only then turn a rule into a drop. Keep serial access to the repeater the first time you
+> enforce a drop.
 
-**Quick navigation:** [Getting the filter](#getting-the-filter) · [Quick start](#quick-start) ·
+**Quick navigation:** [Getting the filter](#getting-the-filter) ·
+[Switching the filter on](#switching-the-filter-on) · [Quick start](#quick-start) ·
 [Common setups](#common-setups) · [Command reference](#command-reference) ·
 [Writing sender/text patterns](#writing-sendertext-patterns) · [Troubleshooting](#troubleshooting)
 
@@ -24,20 +26,19 @@ people who run repeaters on a busy mesh and want to cut traffic that does not ne
 
 ## Getting the filter
 
-The filter is part of every repeater build of this fork (`CONFIG_ZEPHCORE_PACKET_FILTER`, on by default for
-the repeater role). Only repeaters have it: room servers, companions and observers have no `filter` command.
+The filter is built into every repeater build of this fork (the build option `CONFIG_ZEPHCORE_PACKET_FILTER` is
+set by default for the repeater role). Only repeaters have it: room servers, companions and observers have no
+`filter` command.
 
-To check, send `filter`. A repeater with the filter answers with its status line:
+To check, send `filter`. A repeater with the filter answers with its status line. On a new install it reads:
 
 ```text
-on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
 ```
 
+`off` means the filter is built in but switched off (see [Switching the filter on](#switching-the-filter-on)).
 The numbers after the slashes are what your build can hold (see [Limits and capacity](#limits-and-capacity)).
 A build without the filter answers `Unknown command`.
-
-A repeater with no saved filter configuration (a new install, or after a factory reset) starts with the filter
-on, no rules and the `Public` channel stored, so it relays everything exactly as before.
 
 To build a repeater without the filter, add `-DCONFIG_ZEPHCORE_PACKET_FILTER=n`; the result is the stock
 ZephCore repeater. For example (the rest of the build is in [BUILDING.md](../../../docs/BUILDING.md)):
@@ -47,10 +48,35 @@ west build -b rak4631 zephcore --pristine -- \
     -DEXTRA_CONF_FILE="boards/common/repeater.conf" -DCONFIG_ZEPHCORE_PACKET_FILTER=n
 ```
 
+## Switching the filter on
+
+**The filter is off until you type `filter on`.** A new install and a repeater after `erase` start with the
+filter off, no rules and the `Public` channel stored. A repeater whose filter file cannot be read also starts
+with the filter off (see [Saving, power cuts and factory reset](#saving-power-cuts-and-factory-reset)). The
+status line then starts with `off;`.
+
+**One exception: a repeater that ran this fork's first release, `1.18.2-zephcore-f1`.** That release started
+with the filter on and saved it about 3 seconds after its first boot, so after upgrading, the repeater is still
+on although nobody typed `filter on`. Send `filter` after upgrading: if you did not mean it to be on, type
+`filter off`.
+
+- **While the filter is off** it does no work on packets: it decrypts nothing, checks no rule, applies no advert
+  limit and counts nothing. The repeater relays as it would without the filter.
+- **Rules you add while it is off** are stored and saved, but do nothing until `filter on`. The same goes for
+  channels and the advert window.
+- **`filter on` is saved** like any other change (`OK - filter on`), so the filter stays on across reboots until
+  you type `filter off`. `filter off` keeps the rules. `erase` returns the filter to off.
+- **On with no rules**, the repeater relays everything, but it decrypts every group message on the channels it
+  stores, `Public` included, and estimates airtime for the counters (see
+  [What the filter costs](#what-the-filter-costs)).
+
+The safe order is: add counting rules (`action=forward`), type `filter on`, watch the counters, and only then
+add drop rules. The [Quick start](#quick-start) does exactly that.
+
 ## What it does
 
-The filter decides whether the repeater **relays** a packet or drops it. It governs forwarding, not every
-packet that arrives.
+While it is on, the filter decides whether the repeater **relays** a packet or drops it. It governs forwarding,
+not every packet that arrives.
 
 - Each rule is a list of conditions. A packet that meets **all** of a rule's conditions is handled by that
   rule's action.
@@ -72,30 +98,34 @@ What the filter never sees:
   decrypted, so `chan=`, `sender=` and `text=` cannot match it; use `route=`, `type=` or `chanhash=`.
 
 The filter is asked first; a packet it lets through can still be refused by the repeater's own checks
-(`set repeat off`, the flood hop limits, region rules, loop detection). Rules, channels and settings survive
-reboots; counters do not.
+(`set repeat off`, the flood hop limits, region rules, loop detection). Rules, channels and settings, the on/off
+switch included, survive reboots; counters do not.
 
 ## Quick start
 
-Silence one noisy channel, counting first:
+Silence one noisy channel, counting first. The filter is off on a new install, so `filter on` is one of the
+steps, not an option:
 
 ```text
 filter add chan=#memes action=forward
+filter on
 filter stats
 ```
 
-The repeater answers `OK - rule 0 added`, then the counters. As `#memes` traffic arrives, the hit count of rule
-0 climbs (`lim:0 abort:0 air:0s:0%; hits: 0:3` after three messages) while the messages are still relayed. When
-the count looks right, replace the counting rule with a dropping one:
+The repeater answers `OK - rule 0 added`, `OK - filter on`, then the counters. As `#memes` traffic arrives, the
+hit count of rule 0 climbs (`lim:0 abort:0 air:0s:0%; hits: 0:3` after three messages) while the messages are
+still relayed. Without `filter on` the count stays at 0. When the count looks right, replace the counting rule
+with a dropping one:
 
 ```text
 filter del 0
 filter add chan=#memes
 ```
 
-Rules drop unless they say `action=forward`. A fresh node already has the filter on; `filter off` and
-`filter on` switch the whole filter. Rules are numbered **from 0**, and the repeater prints the number when it
-adds a rule. `filter del 0` removes rule 0 and `filter clear` removes all rules.
+Rules drop unless they say `action=forward`. `filter on` is saved, so the filter stays on after a reboot;
+`filter off` switches the whole filter off again and keeps the rules. Rules are numbered **from 0**, and the
+repeater prints the number when it adds a rule. `filter del 0` removes rule 0 and `filter clear` removes all
+rules.
 
 ## How rules work
 
@@ -249,7 +279,8 @@ conditions match: never adverts or binary group data.
 
 Independent of the rules, you can limit flood adverts per originating node: *each node's advert is relayed at
 most once every N hours.* Use it on a well-connected repeater to stop re-flooding everyone's periodic adverts
-while still passing each node's advert once per window, so it stays reachable through you.
+while still passing each node's advert once per window, so it stays reachable through you. Like the rules, the
+limit works only while the filter is on: while it is off, every advert is relayed and none is remembered.
 
 ```text
 filter ratelimit advert 48
@@ -279,8 +310,8 @@ All commands begin with `filter`, are case-sensitive, and work the same over ser
 
 | Command | Effect and reply |
 |---|---|
-| `filter` | Status line: `on; rules 1/32; chans 2/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0`: on or off, rules and channels used out of the capacity, advert window, nodes remembered, advert-limit drops, pattern aborts |
-| `filter on` / `filter off` | Switch the whole filter; rules are kept. `OK - filter on` / `OK - filter off` |
+| `filter` | Status line: `on; rules 1/32; chans 2/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0`: on or off (`off` until you type `filter on`), rules and channels used out of the capacity, advert window, nodes remembered, advert-limit drops, pattern aborts |
+| `filter on` / `filter off` | Switch the whole filter; rules are kept. Saved like any other change; a new install starts off. `OK - filter on` / `OK - filter off` |
 | `filter add <cond>=<val> ...` | Add a rule at the end of the list (see [What you can match on](#what-you-can-match-on)). `OK - rule 0 added` |
 | `filter list [<start-idx>]` | One line per rule, e.g. `0: drop type=advert`, or `no rules` (see below) |
 | `filter get <idx>` | One rule plus its counters: `drop chan=#test sender=^Bob throttle=60 hits=5 pass=12 air=2s` |
@@ -328,7 +359,8 @@ Notes:
 
 ## Common setups
 
-Ready-to-use recipes. Consider adding each with `action=forward` first (see
+Ready-to-use recipes. None of them does anything until the filter is on (`filter on`, see
+[Switching the filter on](#switching-the-filter-on)). Consider adding each with `action=forward` first (see
 [shadow mode](#trying-a-rule-before-enforcing-it-shadow-mode)). For adverts, see
 [the rate limiter](#cutting-advert-noise-rate-limiter); to set a rule aside without deleting it, use
 `filter disable <idx>` and later `filter enable <idx>`.
@@ -430,8 +462,8 @@ filter move 1 0
 
 ## Examples for every condition
 
-Complete, independent commands. Anything not specified is unrestricted. Rules drop by default; add
-`action=forward` to count matches first.
+Complete, independent commands. Anything not specified is unrestricted. Rules act only while the filter is on,
+and drop by default; add `action=forward` to count matches first.
 
 ### `type`
 
@@ -649,7 +681,8 @@ a mute.
 
 ## Trying a rule before enforcing it (shadow mode)
 
-Not sure a rule is right? Add it with `action=forward`: matching packets are **counted but still relayed**.
+Not sure a rule is right? Add it with `action=forward`: with the filter on, matching packets are **counted but
+still relayed**.
 A packet on a direct route that this repeater is the next hop for is counted each time it is heard; a flood
 packet is counted once, as long as the repeater still remembers having seen it.
 Watch the counters, then enforce. Where the counting rule sits matters:
@@ -727,7 +760,7 @@ This only keeps the relay path open; nothing in the filter authenticates anyone.
 **Your build's capacity** is in the `filter` status line. On a fresh small-RAM board it reads:
 
 ```text
-on; rules 0/8; chans 1/8; ratelimit advert 0h; cache 0/64; limiter 0; aborted 0
+off; rules 0/8; chans 1/8; ratelimit advert 0h; cache 0/64; limiter 0; aborted 0
 ```
 
 "64 KB of RAM or less" is read from the board's devicetree when the firmware is built. To change a capacity, set
@@ -754,7 +787,7 @@ on the repeater's internal flash. Counters, throttle state and the advert memory
 
 - **When it is written.** About **3 seconds** after the last change; a burst of commands costs one write.
   Commands that only show something, `filter stats reset` and `filter ratelimit clear` write nothing. A fresh
-  node writes its `Public` channel about 3 seconds after boot.
+  node writes its starting configuration (filter off, `Public` stored) about 3 seconds after boot.
 - **Power cuts.** The file is replaced atomically (written to a temporary file, synced, renamed over the old
   one), so a power cut during a save leaves the previous version. A power cut can lose the changes of the last 3
   seconds or so; everything saved before is safe. The `reboot` command waits 2 seconds before it restarts, so
@@ -766,13 +799,14 @@ on the repeater's internal flash. Counters, throttle state and the advert memory
   anything, set the advert window to its current value (`filter ratelimit advert <hours>`), which counts as a
   change.
 - **A damaged file.** If the header cannot be read or carries an unknown version, the repeater starts with an
-  empty filter: on, no rules, no channels (not even `Public`), advert window 0. If a rule record is damaged, the
+  empty filter: off, no rules, no channels (not even `Public`), advert window 0. If a rule record is damaged, the
   rules before it load and keep their indexes, that rule and every later one are dropped, and the channels still
-  load. A file cut short keeps the whole rules before the cut, and no channels if the cut is among the rules. The
-  file is left as it is until your next change rewrites it; add the missing rules again with `filter add`.
+  load. A file cut short keeps the whole rules before the cut, and no channels if the cut is among the rules. A
+  file that loads, whole or in part, keeps the on/off setting it was saved with. The file is left as it is until
+  your next change rewrites it; add the missing rules again with `filter add`.
 - **Factory reset.** `erase` (USB only, see [CLI_commands.md](../../../docs/CLI_commands.md)) wipes the
   repeater's file system, filter file included, and reboots. The repeater then starts like a fresh node: filter
-  on, no rules, `Public` stored.
+  off, no rules, `Public` stored. Type `filter on` again to use the filter.
 
 The file uses the same binary format as jhuebert's firmware (version 7): a short header, one fixed-size record
 per rule, each with its own checksum so that a damaged rule is detected, and one record per channel. Older format
@@ -782,10 +816,11 @@ explains why it matches the original.
 ## What the filter costs
 
 - **Memory.** A default build adds about 13 KB of RAM (mostly the rule, channel and advert tables) and about
-  18 KB of flash. The smaller tables of a small-RAM board take about 3 KB.
+  18 KB of flash, whether the filter is on or off. The smaller tables of a small-RAM board take about 3 KB.
 - **Decryption.** With the filter on, the repeater decrypts every group message whose channel key it stores,
-  including `Public` on a fresh node, even when no rule needs it. Channels stay stored after the rules that named
-  them are deleted. Delete the channels no rule needs (`filter chan del Public`), or turn the filter off.
+  including `Public`, even when no rule needs it. While the filter is off it decrypts nothing and checks no
+  rule. Channels stay stored after the rules that named them are deleted. Delete the channels no rule needs
+  (`filter chan del Public`), or turn the filter off.
 - **Patterns.** Each `sender=`/`text=` check has a step budget, so a bad pattern cannot hang the repeater, but a
   pathological one can stall it briefly every time it is checked against a message: an estimated tenth of a
   second per check on an nRF52-class chip for the worst patterns, against microseconds for ordinary ones (an
@@ -958,6 +993,7 @@ Work up from one narrow counting rule and confirm each piece before combining:
 
 ```text
 filter add chan=#test sender=^Bot[0-9]+$ text=^BEACON action=forward
+filter on
 filter list
 filter get 0
 filter stats
@@ -968,19 +1004,25 @@ filter stats
 | A command did nothing | Read the reply: an extra word, unbalanced quotes (`Err - unbalanced quotes`) or an over-long line (`Err - command too long`) is refused and changes nothing |
 | `Err - expected key=value, got '...'` | A value with spaces needs double quotes: `text="^RX in place"` |
 | `Err - rule list full` / `Err - chan store full` / `Err - bad psk or store full` | The build's capacity is reached (see `filter`): delete rules or channels, or build with more. `filter chan add` gives the last of the three both for a full store and for a key of the right length that is not hex (a key of the wrong length gets `Err - psk must be 32 or 64 hex chars`) |
-| Rule gets no hits | Is the filter on? Is the rule enabled? Did an earlier rule (often a `forward` rule) match first? Is it traffic this repeater would relay (see [What it does](#what-it-does))? |
+| No rule gets any hits, and the advert limit drops nothing | The filter is probably off: the status line (`filter`) starts with `off;`. It is off on a new install, after `erase` and when the saved filter file could not be read, and rules added while it is off do nothing. Type `filter on` |
+| One rule gets no hits | Is the rule enabled? Did an earlier rule (often a `forward` rule) match first? Is it traffic this repeater would relay (see [What it does](#what-it-does))? |
 | Sender/text never matches | Is the channel stored? Is it group text, not group data, and not on a direct route? Right field (sender without colon, text without name)? |
 | Message still arrives despite a matching rule | Another repeater can still deliver it; this one only controls its own relaying |
 | Matches too broadly | Add `^`/`$` anchors; escape literal dots; check that a `path=` entry is not compared over one byte only |
 | Pattern refused, or never matches | See [Pattern limits](#pattern-limits), [Alternation](#alternation) and [What doesn't work](#what-doesnt-work) |
 | `aborted` counter grows | A pattern runs out of its step budget: simplify it (see [What the filter costs](#what-the-filter-costs)) |
-| Changes vanished after a reboot | Power was cut within about 3 seconds of the change, `reboot` was sent within about 1 second of it (a pasted script ending in `reboot` loses its last changes), a save failed, or the file was damaged. See [Saving, power cuts and factory reset](#saving-power-cuts-and-factory-reset) |
+| Changes vanished after a reboot, or the filter is off again | Power was cut within about 3 seconds of the change, `reboot` was sent within about 1 second of it (a pasted script ending in `reboot` loses its last changes), a save failed, or the file was damaged. See [Saving, power cuts and factory reset](#saving-power-cuts-and-factory-reset) |
 
 ## If you have used jhuebert's firmware
 
 Commands, replies and rule behaviour are meant to be the same, so a rule set that works on jhuebert's firmware
-works here unchanged. Only the filter is ported, not the other features of his fork. What you could notice:
+works here unchanged once the filter is switched on. Only the filter is ported, not the other features of his
+fork. What you could notice:
 
+- **The filter starts off.** On jhuebert's firmware a node with no saved filter configuration, such as a new
+  install, has the filter on: with no rules it relays everything, but it decrypts `Public` channel messages and
+  counts airtime. Here it starts off and does nothing until you type `filter on`. A configuration saved with
+  the filter on stays on.
 - **Ranges that broke saving now save.** On jhuebert's firmware, `filter add` accepts a range that is exclusive
   at both ends with a negative low end and a high end of zero or more (such as `snr=(-1,1)`), or with its low end
   above its high end (such as `hops=(3,2)`); from then on the configuration never saves again, and a reboot
@@ -1004,6 +1046,10 @@ This page follows the structure of jhuebert's `FILTER.md` at commit `602d3f4b`. 
   format (one paragraph), and the "Cutting advert noise" and "Turning a rule off" setups (now one-line pointers).
 - **Added:** building, capacity per board, cost, failed saves and damaged files, factory reset, the
   per-alternative pattern limit, and the differences from jhuebert's firmware.
+- **Changed because the filter starts off here:** a section on switching the filter on, `filter on` as a
+  required step of the quick start (jhuebert's has it as an optional one) and the troubleshooting check, a fresh node's status line shown as `off;`, and a
+  troubleshooting row for a filter that is off. jhuebert's guide describes a node that starts with the filter
+  on.
 - **Examples:** command blocks carry no `# comments` (pasted, a comment becomes part of the command and is
   refused), and replies are quoted as the repeater prints them.
 - **Corrections** (original first, then what is true):

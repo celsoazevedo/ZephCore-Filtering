@@ -1,6 +1,9 @@
 # Long listings (FILTER.md: Reading filter list output): a page ends with
 # '...' and resumes at the next index; a rule too long for its line is cut with '..'.
 #! capacity 32 32 512
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
 > cli add type=txt,data,req,response,msg,ack route=flood hops=[1,30] len=(4,180) snr=[-20.25,9.75] path=^A1B2>C3D4 hsize=1,2 chanhash=7A prob=55 throttle=600
 < ok OK - rule 0 added
 > cli add chan=Public sender="^SpamBot$|^Bot[0-9]+$" text="^BEACON|^RX in place|ID:" region=unscoped

@@ -12,17 +12,18 @@ Groups (--only, comma-separated; default: every group the target supports):
              for byte; prefixes that depend only on `filter` and `region` commands
   generated  cli-only sequences from the fuzzer's generator, expected replies from filter_native
   persist    save delay and power-cut boundary, one write per burst, `reboot` after an edit, first
-             boot, saved bytes against filter_native
+             boot (the filter off), `filter on` kept across a restart, saved bytes against filter_native
   capacity   32 rules and 32 channels at maximum length, saved and reloaded
-  erase      factory reset, and an edit followed quickly by `erase`
+  erase      factory reset (back to the filter off), and an edit followed quickly by `erase`
   damaged    damaged filter files at boot (native only: the flash image is edited offline)
   rx         injected packets through the receive hooks (native build with the lora_inject radio)
   remote     admin login and `filter` commands as CLI messages over injected packets (same build)
 
-On a serial port the tool refuses to start unless the filter is in a fresh node's state (no rules,
-only Public, defaults), or --discard-filter-config is given; it puts the filter back in that state at
-the end. It never sends `erase` to a serial port unless --allow-erase is given (erase wipes the whole
-node: identity, name, password, radio settings). Every byte sent and received goes to the log file.
+On a serial port the tool refuses to start unless the filter is in a fresh node's state (filter off,
+no rules, only Public, defaults), or --discard-filter-config is given; it switches the filter on for the
+checks that need it and puts it back in that state at the end. It never sends `erase` to a serial port
+unless --allow-erase is given (erase wipes the whole node: identity, name, password, radio settings).
+Every byte sent and received goes to the log file.
 """
 
 import argparse
@@ -37,9 +38,9 @@ import traceback
 
 import devlib
 from devlib import (CheckError, LinkClosed, FilterNative, PUBLIC_PSK_HEX, SAVE_DELAY_S, filter_snapshot,
-                    is_fresh, parse_status, reset_fresh, session_prefix)
+                    fresh_diff, is_fresh, parse_status, reset_fresh, session_prefix)
 
-FRESH_STATUS = "on; rules 0/{r}; chans 1/{c}; ratelimit advert 0h; cache 0/{n}; limiter 0; aborted 0"
+FRESH_STATUS = "off; rules 0/{r}; chans 1/{c}; ratelimit advert 0h; cache 0/{n}; limiter 0; aborted 0"
 
 
 class Results:
@@ -88,6 +89,7 @@ class Ctx:
         self.dirty = False          # the filter may not be fresh (restore at the end)
         self.regions_added = []
         self.repeat_saved = None    # serial: `get repeat` before the check turned relaying off
+        self.name_saved = None      # the node name while dispatch has it changed
         self.counter_only = 0
 
     # -- restarts
@@ -145,24 +147,33 @@ def preflight(ctx):
     ctx.initial = snap
     ctx.region_initial = ctx.cmd("region").s
     res.info("regions", repr(ctx.region_initial))
-    if not is_fresh(snap):
+    why = "; ".join(fresh_diff(snap))
+    if why:
         ctx.log.note("filter state at start: %r" % snap)
         if ctx.native:
-            res.info("start state", "not fresh (native image reused)")
+            res.info("start state", "not fresh (native image reused): %s" % why)
         elif not ctx.args.discard_filter_config:
-            print("\nThe filter on this repeater is not in a fresh node's state:\n  %s\n  rules: %s\n"
-                  "  channels: %s\nThe checks replace it. Re-run with --discard-filter-config to accept "
-                  "that (private channel keys cannot be read back, so they are lost)." %
-                  (snap["status"], snap["rules"], snap["chans"]), file=sys.stderr)
-            res.check("fresh filter at start", False, "not fresh; nothing was changed")
+            print("\nThe filter on this repeater is not in a fresh node's state: %s.\n  status: %s\n  rules: %s\n"
+                  "  channels: %s\nNothing was changed. Re-run with --discard-filter-config to let the tool reset "
+                  "it to a fresh node's state (filter off, no rules, only Public) before the checks and leave it "
+                  "so at the end. Write down what you want to keep first: private channel keys cannot be read "
+                  "back." % (why, snap["status"], snap["rules"], snap["chans"]), file=sys.stderr)
+            res.check("fresh filter at start", False, "not fresh (%s); nothing was changed" % why)
             return False
         else:
-            res.info("start state", "not fresh; discarded as requested: %r" % snap)
+            res.info("start state", "not fresh (%s); discarded as requested" % why)
+            ctx.dirty = True
+            reset_fresh(con)
+            snap = filter_snapshot(con)
+            if not res.check("filter reset to a fresh node's state", is_fresh(snap), "; ".join(fresh_diff(snap))):
+                return False
+            ctx.wait_saved()
     return True
 
 
 def restore(ctx):
-    """Leave the filter fresh and the region table as found; say what was left otherwise."""
+    """Leave the filter fresh, the region table, relaying and the node name as found; say what was left
+    otherwise."""
     if ctx.con is None:
         return
     for name in reversed(ctx.regions_added):
@@ -175,14 +186,43 @@ def restore(ctx):
     ctx.res.group = "restore"
     if ctx.repeat_saved == "> on":
         r = ctx.cmd("set repeat on").s
-        ctx.res.check("relaying turned back on", ctx.cmd("get repeat").s == "> on", "set repeat on: %r" % r)
-        ctx.repeat_saved = None
+        back = ctx.cmd("get repeat").s == "> on"
+        ctx.res.check("relaying turned back on", back, "set repeat on: %r" % r)
+        if back:
+            ctx.repeat_saved = None
+    if ctx.name_saved is not None:
+        ctx.cmd("set name " + ctx.name_saved)
+        if ctx.res.expect("node name restored", ctx.cmd("get name").s, "> " + ctx.name_saved):
+            ctx.name_saved = None
     ctx.res.check("filter left fresh", ok, repr(snap))
     ctx.res.check("regions left as found", regions == getattr(ctx, "region_initial", regions),
                   "now %r, was %r" % (regions, getattr(ctx, "region_initial", None)))
     if ok:
         time.sleep(SAVE_DELAY_S + 0.6)   # the fresh state is what the file holds
         ctx.dirty = False
+
+
+def salvage(ctx):
+    """After an interruption or a tool error on a serial port: a best-effort restore(), once more after a
+    reconnect if the link closed (a `reboot` the tool typed may still run). main()'s warnings then name
+    what is still not restored."""
+    if ctx.native or not (ctx.dirty or ctx.regions_added or ctx.repeat_saved == "> on" or
+                          ctx.name_saved is not None):
+        return
+    print("Restoring what the checks changed...", file=sys.stderr)
+    for attempt in (1, 2):
+        try:
+            if attempt == 2 or ctx.con is None or not ctx.t.alive():
+                ctx.t.stop()
+                ctx.con = ctx.t.connect()
+            restore(ctx)
+            return
+        except LinkClosed as e:
+            if attempt == 2:
+                print("Could not restore (LinkClosed: %s)." % e, file=sys.stderr)
+        except (Exception, KeyboardInterrupt) as e:
+            print("Could not restore (%s: %s)." % (type(e).__name__, e), file=sys.stderr)
+            return
 
 
 # ---------------------------------------------------------------- dispatch
@@ -227,10 +267,12 @@ def check_dispatch(ctx):
     res.check("get name", name.startswith("> "), "got %r" % name)
     orig = name[2:]
     probe = (orig[:20] + "-fc") if orig else "fc"
+    ctx.name_saved = orig
     res.expect("set name", ctx.cmd("set name " + probe).s, "OK")
     res.expect("get name after set", ctx.cmd("get name").s, "> " + probe)
     res.expect("set name restored", ctx.cmd("set name " + orig).s, "OK")
-    res.expect("get name restored", ctx.cmd("get name").s, "> " + orig)
+    if res.expect("get name restored", ctx.cmd("get name").s, "> " + orig):
+        ctx.name_saved = None
     res.expect("region listing", ctx.cmd("region").s, ctx.region_initial)
     nb = ctx.cmd("neighbors").s
     res.check("neighbors", nb is not None and nb != "Unknown command", "got %r" % nb)
@@ -312,6 +354,7 @@ def fresh_for_replay(ctx):
     if ctx.native and ctx.args.reset == "boot":
         ctx.fresh_boot()
     else:
+        ctx.dirty = True
         for name in reversed(ctx.regions_added):
             ctx.cmd(b"region remove " + name)
         ctx.regions_added = []
@@ -426,6 +469,7 @@ def check_generated(ctx):
 # ---------------------------------------------------------------- persistence
 
 EDITS = [
+    "filter on",
     "filter add type=advert",
     "filter add chan=#test sender=^bob throttle=60",
     'filter add type=txt,data route=flood hops=[2,*] len=(10,100) snr=[*,-8.6] text="^RX in place"',
@@ -487,8 +531,13 @@ def persist_native(ctx):
     if fresh_file is not None:
         res.check("first-boot file equals filter_native's", got == fresh_file,
                   "got %s" % (got.hex() if got else got))
+    res.check("first-boot file: filter off, no rules, Public (PARITY #13)",
+              got is not None and got[:4] == bytes([7, 0, 0, 1]), "file %r" % (got.hex() if got else got))
     ctx.boot()
-    res.expect("first boot status", ctx.cmd("filter chan list").s, "0:Public:11")
+    r_, c_, n_ = ctx.caps
+    res.expect("first boot status: the filter is off (PARITY #13)", ctx.cmd("filter").s,
+               FRESH_STATUS.format(r=r_, c=c_, n=n_))
+    res.expect("first boot channels", ctx.cmd("filter chan list").s, "0:Public:11")
 
     # delay measured on the firmware's own clock: CLI log line to save log line
     mark = t.out_mark()
@@ -520,15 +569,29 @@ def persist_native(ctx):
         d = saves[0] - burst_uptimes[-1]
         res.check("burst saved 3000 ms after its latest edit", 3000 <= d <= 3060, "%.0f ms" % d)
 
-    # what writes and what does not
+    # what writes and what does not (the filter is still off, as on a first boot)
     quiet_cmds = ["filter", "filter list", "filter get 0", "filter stats", "filter stats reset",
-                  "filter ratelimit", "filter ratelimit clear", "filter chan", "filter chan list", "filter on"]
+                  "filter ratelimit", "filter ratelimit clear", "filter chan", "filter chan list", "filter off"]
     mark = t.out_mark()
     for c in quiet_cmds:
         ctx.cmd(c)
     time.sleep(SAVE_DELAY_S + 0.6)
-    res.check("show commands, stats reset, ratelimit clear and a no-op `on` write nothing",
+    res.check("show commands, stats reset, ratelimit clear and a no-op `off` write nothing",
               t.saves_since(mark) == [], "saves %r" % t.saves_since(mark))
+    mark = t.out_mark()
+    rr = ctx.cmd("filter on")
+    time.sleep(SAVE_DELAY_S + 0.6)
+    res.check("`filter on` from the default off is an edit and writes once (PARITY #13)",
+              rr.s == "OK - filter on" and len(t.saves_since(mark)) == 1,
+              "reply %r, saves %r" % (rr.s, t.saves_since(mark)))
+    mark = t.out_mark()
+    ctx.cmd("filter on")
+    time.sleep(SAVE_DELAY_S + 0.6)
+    res.check("a no-op `on` writes nothing", t.saves_since(mark) == [], "saves %r" % t.saves_since(mark))
+    t.stop()
+    ctx.boot()
+    st = parse_status(ctx.cmd("filter").s)
+    res.check("`filter on` survives a power cycle", st is not None and st["on"] is True, repr(st))
     for c, why in (("filter add foo=bar", "a rejected add"), ("filter ratelimit advert 0", "window set to its value"),
                    ("filter enable 0", "enabling an enabled rule")):
         mark = t.out_mark()
@@ -689,6 +752,15 @@ def persist_serial(ctx):
              "0.95 s: 3 s save delay minus the 2 s reboot delay and ZephyrBoard::reboot()'s 50 ms)" % (lo, hi))
     res.check("reboot boundary near 1 s", 0.6 <= lo and hi <= 1.5, "%.2f..%.2f s" % (lo, hi))
 
+    reset_fresh(ctx.con)
+    time.sleep(SAVE_DELAY_S + 0.6)
+    r = ctx.cmd("filter on").s
+    time.sleep(SAVE_DELAY_S + 0.6)
+    ctx.restart()
+    st = parse_status(ctx.cmd("filter").s)
+    res.check("`filter on` survives `reboot` typed 3.6 s later (PARITY #13: saved like any setting)",
+              r == "OK - filter on" and st is not None and st["on"] is True, "reply %r, status %r" % (r, st))
+
     # burst / no-write commands: only observable when the firmware logs to this console
     if logs_on_console:
         mark = len(ctx.con.logs)
@@ -742,11 +814,11 @@ def check_capacity(ctx):
     res = ctx.res
     res.group = "capacity"
     rules, chans, _ = ctx.caps
+    ctx.dirty = True
     if ctx.native:
         ctx.fresh_boot()
     else:
         reset_fresh(ctx.con)
-    ctx.dirty = True
     cmds = capacity_commands(ctx.caps)
     bad = []
     for i, c in enumerate(cmds):
@@ -823,6 +895,7 @@ def check_erase(ctx):
         return ok, [], r.s
 
     reset_fresh(ctx.con)
+    ctx.cmd("filter on")
     ctx.cmd("filter add type=advert hsize=4")
     ctx.cmd("filter chan add #erase-test")
     ctx.cmd("filter ratelimit advert 5")
@@ -830,14 +903,14 @@ def check_erase(ctx):
     ok, saves, reply = do_erase()
     res.check("erase answers and reboots", ok, "reply %r" % reply)
     snap = filter_snapshot(ctx.con)
-    res.check("after erase the filter is a fresh node's", is_fresh(snap), repr(snap))
+    res.check("after erase the filter is a fresh node's, off (PARITY #13)", is_fresh(snap), repr(snap))
     if ctx.native:
         time.sleep(SAVE_DELAY_S + 0.6)
         t.stop()
         data = t.file_get()
         ctx.boot()
-        res.check("and has saved its Public channel by 3 s after boot", data is not None and
-                  data[:4] == bytes([7, 1, 0, 1]), "file %r" % (data.hex() if data else data))
+        res.check("and has saved its Public channel, filter off, by 3 s after boot", data is not None and
+                  data[:4] == bytes([7, 0, 0, 1]), "file %r" % (data.hex() if data else data))
 
     for delay in (0.2, 1.5):
         ctx.cmd("filter add type=advert hsize=4")
@@ -860,8 +933,9 @@ def check_damaged(ctx):
         res.skip("damaged files", "needs offline access to the flash (native build)")
         return
     t = ctx.t
-    setup = ["filter add type=advert", "filter add type=txt hops=[2,*]", "filter add chan=#dmg-a sender=^x",
-             "filter add route=direct action=forward", "filter chan add #dmg-b", "filter ratelimit advert 3"]
+    setup = ["filter on", "filter add type=advert", "filter add type=txt hops=[2,*]",
+             "filter add chan=#dmg-a sender=^x", "filter add route=direct action=forward", "filter chan add #dmg-b",
+             "filter ratelimit advert 3"]
     ctx.fresh_boot()
     for c in setup:
         ctx.cmd(c)
@@ -880,6 +954,8 @@ def check_damaged(ctx):
 
     r1 = 7 + 190
     variants = [
+        ("whole file, saved with the filter on", good, "whole"),
+        ("whole file, saved with the filter off", good[:1] + bytes([0]) + good[2:], "whole"),
         ("unknown version", bytes([8]) + good[1:], "empty"),
         ("version 6", bytes([6]) + good[1:], "empty"),
         ("bad header: enabled byte 2", good[:1] + bytes([2]) + good[2:], "empty"),
@@ -888,6 +964,7 @@ def check_damaged(ctx):
         ("header cut short", good[:4], "empty"),
         ("empty file", b"", "empty"),
         ("bad CRC in rule 1", flip(good, r1 + 10), "salvaged"),
+        ("bad CRC in rule 1, saved with the filter off", flip(good[:1] + bytes([0]) + good[2:], r1 + 10), "salvaged"),
         ("bad CRC in rule 0", flip(good, 7 + 3), "salvaged"),
         ("cut inside rule 2", good[:7 + 2 * 190 + 50], "salvaged"),
         ("cut inside channel 1", good[:7 + 4 * 190 + 60], "salvaged"),
@@ -900,8 +977,11 @@ def check_damaged(ctx):
         ctx.boot()
         snap = filter_snapshot(ctx.con)
         if kind == "empty":
-            ok = snap["on"] and snap["hours"] == 0 and snap["rules"] == ["no rules"] and snap["chans"] == []
-            res.check("%s: empty filter (on, no rules, no channels, window 0)" % label, ok, repr(snap))
+            ok = snap["on"] is False and snap["hours"] == 0 and snap["rules"] == ["no rules"] and snap["chans"] == []
+            res.check("%s: empty filter (off, no rules, no channels, window 0; PARITY #13)" % label, ok, repr(snap))
+        else:
+            res.check("%s: keeps the file's on/off state" % label, snap["on"] is (data[1] == 1),
+                      "file byte %d, status %r" % (data[1], snap["status"]))
         if ctx.fn_exe:
             fn = ctx.fn()
             fn.raw("cfg put" + (" " + data.hex() if data else ""))
@@ -1008,6 +1088,22 @@ def check_rx(ctx):
     psk = bytes.fromhex(PUBLIC_PSK_HEX)
     ctx.dirty = True
 
+    # a fresh node: the filter is off (PARITY #13), so Public is stored but nothing is decrypted or counted
+    r_, c_, n_ = ctx.caps
+    res.expect("fresh node: the filter is off", ctx.cmd("filter").s, FRESH_STATUS.format(r=r_, c=c_, n=n_))
+    res.expect("off: content rule added", ctx.cmd("filter add chan=Public text=^drop-me").s, "OK - rule 0 added")
+    res.check("off: a Public message matching the rule is relayed",
+              radio.send(radio.group_text(psk, "Alice", "drop-me 0")), "not relayed")
+    res.expect("off: nothing counted", ctx.cmd("filter get 0").s, "drop chan=Public text=^drop-me hits=0 air=0s")
+    res.expect("off: no airtime evaluated", ctx.cmd("filter stats").s, "lim:0 abort:0 air:0s:0%; hits: 0:0")
+    res.expect("filter on", ctx.cmd("filter on").s, "OK - filter on")
+    res.check("on: the same kind of message is decrypted and dropped",
+              not radio.send(radio.group_text(psk, "Alice", "drop-me 00")), "relayed")
+    g = ctx.cmd("filter get 0").s or ""
+    res.check("on: counted", g.startswith("drop chan=Public text=^drop-me hits=1 air="), "got %r" % g)
+    ctx.cmd("filter clear")
+    ctx.cmd("filter stats reset")
+
     res.check("no rules: a flood TXT_MSG is relayed", radio.send(radio.flood_msg()), "not relayed")
     res.expect("count rule added", ctx.cmd("filter add type=msg action=forward").s, "OK - rule 0 added")
     res.check("counting rule: still relayed", radio.send(radio.flood_msg()), "not relayed")
@@ -1029,7 +1125,7 @@ def check_rx(ctx):
     res.check("filter on: dropped again", not radio.send(radio.flood_msg()), "relayed")
     ctx.cmd("filter clear")
 
-    # content rules: Public is stored on a fresh node, so its messages are decrypted
+    # content rules: Public is stored on a fresh node, so its messages are decrypted once the filter is on
     res.expect("content rule", ctx.cmd("filter add chan=Public text=^drop-me").s, "OK - rule 0 added")
     res.check("content rule: matching Public message not relayed",
               not radio.send(radio.group_text(psk, "Alice", "drop-me 1")), "relayed")
@@ -1105,6 +1201,15 @@ def check_rx(ctx):
               repr(st))
     res.expect("ratelimit clear", ctx.cmd("filter ratelimit clear").s, "OK - advert cache cleared")
     res.check("after clear the node's advert is relayed again", radio.send(advert(1800000200)), "not relayed")
+    # off: the window is kept but limits nothing, not even an origin already cached
+    before = parse_status(ctx.cmd("filter").s)
+    res.expect("filter off with the window set", ctx.cmd("filter off").s, "OK - filter off")
+    res.check("off: the cached node's next advert within the window is relayed", radio.send(advert(1800000300)),
+              "not relayed")
+    st = parse_status(ctx.cmd("filter").s)
+    res.check("off: cache and limiter count unchanged", before and st and st["cache"] == before["cache"] == 1 and
+              st["limiter"] == before["limiter"], "before %r, after %r" % (before, st))
+    ctx.cmd("filter on")
     ctx.cmd("filter ratelimit advert 0")
 
 
@@ -1298,15 +1403,17 @@ def main():
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         rc = 130
+        salvage(ctx)
     except Exception as e:
         res.group = "tool"
         res.check("tool ran", False, "%s: %s" % (type(e).__name__, e))
         log.note(traceback.format_exc())
+        salvage(ctx)
     finally:
         if ctx.dirty and not args.native:
             print("\nWARNING: the filter may not be in a fresh state. Check with `filter`, `filter list`, "
                   "`filter chan list`; restore with `filter clear`, `filter chan del <name>` for each channel, "
-                  "`filter chan add Public %s`, `filter ratelimit advert 0`, `filter on`." % PUBLIC_PSK_HEX,
+                  "`filter chan add Public %s`, `filter ratelimit advert 0`, `filter off`." % PUBLIC_PSK_HEX,
                   file=sys.stderr)
             if ctx.regions_added:
                 print("Regions added by the check (RAM only, gone at the next reboot): %r" % ctx.regions_added,
@@ -1314,11 +1421,14 @@ def main():
         if ctx.repeat_saved == "> on" and not args.native:
             print("WARNING: relaying was turned off for the check and may still be off (it is saved): "
                   "send `set repeat on`.", file=sys.stderr)
+        if ctx.name_saved is not None and not args.native:
+            print("WARNING: the node name was changed for the check and may not be restored: send "
+                  "`set name %s`." % ctx.name_saved, file=sys.stderr)
         target.stop()
     c = res.counts()
     summary = "%d passed, %d failed, %d skipped in %.0f s; log: %s" % (
         c.get("PASS", 0), c.get("FAIL", 0), c.get("SKIP", 0), time.monotonic() - started, logpath)
-    print("\n" + ("FAIL: " if c.get("FAIL") else "PASS: ") + summary)
+    print("\n" + ("INTERRUPTED: " if rc == 130 else "FAIL: " if c.get("FAIL") else "PASS: ") + summary)
     log.note(summary)
     log.close()
     if args.json:

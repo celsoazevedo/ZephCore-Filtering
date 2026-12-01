@@ -79,11 +79,13 @@ static mesh::GroupChannel chanOf(const PacketFilter &f, int idx)
 	return c;
 }
 
-/* The reference fixture: a fresh node (Public provisioned), no rules. */
+/* The reference fixture: a fresh node (Public provisioned), no rules, filter on (the reference's default;
+ * here a fresh node starts off, PARITY #13). */
 static void fixture(PacketFilter &f)
 {
 	f.resetFresh();
 	f.clearRules();
+	f.setEnabled(true);
 }
 
 static FilterRule R()
@@ -1480,11 +1482,18 @@ TEST(evalStashMutations, "FILT-CORE-031", "Every config change drops the stash; 
 		CHECK(forward(f, p, 0) == FILTER_ACT_ALLOW);
 
 		add(f, r);
+		const std::vector<uint8_t> saved_on = saveBytes(f);
+		CHECK(content(f, p, "Public", "Alice", "hi") == FILTER_ACT_DROP);
+		CHECK(loadBytes(f, saved_on) == FilterLoadResult::Loaded && f.isEnabled());
+		CHECK(forward(f, p, 0) == FILTER_ACT_ALLOW);   /* rescanned: the sender rule is deferred */
 		CHECK(content(f, p, "Public", "Alice", "hi") == FILTER_ACT_DROP);
 		const std::vector<uint8_t> nothing;
 		MemReader none(nothing);
 		CHECK(f.load(none) == FilterLoadResult::Damaged);
+		/* the empty state a damaged file loads is off here (PARITY #13): this ALLOW holds with or without
+		 * the stash, which the reload above shows is dropped */
 		CHECK(forward(f, p, 0) == FILTER_ACT_ALLOW);
+		CHECK(!f.isEnabled());
 	}
 	enum Op {
 		OP_SET_ENABLED_SAME, OP_TOGGLE, OP_ADD_RULE, OP_UPDATE, OP_DEL_OTHER, OP_MOVE, OP_CLEAR, OP_ADD_CHAN,
@@ -1532,12 +1541,16 @@ TEST(evalStashMutations, "FILT-CORE-031", "Every config change drops the stash; 
 		case OP_MARK_SAVED: f.markSaved(); break;
 		case OP_SEARCH: f.searchChannelsByHash(&f.channel(0).hash, dest, 4); break;
 		}
-		/* a served DROP stash bills no evaluated airtime (checkContent did); a rescan bills it */
+		/* a served DROP stash bills no evaluated airtime (checkContent did); a rescan bills it. resetEmpty()
+		 * leaves the filter off (PARITY #13), so nothing is judged or billed and whether it dropped the stash
+		 * does not show here; OP_LOAD (load() starts with resetEmpty()) shows that it does. */
 		const bool survives = op >= OP_RESET_STATS;
+		const bool off = op == OP_RESET_EMPTY;
 		const uint64_t before = f.airEvaluatedMs();
 		const uint8_t v = f.checkPacket(&p, 0, NULL, 7);
-		CHECK(f.airEvaluatedMs() - before == (survives ? 0u : 7u));
+		CHECK(f.airEvaluatedMs() - before == (survives || off ? 0u : 7u));
 		if (survives) CHECK(v == FILTER_ACT_DROP);
+		if (off) CHECK(v == FILTER_ACT_ALLOW && !f.isEnabled());
 	}
 }
 

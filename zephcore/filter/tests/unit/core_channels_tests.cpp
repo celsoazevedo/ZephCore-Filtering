@@ -22,10 +22,12 @@
 
 using namespace filter_test;
 
+/* A fresh node (Public stored), no rules, filter on (here a fresh node starts off, PARITY #13). */
 static void fixture(PacketFilter &f)
 {
 	f.resetFresh();
 	f.clearRules();
+	f.setEnabled(true);
 }
 
 static FilterRule chanRule(uint32_t mask)
@@ -98,7 +100,8 @@ TEST(chanFresh, "FILT-CORE-060", "A fresh node stores Public with its well-known
 {
 	/* BeginProvisionsPublicChannelOnFreshNode */
 	PacketFilter f;
-	CHECK(f.numChannels() == 0 && f.numRules() == 0 && f.isEnabled() && !f.isDirty());
+	/* off, where the reference starts on (PARITY #13) */
+	CHECK(f.numChannels() == 0 && f.numRules() == 0 && !f.isEnabled() && !f.isDirty());
 	f.resetFresh();
 	CHECK(f.numChannels() == 1);
 	CHECK(strcmp(f.channel(0).name, "Public") == 0);

@@ -1,0 +1,186 @@
+# The filter on a node with no usable config file (PARITY.md #13): off here, on in the reference.
+# Off, the repeater relays everything, decrypts nothing and bills nothing. `filter on` is an edit
+# here (a no-op there) and is saved like any other setting; a file that loads keeps the state it was
+# saved with. The reference's answers are on the '<' lines, ours on the '!' lines.
+#! capacity 32 32 512
+
+# A fresh node: Public stored, the filter off. A Public message is relayed, not decrypted, not billed.
+#! parity13 len=3 air=120
+> cli
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+# Public, Alice: hello
+> rx hex=15001147019d386f021e8c2157002b6ac3b761c08ca10f37a224f5064d772354633c4c1f22 snr=0 region=* air=120 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#13 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=120 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+! PARITY#13 ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+
+# The first-boot save holds the filter off.
+> flush
+< ok t=3000 save=1
+> cfg get
+< ok hex=070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+! PARITY#13 ok hex=070000010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+
+# filter on: an edit here, saved 3 s later; the reference has nothing to save. The files are equal again.
+> cli on
+< ok OK - filter on
+> flush
+< ok t=6000 save=0
+! PARITY#13 ok t=6000 save=1
+> cfg get
+< ok hex=070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+> cli
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+> cli stats reset
+< ok OK - filter stats reset
+# Public, Alice: hello: decrypted and billed in both
+> rx hex=15001147019d386f021e8c2157002b6ac3b761c08ca10f37a224f5064d772354633c4c1f22 snr=0 region=* air=120 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=120 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+
+# The saved state comes back after a reboot: on.
+> reboot
+< ok
+> cli
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+
+# off is saved too; off in both, the two compare directly. A rule added while off decides nothing.
+> cli off
+< ok OK - filter off
+> flush
+< ok t=3000 save=1
+> reboot
+< ok
+> cli
+< ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+> cli add sender=^Alice$
+< ok OK - rule 0 added
+# Alice: relayed, not decrypted
+> rx hex=150011291a9d386f021e8c2157002b6ac3b761c08c5137e5c307f366ad713e36f60ca29221 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> cli get 0
+< ok drop sender=^Alice$ hits=0 air=0s
+> cli on
+< ok OK - filter on
+# Alice: dropped by content
+> rx hex=150011291a9d386f021e8c2157002b6ac3b761c08c5137e5c307f366ad713e36f60ca29221 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli get 0
+< ok drop sender=^Alice$ hits=1 air=0s
+
+# off with an advert window set: an origin already cached is not limited, and nothing is cached.
+> cli ratelimit advert 1
+< ok OK - advert ratelimit 1h
+# advert, origin 01020304: relayed and cached
+> rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=300 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli off
+< ok OK - filter off
+# the same origin within the window, off: relayed, the cache unchanged
+> rx hex=1102102001010101010101010101010101010201010101010301010101010401010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101 snr=0 region=* air=300 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli ratelimit
+< ok ratelimit advert 1h; cache 1/512
+> cli
+< ok off; rules 1/32; chans 1/32; ratelimit advert 1h; cache 1/512; limiter 0; aborted 0
+> cli on
+< ok OK - filter on
+# on again: the same origin within the window is dropped
+> rx hex=1102102002020202020202020102020202020202020202020302020202020402020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202 snr=0 region=* air=300 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> cli
+< ok on; rules 1/32; chans 1/32; ratelimit advert 1h; cache 1/512; limiter 1; aborted 0
+> cli ratelimit advert 0
+< ok OK - advert ratelimit 0h
+
+# wipe: a first boot again, the filter off here.
+> wipe
+< ok
+> cli
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+> cli list
+< ok no rules
+
+# A damaged header loads as empty, off here. filter on is saved; the reference keeps the damaged file.
+> cfg put 070103
+< ok
+> reboot
+< ok
+> cli
+< ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+> cli on
+< ok OK - filter on
+> flush
+< ok t=3000 save=0
+! PARITY#13 ok t=3000 save=1
+> cfg get
+< ok hex=070103
+! PARITY#13 ok hex=07010000000000
+> reboot
+< ok
+> cli
+< ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+
+# A file saved off whose second rule is damaged: the rules before the damage and the channels load, and
+# the filter keeps the state the file holds, off, in both.
+> cfg put 07000201000200010110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000018e5010108000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000034125075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+< ok
+> reboot
+< ok
+> cli
+< ok off; rules 1/32; chans 1/32; ratelimit advert 2h; cache 0/512; limiter 0; aborted 0
+> cli list
+< ok 0: drop type=advert
+> cli chan list
+< ok 0:Public:11
+
+# A damaged header again, and filter off: a no-op here, an edit in the reference, which alone saves.
+> cfg put 070103
+< ok
+> reboot
+< ok
+> cli
+< ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+> cli off
+< ok OK - filter off
+> flush
+< ok t=3000 save=1
+! PARITY#13 ok t=3000 save=0
+> cfg get
+< ok hex=07000000000000
+! PARITY#13 ok hex=070103
+> reboot
+< ok
+> cli
+< ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+
+# A first boot left off here and on in the reference, an edit, and the reference's 32-bit save timer
+# (PARITY #4): once both have saved, the two files differ only in the enabled byte.
+> wipe
+< ok
+#! parity4 len=7
+> cli ratelimit advert 12
+< ok OK - advert ratelimit 12h
+> adv 4294967296
+< ok t=4294967296
+> loop
+< ok save=0
+! PARITY#4 ok save=1
+> cfg get
+< ok none
+! PARITY#4 ok hex=07000001000c005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+> adv 3000
+< ok t=4294970296
+> loop
+< ok save=1
+! PARITY#4 ok save=0
+> cfg get
+< ok hex=07010001000c005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+! PARITY#13 ok hex=07000001000c005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011

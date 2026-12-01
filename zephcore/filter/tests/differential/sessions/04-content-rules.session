@@ -1,8 +1,12 @@
 # chan=, sender= and text= on really encrypted group traffic
 # (FILTER.md: Channels, senders, and message text; Writing sender/text patterns).
 #! capacity 32 32 512
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
 
-# Public is stored on a fresh node: its traffic is decrypted (cand=1 dec=1) even with no rule.
+# Public is stored on a fresh node: with the filter on, its traffic is decrypted (cand=1 dec=1) even
+# with no rule.
 # Public, Alice: hello
 > rx hex=15001147019d386f021e8c2157002b6ac3b761c08ca10f37a224f5064d772354633c4c1f22 snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1

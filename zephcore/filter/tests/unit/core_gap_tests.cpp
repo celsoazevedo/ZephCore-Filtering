@@ -57,11 +57,12 @@ FilterRule R()
 	return r;
 }
 
-/* A fresh node (Public stored), no rules. */
+/* A fresh node (Public stored), no rules, filter on (here a fresh node starts off, PARITY #13). */
 void fixture(PacketFilter &f)
 {
 	f.resetFresh();
 	f.clearRules();
+	f.setEnabled(true);
 }
 
 int add(PacketFilter &f, const FilterRule &r)
@@ -665,7 +666,8 @@ TEST(PathEntryLength, "FILT-CORE-121", "A rule record whose path entry length is
 }
 
 /* Oracle: edits (a rule, a channel, ratelimit 3, off), then wipe: enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0
- * eval=0 rules=0 chans=1, Public. */
+ * eval=0 rules=0 chans=1, Public. Here the first boot's state is off (PARITY #13), so the edits end with the
+ * filter on. */
 TEST(ResetFreshAfterEdits, "FILT-CORE-122", "resetFresh() after edits leaves exactly a first boot's state")
 {
 	PacketFilter f;
@@ -677,9 +679,8 @@ TEST(ResetFreshAfterEdits, "FILT-CORE-122", "resetFresh() after edits leaves exa
 	f.setAdvertRatelimit(3);
 	mesh::Packet ack = pkt(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_ACK);
 	CHECK(f.checkPacket(&ack, 0, "unscoped", 5) == DROP);
-	f.setEnabled(false);
 	f.resetFresh();
-	CHECK(f.isEnabled());
+	CHECK(!f.isEnabled());   /* PARITY #13: on in the reference */
 	CHECK(f.numRules() == 0);
 	CHECK(f.numChannels() == 1);
 	checkPublic(f.channel(0));

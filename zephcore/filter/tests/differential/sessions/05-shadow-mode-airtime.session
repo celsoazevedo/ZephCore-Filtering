@@ -1,6 +1,9 @@
 # Shadow mode (action=forward), hit counters and the airtime estimate
 # (FILTER.md: Trying a rule before enforcing it). air= is the radio's estimate per packet.
 #! capacity 32 32 512
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
 > cli add chan=#test action=forward
 < ok OK - rule 0 added
 # #test, air 120 ms: counted, still relayed

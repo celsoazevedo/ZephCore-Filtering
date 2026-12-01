@@ -1,7 +1,10 @@
 # Kept by `fuzz.py keep 230 --length 120 --capacity small` (the file is the record: a later generator may not reproduce it
 # from the seed). The dumps the fuzzer inserts are written out as commands.
 # 82 adverts from distinct origins overflow the 64-entry limiter cache, then the first 30 come again.
+# `cli on` follows each boot that leaves the filter off here and on in the reference (PARITY.md #13).
 #! capacity 8 8 64
+> cli on
+< ok OK - filter on
 > region TestNorth
 < ok
 > cli chan add Z 13904a3781e3652822eaf846f66d36ed

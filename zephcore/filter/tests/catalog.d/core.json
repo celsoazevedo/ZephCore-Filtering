@@ -411,6 +411,36 @@
       "id": "FILT-CORE-127",
       "name": "A file cut among its rules loads the whole records before the cut and reports Salvaged, with no channel announced too",
       "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-130",
+      "name": "A new filter and the empty state are off, with nothing unsaved, and save enabled byte 0",
+      "source": "zephcore/filter/tests/unit/core_default_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-131",
+      "name": "A fresh node (resetFresh) is off, stores Public, counts as an edit and saves enabled byte 0",
+      "source": "zephcore/filter/tests/unit/core_default_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-132",
+      "name": "load(): a whole or salvaged file keeps its enabled flag both ways; an unknown version or damaged header loads off",
+      "source": "zephcore/filter/tests/unit/core_default_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-133",
+      "name": "While off: no channel is offered, every packet is allowed, nothing is counted, billed or remembered",
+      "source": "zephcore/filter/tests/unit/core_default_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-134",
+      "name": "From the default, setEnabled(true) is an edit and setEnabled(false) is not",
+      "source": "zephcore/filter/tests/unit/core_default_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-135",
+      "name": "Switching off stops the advert limit, also for an origin already cached, and starts no window; switched on again, the old window still holds and ends on time",
+      "source": "zephcore/filter/tests/unit/core_default_tests.cpp"
     }
   ]
 }
