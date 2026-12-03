@@ -1,0 +1,6 @@
+cli on
+cli ra0000000000000000i clear
+cli add text=a*a*a*amova*b
+cli add type=txt action=forward
+rx he0e3620f48ef079f0038cd7f00000000000000000000000
+grp 0 1500 0000000000416c6963653a2068656c6c6f 0 * 100 1

@@ -441,6 +441,11 @@
       "id": "FILT-CORE-135",
       "name": "Switching off stops the advert limit, also for an origin already cached, and starts no window; switched on again, the old window still holds and ends on time",
       "source": "zephcore/filter/tests/unit/core_default_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-136",
+      "name": "A stored region list may end in a comma: the names before it match, nothing else does",
+      "source": "zephcore/filter/tests/unit/core_cov_tests.cpp"
     }
   ]
 }

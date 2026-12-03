@@ -1,0 +1,7 @@
+cli on
+cli add type=txt,data,req chan=Public sender=["^SpamBot$|^Bot[0-9]+$"n=forward
+cli add tyýpe=adven=forward
+cli stock=1
+rx hex=ype=txt routetock=1
+rx hex=1500113077ff2bf0fe4a0a1bfb9a187d3632fa1a5e snr=0 region=* air=0 stock=1
+rx hex=ype=txt route=dir2 snr=0 re 0 1500 0000000000416c6963653a2068656c6c6f 0 * 100 1

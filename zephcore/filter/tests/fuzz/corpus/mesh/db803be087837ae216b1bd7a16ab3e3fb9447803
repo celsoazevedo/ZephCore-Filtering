@@ -1,0 +1,37 @@
+cli on
+rx hex=15’01147099d386f021e8c2157002b6ac3b761c08ca10f37a224f5064d772354633c4c1f22 snr=0 regijn=* air=0 stock=1
+cli add sender=^Alice$
+rx hex=150011291a9d386f021e8c2157002b6ac3b761c08c5137e5c307f366ad713e36f60ca29221 snr=0 region=* air=0 stock=1
+rx hex=150011c53ff09f0df42461f4844923011bec1286b50b0aeaa0b545629a2c2ae32c79ffa00b snr=0 region=* air=0 stock=1
+rx hex=1500111d6b308964d944115772a4556ae195d1eb04 snr=0 region=* air=0 stock=1
+cli add chan=#defer
+cli chan list
+rx hex=150090ecea0cd10804a40692e56a64b83f79673f9e snr=0 region=* air=0 stock=1
+rx hex=1500116e6e78b1f10066af0b3c659f19a7b09d3536 snr=0 region=*#air=0 wtock=1
+rx hex=150015abcfa312d6ac6c58144113214abbf0c2746c snr=0 region=* air=0 stock=1
+cli c1ear
+cli add chan=#defer sender=^Alice$
+rx hex=1500901a688f3d77cabfa932cdfcb41cb788d3216a snr=0 region=* air=0 stock=1
+rx hex=15009077493a7d1cb633bf9bc055cf5f675093e777 snr=0 region=* air=0 stock=1
+rx hex=150011d8559d57fb5a44debb4bda192a91b77ed233 snr=0 region=* air=0 stock=1
+cli clear
+cli add sender=^DF\\)EQ4X:$
+cli add text="^note: hi$" action=forward
+cli add sender=^Alice$ text=^hi$
+cli add sender=^$
+rx hex=1500112d39ed1b0e1ce78e60cd230f10567995b5014c912a1c25a0eb5694f80c1b18fd49ir=0 stock=1
+rx hex=150011a588b3424cc030470987f12ee815634b4fb7 snr=0 region=* air=0 stock=1
+cli stats
+cli clear
+cli add text="^RX in place"
+cli add text=^ID:\\s*\\d\\d\\d$
+cli add sender=^Bot[0-]9+$ action=forward
+cli add sender=^Alice$|^Bob$
+cli add sender=^........$
+rx hex=150011636ee938fc13968c1d4248a8ee64075f3ddbbbde57d433c6b350903e6ce00f972416f7 snr=0 text=region=* air=0 stock=1
+rx hex=1500113077ff2bf0fe4a0a1bfb9a187d3632fa1a5e snr=0 region=* air=0 stock=1
+rx hex=1500113d976f986875181d07de01b4aaa29dd0a7ee snr=0 region=* air=0 stock=1
+rx hex=150011d06724f48a18bversion
+selftest
+cli4ff8a 
+clloohan 91blis21

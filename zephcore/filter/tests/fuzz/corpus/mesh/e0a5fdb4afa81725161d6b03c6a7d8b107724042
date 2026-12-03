@@ -1,0 +1,9 @@
+cli on
+rx n=none ad type=re80,*]
+cli add ype=req snr=[±,-8.5]
+rx hex=210000000
+cli add path=A1>30
+cli add path=^1B2>>A>0130$
+rx hex=0d0 air=100ck=1
+cli disable 0 =hrex
+x0d0410a1b23000xxxx00x

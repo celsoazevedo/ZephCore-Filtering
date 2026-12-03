@@ -1,0 +1,83 @@
+cli on
+cli add chan=#test sender="^bob" throttle=60
+time 0
+rx hex=1500d9b487f6bf4443b482b72dcb978f55fa18514e snr=0 region=* air=250 stock=1
+time 20000
+rx hex=1500d993785d0dfd398db49ce047a61259324d21f2 snr=0 region=* air=250 stock=1
+time 59999
+rx hex=1500d9c974e3d5f6a23779f6e9975119559f5519e3 snr=0 region=* air=250 stock=1
+time 60000
+rx hex=1500d9d82983118337450ed5bcfg get
+loop
+time 2999
+lo
+cli on
+time 10000
+cli add type=advert
+time 12000
+cl00Ÿ0000000000000100 15a,6b95faf42 snr=0 region=* air=250 stock=1
+time 119999
+rx hex=1500d9dd2e615922c3b717af423677dbf84f4dfd56 snr=0 region=* air=500 stock=1
+time 120001
+rx hex=1500d909d4a73d2064a3d0981eeaon=* air=250 stock=1
+time 59999
+rx hex=1500d9c974e3d5f6a23779f6e9x
+cli stats
+dump
+cli clear
+cli chan add #c1
+cli chan add #c2
+cli chan add #c3
+cli chan add #c4
+cli chan add #c5
+cli chan add #c6
+cli chan add #c7
+cli chan add #c8
+cli chan add priv 00112233445566778899aabbccddeeff
+cli add chan=#c9
+cli add chan=#c7,Public
+cli chan list
+cli chan list 5 ac
+ilchn list 7
+cli chan list 8
+cli chan den=[70,*] action=forward
+cli add type=txt
+cli add foo=bar
+cli 
+cli list
+cli list 3
+cli list 7
+cli l-st 8
+cli get 7
+cli get 8
+cli move 7 0
+cli move 0 8
+cli del 7
+cli add chan=#x
+cli stats
+dump
+cli clear
+cli chan add #c1
+cli chan add #c2
+cli chan add #c3
+cli chan add #c4
+cli chan adúﬂ‹°5
+cli chan add #c6
+cli chan add #c7
+cli chan add #c8
+cli chan add priv 00112233ump
+cli clear
+cli chan add #c1
+cli chan add #c2
+cli chan add #c3
+cli chan add #c4
+cli chan add #c5
+cli chan add #c6
+cli chan add #c7
+cli chan add #c8
+cli chan add priv 00112233445566778899aabbccddeeff
+cli add cwipehan=#c9
+cli add chan=#c7,Public
+cli chan list
+cli chan list 5 ac
+ilregi9on

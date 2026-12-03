@@ -1,0 +1,20 @@
+'''''''''''''''''''''''''''''''''''''''''''''''''''''	on
+on
+off
+lidropst
+ratelimit advert 158
+on
+list 00
+get 0
+chan add #wardriving
+add s1b2 region=unscoped
+chaÿÿÿÿÿÿÿs 898640A96*45C5EDF3C7D9C69AA21317
+chan add #defer
+ratelimit advert 343
+chan list
+ratelimit
+
+lAlice2+
+chan del Public
+clear
+get 1 2

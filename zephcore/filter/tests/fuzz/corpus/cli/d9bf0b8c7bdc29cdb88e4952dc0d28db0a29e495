@@ -1,0 +1,8 @@
+	on
+chan add #test
+chan add #test56677bbccddeeff0ÿÿÿÿ233445566778844
+list
+list 8
+list scoped
+add region=unscoped
+add region=No!er=a|31|ba

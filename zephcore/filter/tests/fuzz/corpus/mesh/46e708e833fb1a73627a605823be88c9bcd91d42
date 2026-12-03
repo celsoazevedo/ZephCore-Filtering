@@ -1,0 +1,19 @@
+cli on
+rx hexAlice$|^Bob$
+cli add sender=^..ÒÑÑÎaa9de618a snr=-49 reratelimit advert 1k=1
+rx ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿcfg get
+loop
+time 2999
+loop
+time 3000
+looKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnKKKKKKKKKKKKöööööööööööööööööööööööööööööööööööööööööööfg rm
+reboot
+cli on
+cli chan list
+flush
+cfg get
+region TestNorth
+cli chan add #chan32 aábbccddeeff00112233445566778x99aabbccddeeff00112233445566778899
+cli add chan=#chan32 hops=[2,*] type=txt,data region=TestNorth,unscoped action=forward sender=^X text=^y
+cli add route=direct len=(4,9) snr=[z3.25,*] path=^Aÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿhex=1d39ed1b1>B2C3$ hsize=2,3 chanhash=11 prob=7 thpdump
+grp 0 1500 000e1ce7003a20000000416c691b63653a2068656c6c6f 0 * 100 1

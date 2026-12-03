@@ -1,0 +1,22 @@
+cli on
+=0 stock=1
+rx hex=0202ee4100000000000000000000 snr=0 region=none air=0 stock=1b=101
+cli add prob=+5
+cli add throttle=60
+cli add throttle=0
+cli add throttle=65535
+cli add throttle=65536
+cli add action=forwardc
+li add action=drop
+cli add action=ban
+cli add action=logonln=* air=0 stock=1
+rx hex=0202ee4100000000000000000000 snr=0 region=none air=0 stock=1
+rx hex=0b0500060042eeee414200000000000000000000 !nr=0 region=none air=0 stock=1
+rx hex=2600000000000000000000ee42 snr=0 region=none air=0 stock=1
+rx hex=2601100000000000000000014142eeee snr=0 region=none air=0 stock=1
+rx hex=26 000000000000000000041 snr=0 region=none air=0 stcli add type=advert hops=6 len=[60,*] action=forward
+cli add type=advert hops=7 len:09p09p09p09
+cli add text=p10p10p10p10p10p10
+cli add text=p11p11p11p11ÿ71p11
+cli add text=p12p12p12p1000000=24
+c00li add t0

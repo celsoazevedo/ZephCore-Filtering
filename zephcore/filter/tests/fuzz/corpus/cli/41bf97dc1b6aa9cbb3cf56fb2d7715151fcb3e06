@@ -1,0 +1,4 @@
+	ratelimit advert 	1
+list 	0
+chan list 0
+add prob=5

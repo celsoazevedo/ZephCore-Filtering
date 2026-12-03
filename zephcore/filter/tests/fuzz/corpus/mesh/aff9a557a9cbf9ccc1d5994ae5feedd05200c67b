@@ -1,0 +1,262 @@
+cli
+rx hex=15001147019d386f021e8c2157002b6ac3b761c08ca10f37a224f5064d772354633c4c1f22 snr=0 region=* air=120 stock=1
+dump
+flush
+cfg ggt
+cli on
+flush
+cfg get
+cli
+cli stats reset
+rx hex=15001147019d386f021e8c2157002b6ac3b761c08ca10f37a224f5064d772354633c4c1f22 snr=0 region=* air=120 stock=1
+dump
+reboot
+cli
+cli off
+flush
+reboot
+cli
+cli add sender=^Alice$
+rx hex=150011291a9d386f021e8c2157002b6ac3b761c08c5137e5c307f366ad713e36f60ca29221 snr=0 region=* air=0 stock=1
+cli get 0
+cli on
+rx hex=150011291a9d386f021e8c2157002b6ac30000000000000000000000000000000000000000000000000000000000000000000000000000000000000n=* air=120 stock=1
+dump
+flush
+cfg ggt
+cli on
+flush
+cfg get
+cli
+cli stats reset
+rx hex=15001147019d386f021e8c2157002b6ac3b761c08ca10f37a224f5064d772354633c4c1f22 snr=0 region=* air=120 stock=1
+dump
+reboot
+cli
+clibcli on
+cli e1b50e561416364 snr=0 region=* air=250 stock=1
+rx hex=150=forward
+rx hex=1500d9372fe91aae6c340c2c54fb1f8da6dc4e9685 snr=0 regron=b50e561416364 snr=0 region=* air=250 stock=1
+rx hex=1500d90baa4283 snr=0 region=* air=10 stock=1
+cli stats
+cli stats reset
+cli stats
+cli stats reset now
+cli off
+rx hex=1500d9ac49cd0acce23d7556272660f20aa3eac945 snr=0 region=* air=777 stock=1
+cli on
+cli stats
+rx hex=010000000000000000000000 snr=0 region=* air=4¨29e 12000
+cli add chan=#test sender=^bob throttle=60
+time 13000
+loop
+timli off
+cli on
+rx hex00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+flush
+reboot
+cli 
+cli list
+cli stats
+cli ratelimit
+ region=none type=trace
+time 2000
+reboot
+cli list
+loop
+flush
+cli off
+flush
+reboot
+cli 
+cli on
+flush
+wipe
+cli on
+cli chan list
+reboot
+cli on
+cli chan list
+flush
+reboot
+cli chan list
+cli chan del Public
+flush
+cfg get
+cfg rm
+it advert 0
+flush
+cli enable 0
+flush
+cli get 0
+loop
+cli ratelimit advert 5
+cli off
+cli on
+rx hex=11021020000000000000000001000000000002000000000003000000000004000000000000000000000000000000000000000000000000000000ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+flush
+reboot
+cli 
+cli list
+cli stats
+cli rreboot
+cli on
+cli chan list
+flush
+cfg get
+region TestNorth
+cli chan add #chan32 aabbccddeeff00112233445566778899aabbccddeeff001122334455atelimit
+ region=none type=trace
+time 2000
+reboot
+cl66778899
+cli add chan=#chan32 hops=[2,*] type=txt,data region=TestNorth,chan=#testction=forward sender=^X text=^y
+cli add route=direct len=(4,9) snr=[-3.25,*] path=^A1>B2C3$ hsizi list
+loop
+flu4967295 stock=1
+clgion=* air=500 stock=1
+cli stats
+cli get 0
+dump
+cli add type=tx# action=forward
+rx hex=1500d9372fe91aae6c340c2c54fb1f8da6dc4e9686 snr=0 regron=b50e561416364 snr=0 region=* air=250 stock=1
+rx hex=1500d90baa4283 snr=0 region=* air=10 stock=1
+cli stats
+cli stats reset
+cli stats
+cli stats reset now
+cli off
+rcli off
+cli on
+rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 retype=advertgion=* air=0 stock=1
+flush
+reboot
+cli 
+cli list
+cli stats
+cli ratelimit
+ region=none type=trace
+time 2000
+reboot
+cli list
+loop
+flush
+cli off
+flush
+reboot
+cli 
+cli on
+flush
+wipe
+cli on
+cli chan list
+reboot
+cli on
+cli chan cli on
+regio00000000000 snr=-33 region=* air=0 stock=1
+rx hex=010000000000000000000000 snr=-128 region=* air=0 stock=1
+cli clear
+cli add path=A1>B2 action=forward
+cli add path=^A1>B2
+cli add path=A1>B2$
+cli add path=A1>dropli add path=^10>A1>B2>30$
+rx hex=0d0410a1b23000000000 snr=0 region=* air=0 stock=1
+cli disable 0
+rx hex=0d0410a1b23000000000=* air=0 stock=1
+rx hex=15007b00000000000000000000000000000000snr=[-20.25,9.75] path=^A1B2>C3D4 hsize=1,2 chanhash=7A prob=55 throttle=600
+cli add chan=Public sender="^SpamBot$|^Bot[0-9]+$" text="^BEACON|^RXrx hex=ce|ID:" region=unscoped
+cli list
+cli get 0
+cli get 1
+cli add type=advert hops=0 len=[0,*] action=forward
+cli add type=advert hop stock=1
+rx hex=150011d65f57a56c95e4585c97146ed35100d98b6c snr=0 region=* air=0 stock=1
+rx hex=1500119a3dd044fc9053f5b7ca7366ac73eb28dc83 snr=0 region=* air=0 stock=1
+rx hex=15001198a90fedfa16424954d96e77240df9dbedf7 snr=0 region=* air=0 stock=1
+rx hex=1500113077ff2bf0fe4a0a1bfb9a187d3632fa1a5e snr=0 region=* air=0 stock=1
+d region=unscoped action=forward
+rx hex=010000000000000000000000 snr=0 region=TestNcli cfg rmon
+cli add type=txt,data,req,response,msg,ack route=flood hops=[1,30] len=(4,180) snr=[-20.25,9.75] path=^A1B2>C3D4 hsize=1,2 chanhash=7A prob=55 throttle=600
+cli add chan=Public sender="^SpamBot$|^Bot[0-9]+$" text="^BEACON|^RXrx hex=ce|ID:" region=unscoped
+cli list
+cli get 0
+cli get 1
+cli add type=advert hops=0 len=[0,*] action=forward
+cli add type=advert hop stock=1
+rx hex=150011d65f57a56c95e4585c97146ed35100d98b6c snr=0 region=* air=0 stock=1
+rx hex=1500119a3dd044fc9053f5b7ca7366ac73eb28dc83 snr=0 regiÿ=* air=0 stock=1
+rx hex=15001198a90fedfa16424954d96e77240df9dbedf7 snr=0 region=* air=0 stock=1
+rx hex=1500113077ff2bf0fe4a0a1bfb9a187d3632fa1a5e snr=0 region=* air=0 stock=1
+rx hex=1500113d976f986875181d07de01b4aaa29dd0a7ee snr=0 region=* air=0 stocklist
+flush
+reboot
+cli chan list
+cli chan del Public
+flush
+cfg get
+cfg rm
+it advert 0
+flush
+cli enable 0
+flush
+cli get 0
+loop
+cli ratelimit advert 5
+cli off
+cli on
+rx hex=11021020000000000000000001000000000002000000000003000000000004000000000000000000000000000000000000000000000000000000ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+flush
+reboot
+cli 
+cli list
+cli stats
+cli rreboot
+cli on
+cli chan list
+flush
+cfg get
+region TestNorth
+cli chan add #chan32 aabbccddeeff00112233445566778899aabbccddeeff00967295 stock=1
+clgion=* air=500 s air=100tock=1
+cli stats
+cli get 0
+dump
+cli add type=tx# act00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+flush
+reboot
+cli 
+cli list
+cli stats
+cli rreboot
+cli on
+cli chan list
+flush
+cfg get
+region TestNorth
+cli chan add #chan32 aabbccddeeff00112233445566778899aabbccddeeff001122334455atelimit
+ region=none type=trace
+time=1
+rx hex=150011d06724f48a18b4ff8a91b213986289ac4abf snr=0 region=* air=0 stock=1
+rx hex=150011330ca042eaa17dd7fe75a3408fca1114895b snr=0 region=* air=0 stock=1
+rx hex=150011e127b02aaf44394fe3388b7cb7ded962064686d051df8b9dda52406eb1cb03c51ab7 snr=0 region=* air=0 stock=1
+rx hex=150011cc720000000000751600eeff01000000000000000000000000000000000000000000000000003600000000000000000e=3,2 =x throttle=5 path=EEEE>3031>EEEEEE06>a1b2 region=unscoped
+dump
+loop
+adv 999
+flush
+adv 2147483648
+cli chan add Ops 898641A96345C5EDF3C7D9C69AA21317
+dump
+flush
+adv 5001
+rx hex=1205ee11a110a1d0b0af1883f42422de5a5e174525ad73b593b51bbead9522553bef55aget 0
+cli get 1
+cli add type=advert hops=0 len=[0,*] action=forward
+cli add type=advert hop stock=1
+rx hex=150011d65f57a56c95e4585c97146ed35100d98b6c snr=0 region=* air=0 stock=1
+rx hex=1500119a3dd044fc9053f5b7ca7366ac73eb28dc83 snr=0 region=* air=0 stock=1
+rx hex=15001198a90fedfa16424954d96e77240df9dbedf7 snr=0 region=* air=0 stock=1
+rx hex=1500113077ff2bf0fe4 2000
+reboot
+cl66778899
+cli add a0a1bfb9a187d3632fa1a5e snr=0 rechan=#gion=* a

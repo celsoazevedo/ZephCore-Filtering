@@ -166,6 +166,26 @@
       "id": "FILT-PATTERN-033",
       "name": "aborted and err are written on every call; err is bounded by err_sz",
       "source": "zephcore/filter/tests/unit/pattern_limits_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-034",
+      "name": "A class that is cut short or overflows the class buffer is refused",
+      "source": "zephcore/filter/tests/unit/pattern_cov_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-035",
+      "name": "Escapes d, D, w, W, s and S inside a class, and each escaped letter itself",
+      "source": "zephcore/filter/tests/unit/pattern_cov_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-036",
+      "name": "'.' matches neither CR nor LF; '$' before more pattern matches nothing",
+      "source": "zephcore/filter/tests/unit/pattern_cov_tests.cpp"
+    },
+    {
+      "id": "FILT-PATTERN-037",
+      "name": "The step budget can run out on entry to a '+': an aborted non-match",
+      "source": "zephcore/filter/tests/unit/pattern_cov_tests.cpp"
     }
   ]
 }

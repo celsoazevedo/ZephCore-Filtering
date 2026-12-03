@@ -1,0 +1,10 @@
+cfg putü0701eboot
+cli 
+dump
+flush
+cfg put 0701012100000001011000000000000000000000000000000000d9
+reboot
+cli 
+dump
+flush
+cfg p0000

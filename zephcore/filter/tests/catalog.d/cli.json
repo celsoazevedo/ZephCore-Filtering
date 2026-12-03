@@ -331,6 +331,21 @@
       "id": "FILT-CLI-121",
       "name": "On a fresh node filter on is an edit and filter off is not; after filter on it saves the reference's first-boot file",
       "source": "zephcore/filter/tests/unit/cli_default_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-122",
+      "name": "Keys, chanhash= and path= refuse non-hex bytes on either nibble; intervals need both ends",
+      "source": "zephcore/filter/tests/unit/cli_cov_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-123",
+      "name": "An snr=, path= or region= field past the reply's end cuts the body there",
+      "source": "zephcore/filter/tests/unit/cli_cov_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-124",
+      "name": "A body that fills the reply leaves no room for get's counters; a chan= field cut at its closing quote",
+      "source": "zephcore/filter/tests/unit/cli_cov_tests.cpp"
     }
   ]
 }

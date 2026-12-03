@@ -1,0 +1,171 @@
+cli on
+rx hex=15001147019d386f021e8c2157002b6ac3b761c08ca10f37a224f5064d772354633c4c1f22 snr=0 region=* air=0 stock=1
+cli add sender=^Alice$
+rx hex=150011291a9d386f021e8c2157002b6ac3b761c08c5137e5c307f366ad713e36f60ca29221 snr=0 region=* air=0 stock=1
+rx hex=150011c53ff09f0df42461f4844923011bec1286b50b0aeaa0b545629a2c2ae32c79ffa00b sn113d976f986875181d07de01b4aaa29dd0a7ee snr=0 region=* air=0 stock=1
+rx hex=150011d06724f48a18b4ff8a91b213986289ac4abf snr=0 region=* air=0 stock=1
+rx hex=150011330ca042eaa17dd7fe75a3408fca1114895b snr=0 region=* air=0 stock=1
+rx hex=150011e127b02aaf44394fe3388b7cb7ded962064686d051df8b9dda52406eb1cb03c51ab7 snr=0 region=* air=0 stock=1
+rx hex=150011cc7205f3376ce17e7a42e5c44415395c7dc8 snr=0 region=* air=5 stock=1
+cli stats
+cli clear
+cli add text=a*a*a*a*a*a*b
+cli add type=txt action=forward
+rx hex=1500117b5cd1350e4a7114dfccli on
+region TestNorth
+r[gion TestSouth
+region TestNorthEast
+cli add type=advert
+cli add type=txt
+cli add type=data
+cli adcli add region=TestSouth,unscoped
+cli add region=unscoped
+cli add region=Nowhere
+cli add region=
+cli add region=#TestNorth
+cli add region=TestNorth,,TestSouth
+cli list
+cli clear
+cli add sender=^Alice$
+cli add sender=Alice,Bob
+cli ãadd text="^RX in place"
+cli add text=^ID:\\s*=\\d\\d\\d$
+cli add sender=^Alice$|^Bob$
+cli add text=^PING$|^PONG$
+cli add sender=a|
+cli add sender=|a
+cli add sender=a||b
+cli add text=a|b|ccli chan add #foo
+dump
+dump
+rx hex=2244eeeeeeee30313031de4f7f614121bc6803d12d2953d9ee9e48a9d7dd12d2953d9ee9e48a9d7d075a2ab5cf97e538e9d7830fcc352b snr=75 region=* air=2500 stock=1
+cli add snr=(-nan,1)
+dump
+cli clear
+dump
+cfg get
+cli get 0
+rx hex=21051030f737f6 snr=70 region=* air=1012378206 stock=1
+flush
+cli add throttle=31072 hsize=2,3 text=\\[[^\\]30a1a1eef0ee30a1ee4d40abc7ae331c21616bock=1
+cli stats
+cli clear
+cli addratelimit advert 0
+flush
+cli enable 0
+flush
+cli get 0
+loop
+cli ratelimit advert 5
+cli off
+cli on
+rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000000000000000000000000000000000000000sender000000000dregion #
+rx hex=032a4172a704d282bf1047ee list 2 2
+cli stats
+cli add text=p00p00p00p0="^RX in place"
+cli add text=^ID:\\s*=\\d\\d\\d$
+cli add sender=^Alice$|^Bob$
+cli add text=^PING$|^PONG$
+cli add sender=a|
+cli add sender=|a
+cli add sender=a||b
+cli add text=a|b|ccli chan add #foo
+dump
+dump
+rx hex=2244eeeeeeee30313031de4f7f614121bc6803d12d2953d9ee9e48a9d7dd12d2953d9ee9e48a9d7d075a2ab5cf97e538e9d7830fcc352b snr=75 region=* air=2500 stock=1
+cli add snr=(-nan,1)
+dump
+cli clear
+dump
+cfg get
+cli get 0
+rx hex=21051030f737f6 snr=70 region=* air=1012378206 stock=1
+flush
+cli add throttle=31072 hsize=2,3 text=\\[[^\\]30a1a1eef0ee30a1ee4d40abc7ae331c21616bock=1
+cli stats
+cli clear
+cli addratelimit advert 0
+flush
+cli enable 0
+flush
+cli get 0
+loop
+cli ratelimit advert 5
+cli off
+cli on
+rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000000000000000000000000000000000000000sender000000000dregion #
+rx hex=032a4172a704d282bf1047ee list 2 2
+cli stats
+cli add text=p00p00p00p00p00p00
+cli add text=p01p01p01p01p01p01
+cli ad=15xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxst
+cli list
+cli stats
+cli ratelimit
+cli off
+cli 
+cli off
+cli on
+cli on now
+cli off x
+cli bogus
+cli ON
+cli status
+cli    
+cli add text="unbalanced
+cli add xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxfs put /lfs/repeater/filter 07ff0101100000000000000000000000000000004030
+reboot
+cli
+cli list
+flush
+fs ls
+du0000000000000000000ype=advert hops=85
+cli add type=advert hopath=^
+cli add path=A1>
+cli add hsize=1
+cli add hwize=1,2
+cli add hsicezl4
+=i add hsize=5
+cli add hsize=2x
+cli add chanhash=7A
+cli add chanhash=7a
+cli add chanhash=n=TestNorth,,TestSouth
+cli list
+cli clear
+cli add sender=^Alice$
+cli add sender=Alice,Bob
+cli add text="^RX in place"
+cli add text=^ID:\\S*\\d\\d\\d$
+cli add sender=^Alice$|^Bob$
+cli add text=^PING$|^PONG$
+cli add sender=a|
+cli add sender=|a
+cli add sender=a||b
+cli add text=a|b|c|d|beaf6e87d0e3620f48ef079744355a2a2302332a351fd0c0e8ef079744355a2a2302332a351fd0c0e8ef079744355a2a2302332a351fd0c0ef03e49297a96f0038cd7f734714e13f1 snr=0 region=* air=0 stock=1
+cli 
+cli stats
+cr=^$
+r0011636ee938fc13968c1d4ÿÿþÿ‹@l`4075f3ddbbbde57d433c6b350903e6ce00f972416 snr=0 region=* air=0 stock=1
+rx hex=150011d65f57a56c95e4585c97146ed35100d98b6c snr=0 region=* air=0 stock=1
+rx hex=1500119a3dd044fc9053f5b7ca7366ac73eb28dc83 snr=0 region=* air=0 stock=1
+rx hex=15001198a90fedfa16424954d96e77240df9dbedf7 snr=0 region=* air=0 stock=1
+rx he|f|g|h|i
+cli add text=a|b|c|dpe=advert hops=28
+cli add type=advert hops=29
+cli addpat1h=A
+cli add path=^
+cli add p add type=advert hops=19
+cli add type=advert hops=20
+cli add type=advert hops=21
+cli add type=advert hops=22
+cli add type=advert hopc|dpe=advert hops=28
+cli add type=advert hops=29
+cli addpat1h=A
+cli add path=^
+cli add p add type=advert hops=19
+cli add type=advert hops=20
+cli add type=advert hops=21
+cli add type=advert hops=22
+cli add type=advert hopath=^
+cli add path=A1>
+clex=1i5

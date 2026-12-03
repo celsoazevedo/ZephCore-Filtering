@@ -1,0 +1,32 @@
+cli on
+region TestNorth
+regtion=forward
+cli add sender=^Alice$ text=^hi$
+cli add sender=^$
+rxcli on
+rx hex=1dc8301010bdeea30d30ee79gion=* air=0 stock=1
+cli stats
+cli clear
+cliad d text="^RX in place"
+cli add text=^ID:\\w*\\d\\d\\d$
+cli add sender=^Bot[0-9]+$ action=forward
+cli add sender=^Alice$|^1c s\d\\d$
+cli add sender=^Bo0t[-9]+$ action=forward
+cli add sender=^Alice$|^Bob$
+cli add sender=^........$
+rx hex=150011636ee938fc13968c1d4type=txt248a8ee64075f3ddbbbde57d433c6b350903e6ce00f972416 snr=0 region=* air=0 stock=1
+rx hex=150011d65f57a56c95e4585c97146ed35100d98b6c snr=0 region=* air=0 stock=1
+rx h stock=1
+cli stats
+cli clear
+cli add teender=^$
+rxcli on
+rx hex=1dc8301010bdeea30d30ee79gion=* air=0 stock=1
+cli stats
+cli clear
+cliad d text="^RX in place"
+cli add text=^ID:\\w*\\d\\d\\d$
+cli add sender=^Bot[0-9]+$ action=forward
+cli add sender=^Alob$
+cli add sender=^........$
+rx hex=150011636ee938fc13968c1d4type=000000000000000000000000

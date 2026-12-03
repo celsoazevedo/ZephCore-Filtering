@@ -1,0 +1,100 @@
+cli ad
+cli chan add #test
+cli chan add #test
+cli chan add priv 00112233445566778899aabbccddeeff
+cli chan add k32 aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899
+cli chan add k32b AABBCCDDEEFF00112233445566778899AABBCCDDEEFF00112233445566778899
+cli chan add #x
+cli chan add #
+cli chan add bad
+cli chan ad8e095171f1aaef4b775e4c2e65f64d3f96671a0a98 snr=0 region=* air=0 stock=1
+cli chan add alias 00112233445566778899aabbccddeeff
+rx hex=1500a8de90fbe434i chan del col3
+rx hex=150011a45a25722d2Μ˚df09ff07a2aba70be3b4ca8bd2f2c61cac8f8af6c4d0af618d178 snr=0 region=* air=0 stock=1
+cli clear
+cli add chan=#test,priv
+cli add chan=col1
+cli list
+cli chan del #test
+cli list
+cli chan del priv
+cli chan del alias
+cli list
+rx hex=1500a888defe0cdeaa352f27861cb6f1f8cd95cf99bbb8e7f8b91d679aed41a51f89143153 snr=0 region=* air=0 stock=1
+cli chan del col1
+cli get 1
+rx hex=15001125577a88e6c04ddf70a2565696f8ae028b597bd90296e8bb9c1f40b1035af29290eb snr=0 region=* air=0 stock=1
+dump
+cli chan add #c00
+cli chan add #c01
+cli chan add #c02
+cli chan add #c03
+cli chan add #c04
+cli chan add #c05
+cli chan add #c06
+cli chan add #c07
+cli chan add #c08
+cli chan add #c09
+cli chan add #c10
+cli chan add #c11
+cli chan add #c12
+cli chan add #c13
+cli chan add #c14
+cli chan add #c15
+cli chan add #c16
+cli chan add #c1text= chan add #c18
+cli chan add #c19
+cli chan add #c20
+cli chan add #c21
+cli chan add #c22
+cli chan add #c23
+cli chan add #c24
+cli chan add #c25
+cli chan add #c26
+cli chan ad899aabbccddeeff
+cli chan add k32 aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899
+cli chan add k32b AABBCCDDEEFF00112233445566778899AABBCCDDEEFF00112233445566778899
+cli chan add #x
+cli chan add #
+cli chan add bad
+cli chan add short 0011
+cli chan add a,b 00112233445566778899aabbccddeeff
+cli chan add x=y 0011223344cli on
+cli add type=txt,data,req,:esponse,cli add route=flood hops=[1,30] len=(4,180) snr=[-20.25,9.75] path=^81B2>C3D4 hsize=1,2 chanhash=7A prob=55 throttle=600
+cli add chan=Public sender="^SpamBot$|^Bot[0-9]+$" text="^BEACON|^RX 5566778899aabbccddeeff
+cli chan add "two words" 00112233445566778899aabbccddeeff
+cli chan add nnnnnnnnnnnnnnnn 00112233445566778899aabbccddeeff
+cli chan add nnnnnnnnnnnnnnn 00112233445566778899aabbccddeeff
+cli chan add #h #other
+cli chan add #y zz
+cli chan add
+cli chan del
+cli chan del nosuch
+cli chan bogus
+cli chan lit sx
+cli chan list 99
+cli chan list
+cli chan
+cli add chan=k32
+rx hex=150013718a5c8fc30a1685f8c0dc12dd8e095171f1aaef4b775e4c2e65f64d3f96671a0a98 snr=0 region=* air=0 stock=1
+cli cli on
+rx hex=1901a111d0f64e67be475a9c00e69cf288a9563d29ad21ae11f7d5fchan add alias 00112233445566778899aabbccddeeff
+rx hex=1500a8de90fbe434i chan del col3
+rx hex=150011a45a25722d28c4edf09ff07a2aba70be3b4ca8bd2f2c61cac8f8af6c4d0af618d178 snr=0 region=* air=0 stock=1
+cli clear
+cli add chan=#test,priv
+cli add chan/col1
+cli list
+cli chan del #test81315b0993bcf3c074bf6345e8efc67000ee54d85e904ef38ffe14e04b4550c2f3f543af03a3955319e38ff3dd01ba0fa3b82f6c2bfd9c22fdb52b51c6e397d7f384f2ea062dbaeb9f5e6 snr=7in place|ID:" region=unscoped
+cli list
+cli get 0
+cli ge7 region=none air=0 stock=1
+rx hex=12043030ef10f6d9906ddc6d409ede04d1f3
+cli list
+cli chan del priv
+cli chan del alias
+cli list
+rx hex=1500a888t 1
+cli add type=advert hops=0 len=[0,*] action=forward
+cli add type=advert hops=1 len=[10,*] acdefe0cdeaa352f27861cb6f1f8ction=forward
+clid95cf9 add type=advert hops=2 len=[20,*9bb]b

@@ -1,0 +1,53 @@
+	on
+add region=R-1 len=2
+ratelimit advert 1
+add len=150 throttle=2 text=^12\.5$ hsize=4,3
+del 1
+add snr==\[[^\]]*\] action=logonly
+move 0 1
+chan add #foo
+del 1
+del 0
+ratelimit
+get 0
+add len=[*,96] text="^RX OKððððð$»
+get 00
+add route=Flood text=[ab]*[ab]*[ab]*c
+list
+ratelimit advert 104
+on
+del 0
+get 0
+ratelimit advert 55
+add " sender=[^0-9]+$ action=DROP len=90
+list
+chan list
+on
+ratelimit bogus
+ratelimit advert 5
+del 0
+add throttle=+36 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxdatxxxxxxxxxxxxxxxxxxxxxxx=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxratelimit advert 5
+del 0
+add throttle=+36 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxdatxxxxxxxxxxxxxxxxxxxxxxx=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxtext=^ID:\s*\d\d\d$
+add sender=^Alice$|^Bob$
+add text=^PING$|^PONG$
+add sender=a|
+add sender=|a
+add senddiyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+add sender=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+add prob=50
+add prob=100
+add prob=0
+add prob=101
+add prob=+5
+add throttle=60
+add throttle=0
+add throttle=65535
+add throttle=65536
+add action=forward
+add action=drop
+adxxxxxxxxxxxxxxxxxxxxxx
+chan add k32 2eea03b32c216b48c8977f22dd93c5e5
+chan add 5 51e8715f7c7eb681cfc91c9f74acfb3f
+chan add admin 62#test4c7a75f5c70cfd3131cf1997e
+move 0 0

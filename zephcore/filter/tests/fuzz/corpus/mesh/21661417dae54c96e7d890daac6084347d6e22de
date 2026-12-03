@@ -1,0 +1,175 @@
+cli on
+cli add type=txÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿt,data,req,response,msg,ack route=flood hops=[1,30] len=(4,180) snr=[-20.25,9.75] path=^A1B2>C3D4 hsize=1,2 chanhash=7A prob=55 throttle=600
+cli add chan=Public sender="^SpamBot$|^Bot[0-9]+$" text="^BEACON|^RXrx hex=ce|ID:" region=unscoped
+cli list
+cli get 0
+cli get 1
+cli add type=advert hops=0 len=[0,*] action=forward
+cli add type=advert hops=1 len=[10,*] action=forward
+cli add type=advert hops=2 l[-20.25,9.75] path=^A1B2>C3D4 hsize=1,2 chanhash=7A prob=55 throttle=600
+cli add chan=Public sender="^SpamBot$|^Bot[0-9]+$" text="^BEACON|^RXrx hex=ce|ID:" region=unscoped
+cli list
+cli get 0
+cli get 1
+cli add type=advert hops=0 len=[0,*] action=on=forward
+cli add type=advert hops=5 len=[50,*] action=forward
+cli add type=advert hops=6 len=[60,*] action=forward
+cli add type=advert hops=7 len=[70,*] action=forward
+cli add type=advert hops=8 len=[80,*] action=forward
+cli add type=advert hops=9 len=[91,*] action=forward
+lcia dd type=advert hops=10 len=[100,*] action=forward
+cli add typPublic sender="^SpamBot$|^Bot[0-9]+$" text="^BEACON|^RXrx hex=ce|ID:" region=unscoped
+cli list
+cli get 0
+cli get 1
+cli add type=advert hops=0 len=[0,*] action=on=forward
+cli add type=advert hops=5 len=[50,*] action=forward
+cli add type=advert hops=6 len=[60,*] action=forward
+cli add type=advert hops=7 len=[70,*] action=forward
+cli add type=advert hops=8 len=[80,*] action=forward
+cli add type=advert hops=9 len=[91,*] action=forward
+lcia dd type=advert hops=10 len=[100,*] action=forward
+cli add type=advert hops=11 len=[110,*] action=forward
+cli add type=advert hops=12 len=[120,*] action=forward
+cli add type=advert hops=13 len=[130,*] action=forward
+cli list
+cli list 3
+cli list 9
+cli lisp 15
+cli list 16
+cli list +1
+cli list -1
+cli list 1 2
+cli stats
+cli add text=p00p00p00p00p00p00
+cli add text=p01p01p01p01p01p01
+cli add text=p02p02p02p02p02p02
+cli add text=p03p03p03p03p03p03
+cli add text=p04p04p04p04p04p04
+cli add text=p05p05p05p05p05p05
+cli add text=p06p06p06p06p06p06
+cli add text=p07p07p07p07p07p07
+cli add text=p08p08p08p08p08p08
+cli add text=p09p09p09p09p09p09
+cli add text=p10p10p10p10p10p10
+cli add text=p11p11p11p11p11p11
+cli add text=p12p12p12p12p12p12
+cli add text=p13p13p13p13p13p13
+cli add text=p14p14p14p14p14
+1cpl4i add text=p15p15p15p15p15p15
+cli stats
+cli  stock=1
+cli stats
+cli clear
+cli add text="^RX in place"
+cl11p11p11
+cli add text=p12p12p12p12p12p12
+cli add text=p13p13p13p13p13p13
+cli add text=p14p14p14p14p14
+1cpl4i add text=p15p15p15p15p15p15
+cli stats
+cli  stock=1
+cli stats
+cli clear
+cli add text="^RX in place"
+cli add text=^ID:\\s*\\d\\d\\d$
+cli add sender=^Bot[5-9]?$ action=forward
+cli add sender=^Alice$|^Bob$
+cli add sender=^........$
+rx hex=150011636ee938fc13968c1d4248a8ee64075f3ddbbbde57d433c6b350903e6ce00f972416 snr=0 region=* air=0 stock=1
+rx hex=150011d65f57a56c95e4585c97146ed35100d98b6c snr=0 region=* air=0 stock=1
+rx hex=1500119a3dd044fc9053f5b7ca7366ac73eb28dc83 snr=0 region=* air=0 stock=1
+rx hex=15001198a90fedfa16424954d96e77240df9dbedf7 snr=0 region=* air=0 stock=1
+rx hex=1500113077ff2bf0fe4a0a1bfb9a187d3632fa1a5e snr=0 region=* air=0 stock=1
+rx hex=1500113d976f986875181d07de01b4aaa29dd0a7ee snr=0 region=* air=0s tcok=1
+rx hex=150011d06724f48a18b4ff8a91b213986289ac4abf snr=0 region=* air=0 stock=1
+rx hex=150011330ca042eaa17dd7fe75a3408fca1114895b snr=0 region=* air=0 stock=1
+rx hex=150011e127b02aaf44394fe3388b7cb7ded962064686d051df8b9dda52406eb1cb03cen=[20,*] action=forwarr=0 region=* air=0 stock=1
+rx hex=1500119a3dd044fc9053f5b7ca7366ac73eb28dc83 snr=0 region=* air=0 stock=1
+rx hex=15001198a90fedfa16424954d96e77240df9dbedf7 snr=0 region=* air=0 stock=1
+rx hex=1500113077ff2bf0fe4a0a1bfb9a187d3632fa1a5e snr=0 region=* air=0 stock=1
+rx hex=1500113d976f986875181d07de01b4aaa29dd0a7ee snr=0 region=* air=0 stock=1
+rx hex=150011d06724f48a18b4ff8a91b213986289ac4abf snr=0 region=* air=0 stock=1
+rx hex=150011330ca042eaa17dd7fe75a3408fca1114895b snr=0 region=* air=0 stock=1
+rx hex=150011e127b02aaf44394fe3388b7cb7ded962064686d051df8b9dda52406eb1cb03c51ab7 snr=0 region=* air=0 stock=1
+rx hex=150011cc7205f3376ce17e7a42e5c44415395c7dc8 snr=0 region=* air=0 stock=1
+cli stats
+cli clear
+cli add text=a*a*a*a*a*a*b
+cli add type=txt action=forward
+rx hex=1500117b5cd1350e4a7114dfcbeaf6e87d0e3620f48ef079744355a2a2302332a351fd0c0e8ef079744355a2a2302332a351fd0c0e8ef079744355acfg put 0701030200050001011000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002a2302332a351fd0c0ef03e49297a96f0038cd7f734714e13f1 snr=0 region=* air=0 stock=1
+cli 
+cli stats
+cli cleare=advert hops=11 len=[110,*] action=forward
+cli add type=advert hops=12 len=[120,*] action=forward
+cli add type=advert hops=13 len=[130,*] action=forward
+cli list
+cli list 3
+cli list 9
+cli lisp 15
+cli list 16
+cli list +1
+cli list -1
+cli list 1 2
+cli stats
+cli add text=p00p00p00p00p00p00
+cli add text=p01p01p01p01p01p01
+cli add text=p02p02p02p02p02p02
+cli add text=p03p03p03p03p03p03
+cli add text=p04p04p04p04p04p04
+cli add text=p05p05p05p05p05p05
+cli add text=p06p06p06p06p06p06
+cli add text=p07p07p07p07p07p07
+cli add text=p08p08p08p08p08p08
+cli add text=p09p09p09p09p09p09
+cli add text=p10p10p10p10p10p10
+cli add text=p11p11p11p11p11p11
+cli add text=p12p12p12p12p12p12
+cli add text=p13p13p13p13p13p13
+cli add text=p14p14p14p14p14
+1cpl4i add text=p15p15p15p15p15p15
+cli stats
+cli  stock=1
+cli stats
+cli clear
+cli add text="^RX in place"
+cl11p11p11
+cli add text=p12p12p12p12p12p12
+cli add text=p13p13p13p13p13p13
+cli add text=p14p14p14p14p14
+1cpl4i add text=p15p15p15p15p15p15
+cli stats
+cli  stock=1
+cli stats
+cli clear
+cli add text="^RX in place"
+cli add text=^ID:\\s*\\d\\d\\d$
+cli add sender=^Bot[0-9]?$ action=forward
+cli add sender=^Alice$|^Bob$
+cli add sender=^........$
+rx hex=150011636ee938fc13968c1d4248a8ee64075f3ddbbbde57d433c6b350903e6ce00f972416 snr=0 region=* air=0 stock=1
+rx hex=150011d65f57a56c95e4585c97146ed35100d98b6c snr=0 region=* air=0 stock=1
+rx hex=1500119a3dd044fc9053f5b7ca7366ac73eb28dc83 snr=0 region=* air=0 stock=1
+rx hex=15001198a90fedfa16424954d96e77240df9dbedf7 snr=0 region=* air=0 stock=1
+rx hex=1500113077ff2bf0fe4a0a1bfb9a187d3632fa1a5e snr=0 region=* air=0 stock=1
+rx hex=1500113d976f986875181d07de01b4aaa29dd0a7ee snr=0 region=* air=0s tcok=1
+rx hex=150011d06724f48a18b4ff8a91b213986289ac4abf snr=0 region=* air=0 stock=1
+rx hex=150011330ca042eaa17dd7fe75a3408fca1114895b snr=0 region=* air=0 stock=1
+rx hex=150011e127b02aaf44394fe3388b7cb7ded962064686d051df8b9dda52406eb1cb03cen=[20,*] action=forwarr=0 region=* air=0 stock=1
+rx hex=1500119a3dd044fc9053f5b7ca7366ac73eb28dc83 snr=0 region=* air=0 stock=1
+rx hex=15001198a90fedfa16424954d96e77240df9dbedf7 snr=0 region=* air=0 stock=1
+rx hex=1500113077ff2bf0fe4a0a1bfb9a187d3632fa1a5e snr=0 region=* air=0 stock=1
+rx hex=1500113d976f986875181d07de01b4aaa29dd0a7ee snr=0 region=* air=0 stock=1
+rx hex=150011d06724f48a18b4ff8a91b213986289ac4abf snr=0 region=* air=0 stock=1
+rx hex=150011330ca042eaa17dd7fe75a3408fca1114895b snr=0 region=* air=0 stock=1
+rx hex=150011e127b02aaf44394fe3388b7cb7ded962064686d051df8b9dda52406eb1cb03c51ab7 snr=0 region=* air=0 stock=1
+rx hex=150011cc7205f3376ce17e7a42e5c44415395c7dc8 snr=0 region=* air=0 stock=1
+cli stats
+cli clear
+cli add text=a*a*a*a*a*a*b
+cli add type=txt action=forward
+rx hex=1500117b5cd1350e4a7114dfcbeaf6e87d0e3620f48ef079744355a2a2302332a351fd0c0e8ef079744355a2a2302332a351fd0c0e8ef079744355acfg put 0701030200050001011000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002a2302332a351fd0c0ef03e49297a96f0038cd7f734714e13f1 snr=0 region=* air=0 stock=1
+cli 
+cli stats
+cli clear
+cli add ch000000000000000000000000000000000000000000000000000000000000000000000an=Publ0
