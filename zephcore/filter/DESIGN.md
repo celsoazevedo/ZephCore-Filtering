@@ -1,6 +1,6 @@
 # Packet filter: design
 
-Repeater packet filter for ZephCore: relay rules, a keyed channel store and a per-origin advert rate limiter,
+Repeater packet filter for ZephCore: relay rules, a keyed channel store, and a per-origin advert rate limiter,
 configured at runtime with `filter ...` CLI commands.
 
 It is a native rewrite of the filter in [jhuebert/MeshCore](https://github.com/jhuebert/MeshCore), branch
@@ -10,15 +10,15 @@ It is a native rewrite of the filter in [jhuebert/MeshCore](https://github.com/j
 ## 1. Principles
 
 1. **Same behaviour as the reference wherever a user or a test can observe it.** CLI syntax, every reply text,
-   every verdict, counters, limits and the persisted bytes match the reference at the pinned commit. A rule set
+   every verdict, counters, limits, and the persisted bytes match the reference at the pinned commit. A rule set
    that works on jhuebert's firmware works here unchanged.
-2. **ZephCore's structure everywhere else.** Tabs, ZephCore naming, Kconfig, Zephyr storage, the event loop's
-   deadlines. No Arduino idioms (`millis()`, `FILESYSTEM`, `ltoa`).
+2. **ZephCore's structure everywhere else.** Tabs, ZephCore naming, Kconfig, Zephyr storage, and the event
+   loop's deadlines. No Arduino idioms (`millis()`, `FILESYSTEM`, `ltoa`).
 3. **Contained.** Everything lives in `zephcore/filter/`. Outside it there are only the hook lines listed in §4.
 4. **Inert when left out.** With `CONFIG_ZEPHCORE_PACKET_FILTER=n` the build is the upstream build apart from
    the version string: every hook is inside `#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)`.
 5. **ZephCore invariants hold** (`AGENTS.md`): no heap, main thread only, no polling, bounded work per packet,
-   no retries or read-back checks added to make a symptom go away.
+   and no retries or read-back checks added to make a symptom go away.
 6. **Off until an operator switches it on.** A node with no loadable filter configuration starts with the
    filter off, unlike the reference, and `filter on` is saved like any other setting
    ([PARITY.md](PARITY.md) #13).
@@ -53,7 +53,7 @@ zephcore/filter/
 | `FilterPattern` | TinyRegex | `|` alternation, validation at `filter add` time, step budget; a budget abort is a non-match and is counted |
 | `FilterCodec` | `FilterRule.h` | Explicit field-by-field little-endian encode/decode at pinned offsets. Never `memcpy` of a struct. |
 | `AdvertLimiter` | `mesh::Packet` | RAM only; a window starts when the repeater decides to relay an advert, not when it is seen |
-| `PacketFilter` | all of the above, `mesh::Packet`, `mesh::GroupChannel`, `mesh::Utils` | Pure logic. No Zephyr headers, no clock, no filesystem: time, airtime, region and I/O are passed in. |
+| `PacketFilter` | all of the above, `mesh::Packet`, `mesh::GroupChannel`, `mesh::Utils` | Pure logic. No Zephyr headers, no clock, no filesystem: time, airtime, region, and I/O are passed in. |
 | `FilterCli` | `PacketFilter`, `FilterPattern` | A reply is at most 157 bytes including the NUL, the reference's limit; `RepeaterFilter.cpp` asserts at build time that the repeater's smallest reply buffer holds that. Region names resolve through a narrow interface. |
 | `FilterFile`, `RepeaterFilter` | Zephyr, `RepeaterMesh` | The only files that include Zephyr or role headers. Not built for host tests. |
 
@@ -63,25 +63,33 @@ Decisions that shape the code:
   The reference folds a 32-bit `millis()` into 64 bits and needs its loop to notice the wrap; a 64-bit clock
   removes that.
 - **Region.** The engine receives the arrival region as a name: `NULL` (direct route or unknown transport code),
-  `"unscoped"` (the wildcard) or the region's canonical name. It never sees `RegionMap`.
+  `"unscoped"` (the wildcard), or the region's canonical name. It never sees `RegionMap`.
 - **Persisted format.** Byte-identical to the reference's version 7 file (5-byte header, 2-byte advert window,
-  190-byte rule records each closed by a CRC-16/CCITT-FALSE, 50-byte channel records). Reasons: the reference's
-  byte fixtures port directly, the two implementations can be compared on saved bytes, and the `prob=` roll is
-  salted with an FNV-1a digest of the record bytes, so matching bytes is what makes `prob=` decide the same
-  packets as the reference. The digest is computed when a rule is created, edited or loaded and cached in RAM.
-  Versions below 7 never existed on ZephCore and are not read; an unknown version loads as defaults.
-- **Saving.** One file, `<repeater base>/filter`, written with ZephCore's atomic replace
-  (`zephcore_fs_atomic_write`: temp file, sync, rename; ADR 0008). The reference's scratch file, read-back and
+  190-byte rule records each closed by a CRC-16/CCITT-FALSE, and 50-byte channel records). Reasons: the
+  reference's byte fixtures port directly, the two implementations can be compared on saved bytes, and the
+  `prob=` roll is salted with an FNV-1a digest of the record bytes, so matching bytes is what makes `prob=`
+  decide the same packets as the reference. The digest is computed when a rule is created, edited, or loaded,
+  and is cached in RAM. Versions below 7 never existed on ZephCore and are not read; an unknown version loads
+  as defaults.
+- **Saving.** One file, `<repeater base>/filter_cfg`, written with ZephCore's atomic replace
+  (`zephcore_fs_atomic_write`: temp file, sync, rename; ADR 0008). The reference's scratch file, read-back, and
   backup copy exist for Arduino filesystems without an atomic rename and are not ported. A save is attempted
   once, about 3 s after the last edit; if it fails the config stays dirty until the next edit (the failure is
   logged only in a build with logging on, which release builds are not).
   `erase` cancels a pending save, so the erased config is not written back before the reboot. (Without the
   cancel the rules would return only if something else also wrote repeater data in the 2 s before the reboot;
   otherwise the next boot finds no repeater data and formats again.)
-- **Default state.** `resetEmpty()` leaves the filter off, so first boot, `erase`, a damaged header and an
+- **Default state.** `resetEmpty()` leaves the filter off, so first boot, `erase`, a damaged header, and an
   unknown version all start off, and the first-boot save writes that; a file that loads keeps the on/off flag
-  in its header. While off, the filter offers no channel keys and evaluates, counts and remembers nothing
+  in its header. While off, the filter offers no channel keys and evaluates, counts, or remembers nothing
   ([PARITY.md](PARITY.md) #13).
+- **Migration.** Up to `1.18.2-zephcore-f2` the file was `<repeater base>/filter`, which ZephCore 1.18.3's
+  `FwdFilter` now uses. At boot, before the console runs, a node with no `filter_cfg` whose old file starts with
+  our version byte (`0x07`) loads it and writes `filter_cfg` at once. The old file is left for downgrades. An old
+  file that is upstream's or unrecognized means a fresh node; an unreadable one, or a read error part-way
+  through it, means empty and off, nothing written, retried at the next boot. A failed write of `filter_cfg`
+  leaves the state edited, so the deferred save tries once more. `tests/device/nativesim/upgrade.py` proves it
+  on firmware.
 - **Wake-up.** The save deadline is folded into `RepeaterMesh::msUntilNextMaintenance()`, like the deferred ACL
   write. Nothing polls.
 - **Content rules.** `chan=`, `sender=` and `text=` need a decrypted group payload. `RepeaterMesh` offers the
@@ -89,7 +97,7 @@ Decisions that shape the code:
   the whole rule list once and stashes the verdict, and `allowPacketForward` consumes it. The stash is cleared
   before each received packet.
 - **Memory.** All state is inside the `PacketFilter` object, sized by Kconfig. Defaults: 32 rules, 32 channels,
-  512 advert origins (about 13 KB); 8 / 8 / 64 on a SoC with 64 KB of RAM or less (about 3 KB).
+  and 512 advert origins (about 13 KB); 8 / 8 / 64 on a SoC with 64 KB of RAM or less (about 3 KB).
 
 ## 4. Hook surface
 
@@ -101,39 +109,40 @@ Kconfig and CMake entries are single lines, and the rest are whole files of this
 |---|---|
 | `zephcore/Kconfig` | `rsource "filter/Kconfig"` |
 | `zephcore/CMakeLists.txt` | `add_subdirectory(filter)`; the fork's suffix on `ZEPHCORE_FIRMWARE_VERSION` |
-| `zephcore/app/RepeaterMesh.h` | include, the `PacketFilter` member, declarations of the overrides and helpers defined in `RepeaterFilter.cpp` |
-| `zephcore/app/RepeaterMesh.cpp` | `allowPacketForward` (check first, commit last), `onRecvPacket` (verdict scope), `handleCommand` (`filter` commands), `begin` (load), `loop` (deferred save), `msUntilNextMaintenance` (save deadline), `formatFileSystem` (an erase cancels a pending save) |
+| `zephcore/app/RepeaterMesh.h` | include, the `PacketFilter` member, and declarations of the overrides and helpers defined in `RepeaterFilter.cpp`. Every name we add carries a packet-filter prefix (`_packet_filter`, `loadPacketFilter()`, ...) so it cannot clash with upstream's own `FwdFilter` names |
+| `zephcore/app/RepeaterMesh.cpp` | `allowPacketForward` (check first; commit last, after upstream's own refusals), `onRecvPacket` (verdict scope), `handleCommand` (`filter` commands, ahead of upstream's `FwdFilter` so `filter` always reaches this filter), `begin` (load, inside upstream's once-per-node block), `loop` (deferred save), `msUntilNextMaintenance` (save deadline), and `formatFileSystem` (an erase cancels a pending save) |
 | `README.md` | replaced by this fork's own README, which sends readers to upstream for everything but the filter |
 | `.github/workflows/filter-tests.yml` | a new workflow that runs the filter's host tests; upstream's workflows are not edited |
 | `.github/workflows/filter-release.yml` | a new workflow, generated from upstream's `build.yml` by `tools/release_workflow.py`: the same release pipeline, started only by hand and building repeater firmware only |
 | `releasenotes/RELEASE_NOTES_<version>.md` | one new file per fork version |
 
-No other upstream file changes. Upstream's docs, release notes, `tests/` and CI files are not edited, so that a
+No other upstream file changes. Upstream's docs, release notes, `tests/`, and CI files are not edited, so a
 rebase onto a new ZephCore release only has to re-place these hooks.
 
 ### Where this departs from `AGENTS.md`
 
-`AGENTS.md` is written for changes proposed to upstream ZephCore. This directory is carried by a fork, and the
-fork's first requirement is that a rebase onto a new upstream release stays cheap. Where the two conflict,
-containment wins, deliberately:
+`AGENTS.md` is written for changes proposed to upstream ZephCore. This directory is carried by a fork whose
+first requirement is that a rebase onto a new upstream release stays cheap. Where the two conflict, containment
+wins, deliberately:
 
 - The work follows upstream's `master` (releases), not `dev`, and upstream is merged in, not rebased onto,
   because the branch is published.
-- The tests are their own project with their own catalogs, not cases in upstream's `tests/catalog.json`, and
+- The tests are their own project with their own catalogues, not cases in upstream's `tests/catalog.json`, and
   they run from their own CI workflow.
-- The documentation is in this directory. Upstream's `docs/`, ADRs and release notes are not edited; the
+- The documentation is in this directory. Upstream's `docs/`, ADRs, and release notes are not edited; the
   top-level `README.md` is this fork's own.
 
 Everything else in `AGENTS.md` applies: root cause, no band-aids, the smallest change, capability gating, the
-comment diet and every invariant.
+comment diet, and every invariant.
 
 ## 5. Code conventions
 
 - ZephCore-owned style, as in `helpers/MeshTimeSync.*`: tabs (width 8), `/* */` comments, `#pragma once`,
-  SPDX line, `_member` names, `camelCase` methods.
-- File header: SPDX, one line on what the file is, one line naming the reference file it was ported from.
+  SPDX line, `_member` names, and `camelCase` methods.
+- File header: SPDX, one line on what the file is, and one line naming the reference file it was ported from.
 - Comments say what the code does or the invariant it keeps, in a few lines. No history, no rationale essays.
-- No heap, no `std::string`/containers, no exceptions, no recursion without a stated bound, no `float` printf.
+- No heap, no `std::string`/containers, no exceptions, no recursion without a stated bound, and no `float`
+  printf.
 - Capacities and limits come from `FilterConfig.h`; a limit that is part of the persisted format is a literal
   with a `static_assert`, not a Kconfig value.
 - Production code compiles without warnings in the firmware build, and the host-built files also with
@@ -141,7 +150,7 @@ comment diet and every invariant.
 
 ## 6. Testing
 
-Host tests are their own CMake project in `tests/`, with their own cases and catalogs. They reuse upstream's
+Host tests are their own CMake project in `tests/`, with their own cases and catalogues. They reuse upstream's
 test entry point and Zephyr stubs (`tests/unit/main.cpp`, `test.h`, `tests/support/`) without modifying them.
 `python3 zephcore/filter/tests/run.py run` builds and runs them; CI runs them on every push.
 
@@ -149,15 +158,16 @@ test entry point and Zephyr stubs (`tests/unit/main.cpp`, `test.h`, `tests/suppo
 |---|---|---|
 | Unit tests per module | `tests/unit/` | each contract, with expected values taken from the reference, not from this code |
 | Recorded sessions | `tests/differential/sessions/`, replayed by the `vectors` area | the reference's exact answers to curated command and packet sequences, replayed with no network |
-| Differential fuzzing | `tests/differential/fuzz.py`, also under `--sanitize`; in CI | random command and packet sequences fed to this code on ZephCore's mesh core and to the reference built from the pinned commit; every reply, verdict, counter and saved byte is equal or a listed difference |
+| Differential fuzzing | `tests/differential/fuzz.py`, also under `--sanitize`; in CI | random command and packet sequences fed to this code on ZephCore's mesh core and to the reference built from the pinned commit; every reply, verdict, counter, and saved byte is equal or a listed difference |
 | Damaged files | `core_persist` tests, the fuzzer | a file cut or corrupted at any byte loads to the same state as in the reference, apart from the on/off state when the header is unusable (PARITY #13) |
 | Mesh integration | `mesh_filter` tests | the real `Mesh.cpp` receive path with real crypto: decrypt, content verdict, forward decision |
 | Capacities | `run.py --capacity` | the suite at the small-RAM sizes as well as the defaults |
+| Coverage-guided fuzzing | `tests/fuzz/` | libFuzzer on the CLI, loader, packet path, patterns, and receive path, with invariant checks, under ASan and UBSan |
 | Mutation | `tests/tools/mutate.py` | how many deliberate breakages of the code the suite notices. A manual tool, not run in CI; the last full run is recorded in `tests/tools/README.md` |
 | Firmware as a Linux process | `tests/device/nativesim/` | the real repeater firmware, hooks and storage included, driven through its console with packets injected by a stand-in radio. Run by hand in the build container |
 | Device | `tests/device/check.py`, `shadow.py` | the same console checks on a real board, and an experimental comparison of live traffic with a host prediction |
 
-The host tests do not build `RepeaterFilter.cpp`, `FilterFile.cpp` or the hooks; `tests/README.md` says what
+The host tests do not build `RepeaterFilter.cpp`, `FilterFile.cpp`, or the hooks; `tests/README.md` says what
 stands in for them and where that copy differs. Only the last two rows execute that code.
 
 ## 7. Maintenance
@@ -183,7 +193,7 @@ an entry in [CHANGELOG.md](CHANGELOG.md).
    the filter's 3 s save delay (`CommonCLI::scheduleReboot` waits 2 s). That is what keeps a save armed after an
    `erase` from landing on the freshly formatted volume. A shrunk remote reply buffer is not silent: a
    `static_assert` in `RepeaterFilter.cpp` fails the build.
-5. Run the host tests, the differential fuzzer and the native firmware check (`tests/device/nativesim/run.sh`),
+5. Run the host tests, the differential fuzzer, and the native firmware check (`tests/device/nativesim/run.sh`),
    then the device script on a board.
 6. Write the release notes and the changelog entry.
 
@@ -194,7 +204,7 @@ diverged, update `PARITY.md` and `docs/FILTER.md`, and increment the version.
 **A release.** Releases are built on GitHub by `.github/workflows/filter-release.yml`, which is upstream's
 release pipeline started by hand (`gh workflow run filter-release.yml --ref filter`, or the Actions tab), cut
 down to repeater firmware: it builds every published board in the repeater role only, names the GitHub release
-after the version string and attaches the release notes. It marks the release as a pre-release, which in upstream's pipeline also means no `firmware-dist`
-catalog branch is published. Running it again for the same version replaces that release. Upstream's own
-`build.yml` is disabled in the fork's settings so that updating `master` does not publish upstream's firmware
-from here.
+after the version string, and attaches the release notes. It marks the release as a pre-release, which in
+upstream's pipeline also means no `firmware-dist` catalogue branch is published. Running it again for the same
+version replaces that release. Upstream's own `build.yml` is disabled in the fork's settings so updating
+`master` does not publish upstream's firmware from here.

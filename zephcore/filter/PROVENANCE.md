@@ -14,8 +14,8 @@ directory re-implements them for ZephCore.
 | Reference licence | MIT, see [LICENSE-MeshCore.txt](LICENSE-MeshCore.txt) |
 
 The pinned commit is the one this port was written from and tested against. Tools read it from
-`tests/oracle/PIN`, which the differential tests build the reference from. The hash also appears, as
-provenance, in other documents and in test comments; `git grep` for it when changing the pin.
+`tests/oracle/PIN`, from which the differential tests build the reference. The hash also appears in other
+documents and in test comments; `git grep` for it when changing the pin.
 
 ## What was ported, and how
 
@@ -36,7 +36,7 @@ provenance, in other documents and in test comments; `git grep` for it when chan
 ## Not ported
 
 Everything else in the reference fork: battery gate, chat bot, fleet management, ham mode, mesh clock, MQTT
-observer, OTA, second radio, RX power saving, CLI scripts. They are out of scope for this directory.
+observer, OTA, second radio, RX power saving, and CLI scripts. They are out of scope for this directory.
 
 ## Updating the pin
 

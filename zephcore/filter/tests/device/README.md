@@ -1,8 +1,8 @@
 # Device checks for the packet filter
 
 Tools that run the real repeater firmware and drive its console: `check.py` (console replies, saving,
-capacity, factory reset, damaged files, received packets, remote admin), `shadow.py` (experimental:
-live traffic against a prediction) and `nativesim/` (the same firmware as a Linux process).
+capacity, factory reset, damaged files, received packets, and remote admin), `shadow.py` (experimental:
+live traffic against a prediction), and `nativesim/` (the same firmware as a Linux process).
 
 **What has been run so far:** everything below under "Native checks", on the native_sim build in a
 Linux container (aarch64, Docker on macOS). **Nothing here has been run on a physical board.** The
@@ -10,7 +10,7 @@ steps in "On your board" are for that, and the results it reports are the first 
 
 ## On your board
 
-You need: the board flashed with a repeater build of this tree, a USB cable, a computer with Python
+You need: the board flashed with a repeater build of this tree, a USB cable, and a computer with Python
 3.8 or newer and this repository checked out at the same commit. `pip install pyserial` is optional on
 Linux and macOS (the tool falls back to plain tty access) and required on Windows.
 
@@ -31,7 +31,7 @@ lines then appear on the console, and if `Saved filter to /lfs/repeater/filter_c
 
 ### 2. Check the starting state
 
-Open the serial console, send these three commands and close the console again:
+Open the serial console, send these three commands, and close the console again:
 
 ```text
 filter
@@ -40,8 +40,8 @@ filter chan list
 ```
 
 A fresh filter answers `off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0;
-aborted 0`, `no rules` and `0:Public:11`. On a board with 64 KB of RAM or less (the STM32WL boards, for
-example) the numbers after the slashes are `8`, `8` and `64`; that is the build's capacity, not a fault.
+aborted 0`, `no rules`, and `0:Public:11`. On a board with 64 KB of RAM or less (the STM32WL boards, for
+example) the numbers after the slashes are `8`, `8`, and `64`; that is the build's capacity, not a fault.
 
 The tool refuses to start otherwise, changes nothing, and says what differs. A board that ran
 `1.18.2-zephcore-f1` answers `on; rules 0/32; ...` although nobody typed `filter on`: f1 saved the filter
@@ -50,8 +50,9 @@ one with rules you no longer need, with `--discard-filter-config`: it then reset
 state (off, no rules, only `Public`) before the first check and leaves it so at the end. If you have rules
 you want to keep, write them down first: the tool cannot read back the keys of private channels.
 
-Also send `ver`. An image of this fork answers `1.18.2-zephcore-f2 (Build: <date>)`; plain
-`1.18.2-zephcore` is upstream ZephCore, which has no filter (`filter` then answers `Unknown command`).
+Also send `ver`. An image of this fork answers with a version ending in `-f<N>`, such as
+`1.18.3-zephcore-f1 (Build: <date>)`; one without it is upstream ZephCore, which has no filter (`filter` then
+answers `Unknown command`).
 
 ### 3. Run the console checks
 
@@ -66,9 +67,9 @@ about 15 minutes, longer on a slow USB-serial bridge. While it runs it:
   and comes back; the tool waits up to 30 s for the same port name to reappear);
 - sets the node name to `<name>-fc` and back;
 - adds temporary regions with `region put` (RAM only; removed at the end and gone after any reboot);
-- **turns relaying off** (`set repeat off`) while it replays recorded sessions, because those add
-  drop rules, `filter add` alone among them, which stops all relaying; it turns relaying back on at
-  the end. `--keep-repeating` skips those sessions instead;
+- **turns relaying off** (`set repeat off`) while it replays recorded sessions, because they add drop
+  rules, including a bare `filter add`, which drops every packet; it turns relaying back on at the end.
+  `--keep-repeating` skips those sessions instead;
 - switches the filter on for the checks that need it, adds rules and channels, and puts the filter
   back in the fresh state (off) at the end. Its capacity and timing rules all carry `hsize=4`, which
   never occurs on air, so they cannot match live traffic.
@@ -83,10 +84,10 @@ python3 zephcore/filter/tests/differential/build.py                    # 32/32/5
 python3 zephcore/filter/tests/differential/build.py --capacity small   # 8/8/64
 ```
 
-(CMake, Ninja and a C++ compiler; `check.py` finds both builds by itself.)
+(CMake, Ninja, and a C++ compiler; `check.py` finds both builds by itself.)
 
 It never sends `erase` unless you add `--allow-erase`. Do that only if you accept a factory reset of
-the whole node: new identity, default name, password and radio settings, which you then set again.
+the whole node: new identity, default name, password, and radio settings, which you then set again.
 
 **Pass:** the last line is `PASS: N passed, 0 failed, M skipped ...` and the exit status is 0.
 `SKIP` lines say what this setup cannot show (for example the damaged-file checks, which need flash
@@ -101,7 +102,7 @@ with `FAIL:`. Send back:
 3. the board, the build command, the output of `ver`, and the `filter` status line.
 
 If the tool is interrupted (Ctrl-C) or stops on an error of its own, it restores what it changed: the
-fresh filter (waiting until it is saved), relaying back on, the node name, its temporary regions removed.
+fresh filter (waiting until it is saved), relaying back on, the node name, and its temporary regions removed.
 If the board went away during that (a `reboot` the tool had typed runs 2 s later), it reconnects once and
 tries again. It then prints a warning for each thing it could not restore, and the last line starts with
 `INTERRUPTED:` (or `FAIL:`), never `PASS:`. To restore by hand: `filter clear`, `filter chan del <name>`
@@ -115,13 +116,13 @@ in the log; any other difference is a failure.
 ### 4. Things only a real radio can show
 
 Each of these is code that has run so far only on the native build (with a stand-in radio), never on
-a real SoC, radio or flash. A packet log (`boards/common/packet_logging.conf` added to the build) makes
+a real SoC, radio, or flash. A packet log (`boards/common/packet_logging.conf` added to the build) makes
 items 2 and 4 visible on the console: an `RX` line for a received packet and, if relayed, a `TX` line of
 the same `type=` and `payload_len=` shortly after. Rules count and drop only while the filter is on:
 send `filter on` before items 1 to 5 and `filter off` after them to return to the fresh state.
 
 1. **A counting rule climbs with real traffic.** Send `filter add type=advert action=forward`, wait
-   15 minutes, send `filter get 0` twice a few minutes apart. Expect `forward type=advert hits=N air=0s`
+   15 minutes, and send `filter get 0` twice a few minutes apart. Expect `forward type=advert hits=N air=0s`
    with N above 0 and growing; `filter stats` shows the same N. Remove it with `filter del 0`.
    First execution on hardware of: `RepeaterMesh::allowPacketForward` calling the filter
    (`packetFilterDrops`, `PacketFilter::checkPacket`) on the real receive path, with the real radio's
@@ -145,7 +146,7 @@ send `filter on` before items 1 to 5 and `filter off` after them to return to th
    line. Restore with `filter ratelimit advert 0`. First execution on hardware of: the per-origin window
    (`onForwardAllowed`, `AdvertLimiter`) on real adverts.
 5. **Remote admin.** From a companion app, log in to the repeater as admin and send `filter`,
-   `filter add type=advert hsize=4`, `filter list`, `filter del 0` as CLI commands. Expect the same
+   `filter add type=advert hsize=4`, `filter list`, and `filter del 0` as CLI commands. Expect the same
    replies as on serial (`OK - rule 0 added`, `0: drop type=advert hsize=4`, `OK - rule 0 deleted`), and
    `filter list` on serial showing the change. First execution over the air of: the `filter` command
    arriving through `onPeerDataRecv` with a sender timestamp, the remote reply limit, and the reply
@@ -180,10 +181,10 @@ and the log if it says `INCONSISTENT`.
 Known sources of disagreement (each is reported as undecidable where the log allows):
 
 - a packet first heard before the recording began, then heard again inside it (a duplicate the tool
-  cannot recognise);
+  cannot recognize);
 - a duplicate whose first sighting is more than about 140 receptions back (the repeater's seen table
   holds 160);
-- a TXT_MSG, REQ, RESPONSE or PATH addressed to this repeater, or an anonymous request to it: it may be
+- a TXT_MSG, REQ, RESPONSE, or PATH addressed to this repeater, or an anonymous request to it: it may be
   consumed with a key only the repeater holds;
 - the repeater's own transmissions (other than adverts) heard back from a neighbour;
 - a forged advert, when PyNaCl is not installed to check signatures;
@@ -201,11 +202,11 @@ bash zephcore/filter/tests/device/nativesim/run.sh upgrade   # only the upgrade 
 
 The upgrade step (`nativesim/upgrade.py`) boots one flash image with f1, f2, or upstream 1.18.3, then
 with this firmware, and back. It compares the console's view of the filter (status, every rule in full,
-every channel) and the saved bytes at each step: the move from `<base>/filter` to `<base>/filter_cfg`,
+and every channel) and the saved bytes at each step: the move from `<base>/filter` to `<base>/filter_cfg`,
 the old file left alone, downgrades, upstream's `idkfa` saving over the old name, upstream's own filter
 rules on a board that ran plain 1.18.3, and power cuts during the move (cuts on the wall clock, and under
 gdb at four points inside the atomic write). It needs three more builds: `up-inject` (from the unmodified
-tree below) and `old-f1`, `old-f2`. Those two need a second west workspace at their Zephyr pin, with
+tree below), `old-f1`, and `old-f2`. Those two need a second west workspace at their Zephyr pin, with
 their trees exported from the host:
 
 ```sh
@@ -219,18 +220,18 @@ Copying `zephyr/` and `modules/` from `/work/ws` into `/work/ws182` first (with 
 reverted there) saves most of the download. Without these builds the step is reported as skipped.
 
 The room-server and companion comparison needs an unmodified tree beside `zephyr/`, exported once from
-the host with full paths, so that `.gitattributes` still checks the loramac-node patches out with CRLF:
+the host with full paths, so `.gitattributes` still checks the loramac-node patches out with CRLF:
 `git archive HEAD zephcore | docker exec -i <container> sh -c 'mkdir -p /tmp/up && tar x -C /tmp/up &&
 mv /tmp/up/zephcore /work/ws/zephcore-up'`.
 
 The repeater is checked at the default capacity and, as `rep-inject-small`, at the small-RAM one (8 rules,
-8 channels, 64 advert origins, set with `-DCONFIG_ZEPHCORE_FILTER_MAX_*`), each against a `filter_native`
+8 channels, and 64 advert origins, set with `-DCONFIG_ZEPHCORE_FILTER_MAX_*`), each against a `filter_native`
 built at the same capacity.
 
 How the firmware runs without hardware:
 
 - **Radio.** The stock native build (Femtofox preset) finds no SPI or GPIO device, logs `LoRa device
-  not ready` and carries on to the CLI loop. Since 1.18.3 it then segfaults at its first transmit,
+  not ready`, and carries on to the CLI loop. Since 1.18.3 it then segfaults at its first transmit,
   about 10 s after boot, in upstream's native SX126x driver (with the filter off too), so `run.sh` skips
   the `stock-console` step when that log line appears, and says why. For packet checks the `rep-inject`
   variant replaces the radio with `lora_inject`, a test-only Zephyr LoRa device (`lora_inject/`, added
@@ -242,22 +243,22 @@ How the firmware runs without hardware:
   attaches is lost). Log records share it (`CONFIG_LOG_BACKEND_UART`) and are cut out of the stream.
   `printk_pty.conf` sends printk there too in the packet-logging variant, as on a board.
 - **Flash.** A file mapped by the flash simulator: killing the process is a power cut, restarting it a
-  power-on. `lfsimg` (built from the workspace's littlefs) reads, writes and damages files in the image
+  power-on. `lfsimg` (built from the workspace's littlefs) reads, writes, and damages files in the image
   while the process is stopped. `reboot` and `erase` end the process (the native_sim reboot stub); the
   tool starts it again on the same image.
 - **Clock.** Real time (the native build forces it); the save delay is measured both on the firmware's
   clock (its log timestamps) and on the wall clock (power cuts at chosen delays).
 
-Files: `check.py`, `shadow.py`, `devlib.py` (console, targets, filter_native), `selftest.py` (offline
-tests of the console splitter, the session prefixes and shadow.py's parser and model; and, against a
+Files: `check.py`, `shadow.py`, `devlib.py` (console, targets, and filter_native), `selftest.py` (offline
+tests of the console splitter, the session prefixes, and shadow.py's parser and model; and, against a
 simulated board with the firmware's deferred save, the fresh-state handling: for `check.py`, that preflight
 changes nothing on a board that is not fresh, resets it and waits for the save with
-`--discard-filter-config`, and that the restore after the checks, an interruption or a tool error leaves
-the filter fresh and saved, relaying on, the node name and regions as found, also when the link closes
+`--discard-filter-config`, and that the restore after the checks, an interruption, or a tool error leaves
+the filter fresh and saved, relaying on, and the node name and regions as found, also when the link closes
 during it, with an `INTERRUPTED:` summary; for `shadow.py`, that it changes nothing on a board that is not
 fresh, without filter_native, or with an unreadable public key, and that an interruption is followed by
 the restore and its save, and a second one during the restore by a warning),
 `nativesim/build.sh`, `nativesim/run.sh`, `nativesim/roles.py`, `nativesim/upgrade.py`, `nativesim/lfsimg.c`,
 `nativesim/lora_inject/`, `nativesim/inject.{conf,overlay}`, `nativesim/printk_pty.conf`,
-`nativesim/serial_harness.py` (keeps a PTY symlink pointing at the native build across reboots, so
+and `nativesim/serial_harness.py` (keeps a PTY symlink pointing at the native build across reboots, so
 `check.py --port` runs its serial-port path against it).

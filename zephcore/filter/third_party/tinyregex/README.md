@@ -27,7 +27,7 @@ which is MIT licensed: see [../../LICENSE-MeshCore.txt](../../LICENSE-MeshCore.t
 ## Kept verbatim
 
 Both files are byte-identical to the reference and keep its indentation and style. A change is made here only to
-fix a build failure or a bug, and each one is fenced with a `// ZEPHCORE-FILTER:` comment so that a diff against
+fix a build failure or a bug, and each one is fenced with a `// ZEPHCORE-FILTER:` comment so a diff against
 the reference shows nothing else. There are none at present. A new reference commit is taken by copying the two
 files again.
 

@@ -6,25 +6,25 @@ ZephCore's rewrite and speaks the same protocol can then be fed the same input, 
 line by line. The two implementations cannot share a program: both define `mesh::Packet` and its friends.
 
 The reference is compiled unmodified from a checkout outside this repository. This directory holds only the
-driver, the shims the reference lacks, the build scripts and these documents.
+driver, the shims the reference lacks, the build scripts, and these documents.
 
 | File | What it is |
 |---|---|
-| `PIN` | the reference commit; every tool reads it from here (the hash also appears in documents, recorded sessions and test comments as provenance) |
+| `PIN` | the reference commit; every tool reads it from here (the hash also appears in documents, recorded sessions, and test comments as provenance) |
 | `fetch.py` | makes a checkout of the reference at the pin available |
 | `build.py` | fetch if needed, configure, build; prints the executable's path |
 | `CMakeLists.txt` | builds `filter_oracle`; takes the checkout as `FILTER_ORACLE_SRC` |
 | `oracle_main.cpp` | the driver |
-| `shim/SHA256.h`, `shim/AES.h` | real SHA-256, HMAC-SHA-256 and AES-128 with the Arduino Crypto API |
+| `shim/SHA256.h`, `shim/AES.h` | real SHA-256, HMAC-SHA-256, and AES-128 with the Arduino Crypto API |
 | `shim/RegionMapShim.cpp` | the `RegionMap` members used, with the semantics of the real `RegionMap.cpp` |
 | `shim/IdentityShim.cpp` | the `Identity` members `Mesh.cpp` links against, without Ed25519 |
-| `oracle_client.py` | escaping, a process wrapper and MeshCore packet builders (real group encryption) |
+| `oracle_client.py` | escaping, a process wrapper, and MeshCore packet builders (real group encryption) |
 | `selfcheck.py` | cases from the reference's test suite, driven through the protocol |
 | `PROTOCOL.md` | the protocol |
 
 ## Build and run
 
-Needs git, CMake 3.16 or newer, a C++17 compiler and Python 3; Ninja is used when present.
+Needs git, CMake 3.16 or newer, a C++17 compiler, and Python 3; Ninja is used when present.
 
 ```sh
 python3 zephcore/filter/tests/oracle/build.py              # prints .../build-filter-tests/oracle/filter_oracle
@@ -34,16 +34,17 @@ python3 zephcore/filter/tests/oracle/selfcheck.py          # builds, then runs t
 python3 zephcore/filter/tests/oracle/selfcheck.py --exe <path>
 ```
 
-`--capacity` (`default`, `small` or `RULES,CHANNELS,ORIGINS` within the ranges of `zephcore/filter/Kconfig`,
+`--capacity` (`default`, `small`, or `RULES,CHANNELS,ORIGINS` within the ranges of `zephcore/filter/Kconfig`,
 2..32, 2..32, 1..4096) builds the reference with other capacities, as its own build flags set them
-(`-DFILTER_MAX_RULES`, `-DFILTER_MAX_CHANNELS`, `-DFILTER_ADVERT_CACHE_SIZE`, read by `PacketFilterConfig.h`), into a
-directory named with them (`oracle-8x8x64/`). At start-up the oracle writes `capacity rules=R channels=C origins=O`
-on stderr.
+(`-DFILTER_MAX_RULES`, `-DFILTER_MAX_CHANNELS`, `-DFILTER_ADVERT_CACHE_SIZE`, read by `PacketFilterConfig.h`),
+into a directory named with them (`oracle-8x8x64/`). At start-up the oracle writes
+`capacity rules=R channels=C origins=O` on stderr.
 
 `build.py` calls `fetch.py`, which uses `FILTER_ORACLE_SRC` when it is set (an existing checkout, used as it is
-and required to be at the pin) and otherwise keeps a blobless clone of `https://github.com/jhuebert/MeshCore.git`
-in `build-filter-tests/oracle-src/`, checked out at the pin. Both refuse a checkout whose `HEAD` is not the pin,
-and so does the CMake configure step. `--build-dir`, `--dest` and `--url` override the defaults. By hand:
+and required to be at the pin) and otherwise keeps a blobless clone of
+`https://github.com/jhuebert/MeshCore.git` in `build-filter-tests/oracle-src/`, checked out at the pin. Both
+refuse a checkout whose `HEAD` is not the pin, and so does the CMake configure step. `--build-dir`, `--dest`,
+and `--url` override the defaults. By hand:
 
 ```sh
 cmake -S zephcore/filter/tests/oracle -B <build> -DFILTER_ORACLE_SRC=<checkout> [-DFILTER_ORACLE_SANITIZE=ON]
@@ -83,8 +84,8 @@ Ours, and why:
 - **Crypto.** The reference's `test/mocks/SHA256.h` and `AES.h` are fakes (a byte-mixing loop and a no-op), so
   its test suite never decrypts anything and its channel hashes are not the real ones. `shim/` puts real
   implementations ahead of them on the include path. The oracle checks them at start-up and on `selftest`
-  against FIPS 180-2, RFC 4231, FIPS-197 / SP 800-38A vectors and MeshCore's Public channel hash (`11`), and
-  exits with status 2 if one fails. `selfcheck.py` encrypts in Python and the oracle decrypts, which checks
+  against FIPS 180-2, RFC 4231, FIPS-197 / SP 800-38A vectors, and MeshCore's Public channel hash (`11`),
+  and exits with status 2 if one fails. `selfcheck.py` encrypts in Python and the oracle decrypts, which checks
   the pair end to end.
 - **RegionMap.** The reference's test stub (`RegionMapStub.cpp`) resolves a `region=` prefix to the first
   match in a fixed table. The real `RegionMap::findByNamePrefix` prefers an exact name, ignores a leading `#`,
@@ -93,8 +94,8 @@ Ours, and why:
 - **Identity.** `Mesh.cpp` needs Ed25519 for adverts and ANON_REQ. The shim verifies every signature and gives
   the node an all-zero shared secret.
 - **The repeater around the filter.** `oracle_main.cpp` subclasses `mesh::Mesh` and overrides
-  `allowPacketForward`, `searchChannelsByHash` and `onGroupDataRecv` with `MyMesh`'s bodies, minus radio2, the
-  fleet and bot channels and the battery gate; `rx` brackets one receive as `MyMesh::onRecvPacket` does.
+  `allowPacketForward`, `searchChannelsByHash`, and `onGroupDataRecv` with `MyMesh`'s bodies, minus radio2,
+  the fleet and bot channels, and the battery gate; `rx` brackets one receive as `MyMesh::onRecvPacket` does.
   PROTOCOL.md section 5 restates the whole sequence, and `selfcheck.py` checks that restatement against the
   real core on 3000 random packets.
 
@@ -106,15 +107,15 @@ bytes), and the clock restarts at 0 on `reboot`.
 ## Self-check
 
 `selfcheck.py` runs 31 cases in fresh oracle processes: CLI replies (status, usage, 25 rejected `add` forms,
-get/enable/disable/del/clear, list and stats, shared channel hashes), packet verdicts (first match, forward,
-hops, path anchors, route, regions and region prefixes), content rules on really encrypted group texts (sender,
-channel, both, quoted text, regex budget abort, stash counted once, throttle), the advert limiter (repeat,
-window expiry, refusal by the stock checks), persistence (lazy save, round trip through a power cycle,
-disabled state, first boot, recovery from the backup file), two core-path cases (TRACE next hop, and the
-section 5 model). Each case names the reference test it reproduces and says where the packet had to change to
-pass through the core (adverts of 100+ bytes, a direct packet addressed to this node, a region on flood
-packets). One case documents a divergence from the reference's test rather than agreeing with it: the region
-prefix lookup above.
+get/enable/disable/del/clear, list and stats, and shared channel hashes), packet verdicts (first match,
+forward, hops, path anchors, route, regions, and region prefixes), content rules on really encrypted group
+texts (sender, channel, both, quoted text, regex budget abort, stash counted once, and throttle), the advert
+limiter (repeat, window expiry, and refusal by the stock checks), persistence (lazy save, round trip through a
+power cycle, disabled state, first boot, and recovery from the backup file), and two core-path cases (TRACE
+next hop, and the section 5 model). Each case names the reference test it reproduces and says where the
+packet had to change to pass through the core (adverts of 100+ bytes, a direct packet addressed to this node,
+and a region on flood packets). One case documents a divergence from the reference's test rather than
+agreeing with it: the region prefix lookup above.
 
 ## Limits
 
@@ -130,8 +131,8 @@ prefix lookup above.
 - **Stale bytes.** A direct TRACE shorter than 9 payload bytes makes the core read its flags byte, and up to
   the SNR byte, beyond the payload (Mesh.cpp:49-58). The oracle zero-fills, the device does not.
 - Not modelled: duplicate suppression, fault injection in the filesystem (`NativeFS` can, the protocol does not
-  expose it), transport-code region matching, retransmit delays and queueing, packets the core would send in
-  reply.
+  expose it), transport-code region matching, retransmit delays and queueing, and packets the core would send
+  in reply.
 - The RegionMap and Identity shims restate reference behaviour at this pin. A new pin needs them re-read.
 - Built and run on macOS (Apple clang 21, arm64) and on Linux (GCC 13.3, Ubuntu 24.04, aarch64, in a
   container). Not yet built or run on x86-64, which is what GitHub's runners are.
@@ -144,9 +145,9 @@ Seen while building the oracle; the oracle reproduces all of it.
   `lo > hi` compared as *unsigned 16-bit*, which includes every `snr=(a,b)` with `a < 0 <= b`, e.g.
   `snr=(-1,1)` (PacketFilter.cpp:665-667). From then on every save fails its read-back, is retried every
   3 s (each attempt writes the scratch file), and a reboot loses every edit since the last good save.
-- `filter` (status) shows `cache 0/512` while the advert window is 0, `filter ratelimit` shows the real count
+- `filter` (status) shows `cache 0/512` while the advert window is 0; `filter ratelimit` shows the real count
   (PacketFilter.cpp:1239 vs 1723).
-- Numeric arguments go through `strtol` (CliUtil.h:394), so `prob=+5`, `list +1` and `throttle=" 7"` are
+- Numeric arguments go through `strtol` (CliUtil.h:394), so `prob=+5`, `list +1`, and `throttle=" 7"` are
   accepted, while a rule index (`get +1`) is refused (PacketFilter.cpp:1615).
 - A rejected `filter add` still schedules a save, and with 32 rules any `filter add`, malformed or not, answers
   `Err - rule list full` (the rule is allocated before parsing, PacketFilter.cpp:1341).

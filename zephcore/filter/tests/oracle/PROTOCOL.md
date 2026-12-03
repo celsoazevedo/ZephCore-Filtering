@@ -27,8 +27,8 @@ Contents: [framing](#1-framing) · [escaping](#2-escaping) · [session](#3-sessi
 
 ## 2. Escaping
 
-Text that may hold arbitrary bytes (CLI commands and replies, region names, file paths, the string fields of
-`dump`) travels escaped:
+Text that may hold arbitrary bytes (CLI commands and replies, region names, file paths, and the string fields
+of `dump`) travels escaped:
 
 | byte | escaped as |
 |---|---|
@@ -42,12 +42,12 @@ That is the canonical form, and every driver must output exactly it. A *field* (
 space-separated response such as `dump` or `fs ls`) additionally escapes the space as `\x20`, so it never
 contains a space.
 
-On input the decoder accepts `\\`, `\n`, `\r` and `\x` followed by two hex digits of either case; any other
+On input the decoder accepts `\\`, `\n`, `\r`, and `\x` followed by two hex digits of either case; any other
 use of `\` is an error. Any byte can therefore be sent, including one that the line itself may not carry raw.
 
 ## 3. Session state
 
-All state belongs to one filter instance, an in-memory filesystem, a clock, a region table and the node key.
+All state belongs to one filter instance, an in-memory filesystem, a clock, a region table, and the node key.
 At start-up:
 
 - the clock is at 0;
@@ -93,11 +93,11 @@ restart it at 0, as a power cycle restarts the uptime.
 | `wipe` | Erase the whole filesystem, then `reboot` (a first boot) | `ok` |
 | `dump` | The complete observable state ([§6](#6-dump-format)) | `ok <fields>` |
 
-Any other verb, a wrong field count, a bad number or a bad escape is `err`.
+Any other verb, a wrong field count, a bad number, or a bad escape is `err`.
 
 **`cli`.** The argument is the escaped text the operator types after the word `filter` on the repeater
 console; `cli` alone is the bare `filter` command. The driver decodes it, refuses it if it contains a NUL byte,
-skips leading spaces (as `MyMesh::handleCommand` does after the word) and passes the rest to the CLI
+skips leading spaces (as `MyMesh::handleCommand` does after the word), and passes the rest to the CLI
 (`filterCLI`). There is no length limit in the protocol; the reference refuses commands of 185 bytes or more
 itself. The reply is the C string the CLI wrote, escaped; the reply buffer (at least 160 bytes) is zeroed first.
 So `cli add type=advert` answers `ok OK - rule 0 added`, and a multi-line `filter list` reply comes back with
@@ -129,7 +129,7 @@ Fields, any order, each exactly once:
 | `snr` | the packet's SNR in quarter-dB, -128 to 127 (`Packet::_snr`) |
 | `region` | the arrival region `MyMesh` derived: `none` (no region: a direct packet, or a transport code that matched nothing), `*` (the wildcard, "unscoped"), or the escaped name of a region defined with `region` (exact stored name) |
 | `air` | the radio's airtime estimate for retransmitting this packet, in ms, 0 to 2^32-1 |
-| `stock` | 1 if the repeater's own forwarding checks that run after the filter would pass (repeat on, flood hop limits, loop detection), else 0 |
+| `stock` | 1 if the repeater's own forwarding checks that run after the filter would pass (repeat on, flood hop limits, and loop detection), else 0 |
 
 The region is taken as given for any route type. What a real repeater can produce: direct routes arrive with
 `none`; plain flood with `*` (or `none` if the wildcard denies flooding); transport flood with `*` when its
@@ -137,13 +137,13 @@ first transport code is 0, otherwise a defined region or `none`.
 
 The sequence is the reference repeater's (`Dispatcher::checkRecv`, `MyMesh::onRecvPacket`,
 `Mesh::onRecvPacket`, `Mesh::routeRecvPacket`, `MyMesh::allowPacketForward`, `MyMesh::searchChannelsByHash`,
-`MyMesh::onGroupDataRecv`) with radio2, fleet, bot and the battery gate removed. The oracle runs the
+`MyMesh::onGroupDataRecv`) with radio2, fleet, bot, and the battery gate removed. The oracle runs the
 reference's own `Dispatcher.cpp` and `Mesh.cpp` for it; this section restates what they do.
 
 **Parse** (`Dispatcher::tryParsePacket`). The packet slot is zero-filled first. Refused, answering
 `ok badpkt` with nothing else happening, when: the payload version (header bits 6-7) is not 0; the path mode
 (path-length bits 6-7) is 3; the path's byte length (count x hash size) exceeds 64; the packet ends before its
-header, transport codes (route 0 and 3), path-length byte and path are complete; the payload would exceed 184
+header, transport codes (route 0 and 3), path-length byte, and path are complete; the payload would exceed 184
 bytes. A zero-length payload is accepted. Then `_snr = snr`.
 
 **Bracket.** The filter's stashed content verdict is cleared before and after everything below.
@@ -190,8 +190,8 @@ hook (a group one still runs the decrypt step).
 |---|---|
 | `relay` | 1 if the core retransmits the received packet: the hook returned true, except for a direct ACK or MULTIPART, which the core answers by other means; else 0 |
 | `hook` | `-` if the hook did not run, else `1`/`0` for its result |
-| `check` | `-` if `checkPacket` was not called, else `allow`, `drop` or `forward` |
-| `content` | `-` if `checkContent` was not called, else `allow`, `drop` or `forward` |
+| `check` | `-` if `checkPacket` was not called, else `allow`, `drop`, or `forward` |
+| `content` | `-` if `checkContent` was not called, else `allow`, `drop`, or `forward` |
 | `cand` | `-` if the group decrypt step did not run, else the candidate count (0 to 4) |
 | `dec` | `-` if the step did not run, else `1` if a candidate decrypted, `0` if none did |
 
@@ -243,6 +243,6 @@ Compare whole response lines, except:
 Inputs whose result depends on the platform in the reference, which a fuzzer should not generate or should
 classify separately, are listed in the README.
 
-Responses depend on the filter's capacities (rules, channels, advert origins). Each driver writes
+Responses depend on the filter's capacities (rules, channels, and advert origins). Each driver writes
 `capacity rules=R channels=C origins=O` on stderr at start-up, so a harness can check that the two it compares
 were built alike.

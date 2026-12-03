@@ -7,7 +7,7 @@ after it.
 
 **The invariant**, checked after every cut: `<base>/filter_cfg` holds exactly the bytes last saved before the
 edits or exactly the bytes of the state after them (filter_native, built from the same filter code, computes
-both), the next boot shows that state in full (status, every rule, every channel), the volume mounts, and
+both), the next boot shows that state in full (status, every rule, and every channel), the volume mounts, and
 identity and prefs are still there. Which of the two it was is recorded. Anything else is a violation.
 
 ## One command
@@ -23,7 +23,7 @@ bash zephcore/filter/tests/device/nativesim/powercut/run.sh precise         # on
 `--cuts N` sets the cuts during ordinary saves at the default capacity; the other steps scale from it (see
 the head of `run.sh`). `--workers W` (default 12) runs that many firmware processes at once; `--seed S`
 changes every random choice. `SKIP_BUILD=1` reuses the builds. Results: `$OUT/results/<step>.json` and
-`.out` (default `$OUT=/work/build/powercut`), the exit status is 0 only if nothing failed.
+`.out` (default `$OUT=/work/build/powercut`); the exit status is 0 only if nothing failed.
 
 ## Steps
 
@@ -33,7 +33,7 @@ changes every random choice. `SKIP_BUILD=1` reuses the builds. Results: `$OUT/re
 | small | rep-small | the same at 8/8/64 |
 | slow | rep-slow | the same with the flash simulator's timing on (an erase takes 40 ms, a write 0.3 ms), so a save lasts about 120 ms and timed cuts land inside it |
 | cycles | rep-cycles | the same with littlefs `block-cycles = 2`, so metadata pairs relocate every few dozen saves |
-| others | rep | filter edits mixed with `setperm` (the ACL write falls due with the filter save), `set name` and `idkfa` (upstream's FwdFilter, saving to the filter's old file name) typed just before the save; the node name is checked as well |
+| others | rep | filter edits mixed with `setperm` (the ACL write falls due with the filter save), `set name`, and `idkfa` (upstream's FwdFilter, saving to the filter's old file name) typed just before the save; the node name is checked as well |
 | migrate | rep, rep-slow | the boot that moves `<base>/filter` to `filter_cfg`: the old file must stay as it was, `filter_cfg` be absent or a copy, and the next boot finish the move |
 | erase | rep, rep-slow | `erase` with and without unsaved edits: afterwards the settings are the old ones or a fresh filter, never the unsaved edits |
 | precise | rep, rep-small, rep-cycles | one save recorded under gdb (`gdbcut.py`); the firmware is then cut at every flash write and erase of it in turn, and images with each op torn are built from the record and booted. Targets: a save near capacity, the first save that compacts the metadata pair, the first that relocates it, the migration, and `erase` |
@@ -54,7 +54,7 @@ The flash simulator (`zephyr/drivers/flash/flash_simulator.c`) with explicit era
 unit 4 KB: a write only clears bits and fails on a byte that is not erased; an erase sets the unit to 0xFF.
 Writes are applied byte by byte to a shared mapping of the flash file, so a kill leaves every completed write
 and no later one. Littlefs runs with the firmware's settings (read and program size 16, cache 64, lookahead
-32, block cycles 512, 128 blocks of 4 KB).
+32, block cycles 512, and 128 blocks of 4 KB).
 
 Not modelled, so not shown by the live cuts: a word or page half programmed, an erase half done, bits that
 read differently each time after an interrupted program or erase, program disturb of neighbouring bits, and
@@ -64,8 +64,8 @@ cached in RAM by a real flash part or controller does not exist here either.
 ## A violation
 
 Each is kept under `<workdir>/violations/<worker>-<cycle>/`: `pre.bin` (the flash image before the cycle),
-`post.bin` (after the cut), `cycle.log` (every byte on the console and every firmware log line) and
-`info.json` (seed, commands, the moment of the cut). `lfsimg post.bin ls` and `lfsimg post.bin get
+`post.bin` (after the cut), `cycle.log` (every byte on the console and every firmware log line), and
+`info.json` (seed, commands, and the moment of the cut). `lfsimg post.bin ls` and `lfsimg post.bin get
 /repeater/filter_cfg` read it; booting the firmware with `--flash=post.bin` shows what a user would see.
 To run the same commands and cut again from `pre.bin`:
 
@@ -78,6 +78,6 @@ its `pre.bin` is the image that cut left.
 
 ## Files
 
-`run.sh` (everything), `build.sh` (the builds), `powercut.py` (torture, precise and replay), `pcutlib.py`
-(target, image, model, edit generator), `gdbcut.py` (the gdb script), `cycles.overlay` (`block-cycles = 2`
-for rep-cycles).
+`run.sh` (everything), `build.sh` (the builds), `powercut.py` (torture, precise, and replay), `pcutlib.py`
+(target, image, model, and edit generator), `gdbcut.py` (the gdb script), and `cycles.overlay`
+(`block-cycles = 2` for rep-cycles).

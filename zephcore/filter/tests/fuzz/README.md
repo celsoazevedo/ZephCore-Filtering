@@ -1,14 +1,14 @@
 # Coverage-guided fuzzing
 
 libFuzzer targets for the host-buildable filter code (`FilterPattern`, `FilterCodec`, `AdvertLimiter`,
-`PacketFilter`, `FilterCli`) and for the receive path through ZephCore's real `Mesh.cpp`, built with ASan and
-UBSan. Each target checks invariants after every step, not just that nothing crashed; a failed check prints
-its condition and aborts, so libFuzzer keeps the input.
+`PacketFilter`, and `FilterCli`) and for the receive path through ZephCore's real `Mesh.cpp`, built with ASan
+and UBSan. Each target checks invariants after every step, not just that nothing crashed; a failed check
+prints its condition and aborts, so libFuzzer keeps the input.
 
 Where this sits among the other angles (`../README.md`): the unit tests pin each contract, the differential
 fuzzer (`../differential/`) compares generated sessions with the reference, and these targets mutate raw
 bytes under coverage feedback, so they reach inputs the generator never writes (damaged files, odd bytes in
-commands and patterns, packets of any shape) and check properties that hold whatever the reference does.
+commands and patterns, and packets of any shape) and check properties that hold whatever the reference does.
 
 ## Targets
 
@@ -16,9 +16,9 @@ commands and patterns, packets of any shape) and check properties that hold what
 |---|---|---|
 | `fuzz_cli` | a starting state, then `filter` commands separated by `\n` | the reply ends within 157 bytes (an exactly sized buffer, so ASan sees any write past it); the state invariants; save then load gives the same bytes; a change to the saved bytes arms a save; a refused (`Err`) or read-only command changes nothing saved; an `OK` reply did what it says; a rule just added, shown by `filter get` and added again, is the same rule |
 | `fuzz_load` | a u16 cut position, then a saved file | load reads within its buffers; the state invariants; the loaded state saves and reloads to itself; the result does not depend on the state it replaces; the result matches the header; a failed header leaves the empty state; a read that stops at the cut loads like the file cut there; a cut file keeps a prefix of the whole file's rules and channels |
-| `fuzz_packet` | a starting state, then operations: a received packet (wire bytes through `Packet::readFrom()`), a decrypted group payload, an advert admitted and heard again, a channel lookup, on/off, counter resets, a command, a reboot | every operation runs on two copies whose packet slots differ only past the parsed bytes, which must agree in every answer and in their whole state; verdicts are allow, drop or forward; a filter that is off allows everything and counts nothing; a content verdict is what `checkPacket()` returns for the same packet, and a changed packet gets a fresh evaluation; an advert admitted for relay is dropped within its window; the channels offered for a hash are the distinct stored keys with that hash; the state invariants |
-| `fuzz_pattern` | reason buffer size, a step budget, a pattern, a subject | the reason stays within its buffer and comes only with a refusal; a valid pattern fits its storage and has at most 8 non-empty alternatives that each compile; an aborted match is a non-match; a match that completes within a budget gives the same answer with the filter's budget (5000), and an abort at 5000 means every smaller budget aborts; with `FUZZ_REFERENCE_SRC`, the reference's `PatternMatch.cpp` gives the same answers, reasons and aborts |
-| `fuzz_mesh` | lines of the oracle protocol (`../oracle/PROTOCOL.md`), plus `grp <channel> <header hex> <plaintext hex> <snr> <region> <air> <stock>`, which encrypts a payload with a stored channel's key so that it decrypts | a console reply fits 157 bytes; the hooks agree (a filter drop is never relayed, a content drop never reaches the forwarding hook, a relay passed the hook, the forwarding check returns the content verdict of the same packet, a filter that is off allows everything and offers no keys); unsaved changes always have a save pending; a flush leaves nothing unsaved; a state that was saved comes back unchanged after a reboot, and a second reboot finds what the first left; the state invariants |
+| `fuzz_packet` | a starting state, then operations: a received packet (wire bytes through `Packet::readFrom()`), a decrypted group payload, an advert admitted and heard again, a channel lookup, on/off, counter resets, a command, and a reboot | every operation runs on two copies whose packet slots differ only past the parsed bytes, which must agree in every answer and in their whole state; verdicts are allow, drop, or forward; a filter that is off allows everything and counts nothing; a content verdict is what `checkPacket()` returns for the same packet, and a changed packet gets a fresh evaluation; an advert admitted for relay is dropped within its window; the channels offered for a hash are the distinct stored keys with that hash; the state invariants |
+| `fuzz_pattern` | reason buffer size, a step budget, a pattern, and a subject | the reason stays within its buffer and comes only with a refusal; a valid pattern fits its storage and has at most 8 non-empty alternatives that each compile; an aborted match is a non-match; a match that completes within a budget gives the same answer with the filter's budget (5000), and an abort at 5000 means every smaller budget aborts; with `FUZZ_REFERENCE_SRC`, the reference's `PatternMatch.cpp` gives the same answers, reasons, and aborts |
+| `fuzz_mesh` | lines of the oracle protocol (`../oracle/PROTOCOL.md`), plus `grp <channel> <header hex> <plaintext hex> <snr> <region> <air> <stock>`, which encrypts a payload with a stored channel's key so that it decrypts | a console reply fits 157 bytes; the hooks agree (a filter drop is never relayed, a content drop never reaches the forwarding hook, a relay passed the hook, the forwarding check returns the content verdict of the same packet, and a filter that is off allows everything and offers no keys); unsaved changes always have a save pending; a flush leaves nothing unsaved; a state that was saved comes back unchanged after a reboot, and a second reboot finds what the first left; the state invariants |
 
 The state invariants (`fuzz_common.h` `checkState()`): counts within capacity; every rule passes
 `filterRuleValid()` and names only stored channels; every rule's cached `prob=` salt equals the digest of its
@@ -38,7 +38,7 @@ verifies.
 
 ## Building and running
 
-Linux with clang (libFuzzer), CMake and Ninja; on macOS, Apple clang has no libFuzzer, so use a Linux
+Linux with clang (libFuzzer), CMake, and Ninja; on macOS, Apple clang has no libFuzzer, so use a Linux
 container. From the repository root:
 
 ```sh
@@ -50,10 +50,10 @@ FUZZ_REFERENCE_SRC=build-filter-tests/oracle-src zephcore/filter/tests/fuzz/run.
 
 `run.sh` builds into `build-filter-tests/fuzz-<capacity>/build/`, writes seeds there with `make_seeds.py`
 (from the recorded sessions and the unit tests' literals), adds `corpus/` from this directory, and keeps the
-growing corpus in `corpus/<target>/`, the logs in `<target>.log` and any crash in `artifacts/<target>/`. It
-exits 1 when any target left an artifact.
+growing corpus in `corpus/<target>/`, the logs in `<target>.log`, and any crash in `artifacts/<target>/`. It
+exits 1 when any target left an artefact.
 
-To reproduce or explain an artifact:
+To reproduce or explain an artefact:
 
 ```sh
 build-filter-tests/fuzz-default/build/fuzz_cli CRASH_FILE                 # runs it once
@@ -71,7 +71,7 @@ build-filter-tests/fuzz-replay/fuzz_cli zephcore/filter/tests/fuzz/corpus/cli
 ```
 
 Options: `-DFUZZ_CAPACITY=R,C,O`, `-DFUZZ_SANITIZE=OFF`, `-DFUZZ_COVERAGE=ON` (LLVM source-based coverage,
-for measuring what a corpus reaches), `-DFUZZ_REFERENCE_SRC=<reference checkout>`.
+for measuring what a corpus reaches), and `-DFUZZ_REFERENCE_SRC=<reference checkout>`.
 
 **How long.** The last run (below) gave every target an hour at the default capacity and 20 minutes at
 8,8,64; do the same for a change to the filter, and a few minutes as a smoke test. `fuzz_cli` and
@@ -98,7 +98,7 @@ build-filter-tests/fuzz-merge/fuzz_cli -set_cover_merge=1 -use_counters=0 NEW_DI
 ## Last run
 
 2026-12-03, clang 18, Ubuntu 24.04, ASan and UBSan, every target in parallel. No crash, sanitizer report,
-leak, timeout or failed invariant in the filter code. Executions, the corpus at the end (inputs and size), and
+leak, timeout, or failed invariant in the filter code. Executions, the corpus at the end (inputs and size), and
 libFuzzer's edge count (all instrumented code, harness and mesh core included):
 
 | Target | 1 h default: executions | corpus | edges | 20 min 8,8,64: executions | corpus | edges |

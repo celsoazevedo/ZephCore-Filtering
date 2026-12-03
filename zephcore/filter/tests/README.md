@@ -3,9 +3,14 @@
 Hardware-free tests for `zephcore/filter/`. A separate CMake project from upstream's
 `tests/`, which it reuses (`tests/unit/main.cpp`, `test.h`, `tests/support/`) but never edits.
 
+Other test tools: [differential/](differential/README.md) (comparison with the reference),
+[fuzz/](fuzz/README.md) (coverage-guided fuzzing), [device/](device/README.md) (firmware as a Linux
+process, and a real board), [meshsim/](meshsim/README.md) (several firmwares in a simulated mesh), and
+[tools/](tools/README.md) (mutation testing).
+
 ## Running
 
-Runs on Linux and macOS. Needs Python 3.10+, CMake 3.20+ and Ninja on PATH, and GCC or Clang
+Runs on Linux and macOS. Needs Python 3.10+, CMake 3.20+, and Ninja on PATH, plus GCC or Clang
 (`CXX`/`CC` are honoured). From the repository root:
 
 ```sh
@@ -26,7 +31,7 @@ are safe: configure and build hold a lock, and cases run from a copy of the exec
 `--capacity` builds the suite with other filter capacities, as Kconfig sets them
 (`CONFIG_ZEPHCORE_FILTER_MAX_RULES`, `..._MAX_CHANNELS`, `..._ADVERT_CACHE_SIZE`, read by
 `FilterConfig.h`): `default` (32, 32, 512), `small` (8, 8, 64, the firmware default on a SoC with
-64 KB of RAM or less) or `RULES,CHANNELS,ORIGINS` within the Kconfig ranges (2..32, 2..32,
+64 KB of RAM or less), or `RULES,CHANNELS,ORIGINS` within the Kconfig ranges (2..32, 2..32,
 1..4096; the smallest is `2,2,1`). Each capacity has its own build directory (`plain-8x8x64/`,
 `asan-8x8x64/`, ...) and combines with `--sanitize`. A test must be correct at every capacity: it
 derives its sizes from `FILTER_MAX_*`, and a part that needs more rules or channels than the build
@@ -42,9 +47,9 @@ Mutation testing (break the production code on purpose, check that a case fails)
 Every case runs in its own process (`filter_<area> --case <id>`) and passes only with exit code 0
 and stdout exactly `PASS <id>`, so diagnostics go to stderr. A case that runs longer than 10 s
 (60 s with `--sanitize`, whose builds run several times slower) is stopped and reported as an error:
-the limit detects a hang, it is not a speed requirement. Exit code: 0 when everything selected
+the limit detects a hang and is not a speed requirement. Exit code: 0 when everything selected
 passed, 1 on any failure (a run in which no case ran is a failure), 2 for bad arguments or
-catalogs.
+catalogues.
 
 ## Areas
 
@@ -57,7 +62,7 @@ area table at the top of `CMakeLists.txt` names each area's production sources:
 | `pattern` | `FilterPattern.cpp`, `third_party/tinyregex/TinyRegex.cpp` |
 | `core` | `pattern` + `FilterCodec.cpp`, `AdvertLimiter.cpp`, `PacketFilter.cpp` |
 | `cli`, `vectors` | `core` + `FilterCli.cpp` |
-| `mesh` | as `cli`, plus ZephCore's mesh core (`Mesh.cpp`, `Dispatcher.cpp`, packet pool, `Identity.cpp`, monocypher) |
+| `mesh` | as `cli`, plus ZephCore's mesh core (`Mesh.cpp`, `Dispatcher.cpp`, packet pool, `Identity.cpp`, and monocypher) |
 
 An area whose production sources do not all exist is not configured and is reported
 `NOT-BUILT`, which fails the run unless `--allow-missing` is given (`--case` on one of its cases
@@ -65,7 +70,7 @@ fails regardless). An area with no test sources at all is reported but is not a 
 is the exception: without the filter sources it still builds `unit/mesh_smoke_*.cpp`
 with `FILTER_TEST_HAVE_FILTER=0`; its other files are `NOT-BUILT` until the filter exists.
 
-Every area links ZephCore's `Packet.cpp`, `Utils.cpp` and `compat/SHA256.cpp` over the host
+Every area links ZephCore's `Packet.cpp`, `Utils.cpp`, and `compat/SHA256.cpp` over the host
 crypto below. Production filter sources compile with `-Werror` on top of
 `-Wall -Wextra -Wpedantic`; ZephCore and upstream test headers are system includes, so their
 warnings do not count against filter code. `FilterFile.cpp` and `RepeaterFilter.cpp` are
@@ -77,16 +82,16 @@ firmware-only and never built here.
    `CHECK` from `test.h`. A new file needs no CMake edit; a new area needs a row in the table.
 2. Add `{"id", "name", "source"}` to `catalog.d/<area>.json` (same schema as `tests/catalog.json`;
    `source` is the repo-relative path). The runner fails on any case missing from, extra to,
-   renamed in or duplicated across the catalogs. IDs are unique across areas.
+   renamed in, or duplicated across the catalogues. IDs are unique across areas.
 3. Write expected values independently of the code under test (a standard, the reference's own
-   expectations, a hand-derived byte layout), never by running the code.
+   expectations, or a hand-derived byte layout), never by running the code.
 
 Helpers in `support/`:
 
 - `capacity_fit.h`: `if (!fits("part", rules, chans)) return;` guards a part that needs more rules
   or channels than the build holds; `fitsCli()` also checks the console's refusals (areas that link
   `FilterCli.cpp`).
-- `packet_builder.h`: `makePacket(spec)` for any route, path (hash size 1-3) and SNR;
+- `packet_builder.h`: `makePacket(spec)` for any route, path (hash size 1-3), and SNR;
   `toWire`/`fromWire` (real `Packet::writeTo`/`readFrom`); `advertPayload`/`makeAdvert`;
   `publicChannel()`, `hashtagChannel("#name")`, `makeChannel(psk)`; `makeGroupText` and
   `makeGroupData` (encrypted exactly as the companion sends); `decryptGroupPayload`; hex helpers.
@@ -100,21 +105,21 @@ Helpers in `support/`:
 
 ## Host substitutes and their limits
 
-- **PSA Crypto** is replaced by `support/psa/crypto.h` + `host_psa.cpp`, on SHA-256, HMAC-SHA-256
-  and AES-128 written from FIPS 180-4, RFC 2104 and FIPS 197 (`host_crypto.cpp`). ZephCore's own
-  `Utils.cpp` and `SHA256.cpp` run unchanged on top, so padding, MAC length and return values are
+- **PSA Crypto** is replaced by `support/psa/crypto.h` + `host_psa.cpp`, on SHA-256, HMAC-SHA-256,
+  and AES-128 written from FIPS 180-4, RFC 2104, and FIPS 197 (`host_crypto.cpp`). ZephCore's own
+  `Utils.cpp` and `SHA256.cpp` run unchanged on top, so padding, MAC length, and return values are
   production behaviour. Proven by known-answer tests (`support` area). Not proven: that the
-  firmware's PSA backend gives the same results on target, constant-time behaviour, key storage.
+  firmware's PSA backend gives the same results on target, constant-time behaviour, and key storage.
 - **Zephyr**: logging is discarded (`tests/support/zephyr/`), `printk` writes to stderr,
-  `sys_reboot` throws (only `Utils::cryptoPanicReboot` reaches it). No kernel, threads or timers.
+  `sys_reboot` throws (only `Utils::cryptoPanicReboot` reaches it). No kernel, threads, or timers.
 - **Radio and clock** are upstream's scripted `Radio` and fake `Clock`
-  (`tests/support/dispatcher_fixture.h`); the RNG is deterministic. No IRQs, airtime or LBT.
+  (`tests/support/dispatcher_fixture.h`); the RNG is deterministic. No IRQs, airtime, or LBT.
 - Upstream's `tests/support/hash_capture.*` (marker bytes instead of SHA-256) is not used.
 - Host and targets are little-endian; big-endian behaviour is not covered.
 
 ## What the host tests do not cover
 
-- `RepeaterFilter.cpp`, `FilterFile.cpp` and the hook lines in `zephcore/app/RepeaterMesh.cpp` are
+- `RepeaterFilter.cpp`, `FilterFile.cpp`, and the hook lines in `zephcore/app/RepeaterMesh.cpp` are
   not built by any host test.
 - `support/filter_mesh.h` stands in for them in the `mesh` and `vectors` areas and in
   `differential/`. It is a copy of that attachment kept by hand: a reviewer compared it line by line
@@ -123,15 +128,15 @@ Helpers in `support/`:
     it from the packet;
   - the stock forwarding checks are one boolean, before the region check: `disable_fwd`, the flood
     hop limits, loop detection, and the refusals upstream's repeater adds after the region check
-    (its `FwdFilter` lists and request limit, the twin guard, `roleAllowsForward`). Each only refuses,
+    (its `FwdFilter` lists and request limit, the twin guard, and `roleAllowsForward`). Each only refuses,
     so their order relative to the region check changes nothing the filter sees; the upstream
     receive-time hook `filterRecvFloodPacket` (twin bookkeeping, `FwdFilter` lists) is not mirrored;
-  - what `handleCommand` does itself (blank lines, leading spaces, the remote `xx|` header, the
+  - what `handleCommand` does itself (blank lines, leading spaces, the remote `xx|` header, and the
     routing of `region load`) is not mirrored;
   - the reply buffer sizes are literals copied from the firmware;
   - that `loop()` and `msUntilNextMaintenance()` call the save hooks is not exercised;
   - the file store is in memory: `filter_cfg` and the old `filter` of f1 and f2, each with fault
-    switches for the fs calls the firmware makes (open, read, atomic write).
+    switches for the fs calls the firmware makes (open, read, and atomic write).
 - That the repeater asks the radio for no airtime estimate while the filter is off (`RepeaterFilter.cpp`
   passes 0, and so does `filter_mesh.h`) is not observable: `checkPacket` and `checkContent` return
   before they use the value, so a test passing the real estimate instead gets the same results.

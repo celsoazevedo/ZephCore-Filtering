@@ -21,7 +21,7 @@ It takes about 6 minutes after the build, needs TCP ports 5000 and 5001 free, an
 `jsonschema` (`pip install jsonschema` if the container lacks it). Logs go to `$OUT/run-seed<seed>/`
 (default `OUT=/work/build/meshsim`): `air.jsonl` (every transmit and every reception decision),
 `consoles.log` (every repeater console byte and companion frame), `results.json`, and per node
-`stdout.log`, `tx.txt` (lora_inject's log) and `flash.bin`.
+`stdout.log`, `tx.txt` (lora_inject's log), and `flash.bin`.
 
 ## Topology
 
@@ -41,9 +41,9 @@ Before each scenario every repeater's filter is reset to the fresh state (off, n
 
 - **Real firmware:** the repeaters (the repeater build of this tree) and both companions (the companion
   build, on TCP ports 5000 and 5001; the port is a build option, so there are two builds). Companions send
-  adverts, channel messages, direct messages, logins and remote CLI commands through the companion protocol,
+  adverts, channel messages, direct messages, logins, and remote CLI commands through the companion protocol,
   as an app does, and their apps' view of received messages is read back the same way. All encryption,
-  signing, routing, path learning, ACKs and relaying is the firmware's.
+  signing, routing, path learning, ACKs, and relaying is the firmware's.
 - **Injected:** only X's packets: flood `TXT_MSG` packets with opaque payloads (built with
   `oracle_client.packet`), which repeaters relay without decrypting. A real originator behind R4 would need a
   third companion build; X keeps it to the one thing s5 needs, traffic whose first relay is R4.
@@ -52,7 +52,7 @@ Before each scenario every repeater's filter is reset to the fresh state (off, n
 - **Seed:** `--seed` (`SEED`) fixes the air's loss decisions and each firmware's entropy (native_sim
   `--seed`), so identities and repeater IDs repeat from run to run and the firmware's random delays start
   from the same state. Channel messages carry timestamps from a sequence set by the seed, so their bytes,
-  the loss decisions on them and `prob=` rolls repeat too; adverts and DMs carry the wall clock. The
+  the loss decisions on them, and `prob=` rolls repeat too; adverts and DMs carry the wall clock. The
   processes run in real time, so the order of events, and with it the collisions, can still vary.
 
 ## How a result is read
@@ -76,7 +76,7 @@ Before each scenario every repeater's filter is reset to the fresh state (off, n
   SF7), at the radio settings the repeaters report (`get radio`: 869.618 MHz, 62.5 kHz, SF7, CR 4/5). A
   reception is delivered at the end of the sender's airtime.
 - **Loss:** a probability per link (0 except in s9). Each decision is a hash of the seed, sender, receiver,
-  packet bytes and repeat count, so it does not depend on timing.
+  packet bytes, and repeat count, so it does not depend on timing.
 - **Collisions:** two receptions overlapping in time at one receiver are both lost (no capture effect;
   `capture_db` adds a simple one, unused here).
 - **Half duplex:** a node loses any reception that overlaps one of its own transmits; the firmware is also
@@ -100,7 +100,7 @@ Before each scenario every repeater's filter is reset to the fresh state (off, n
 
 ## What this does not show
 
-- Real radio timing: the stand-in radio has no CAD, no RX duty cycle, no preamble detection and no
+- Real radio timing: the stand-in radio has no CAD, no RX duty cycle, no preamble detection, and no
   interrupt latency; delays are host scheduling, not a radio's.
 - Listen-before-talk: ZephCore's forward delay is a random slot in a short LBT window that relies on CAD to
   let the first sender win. With no CAD, two repeaters that hear the same flood at once send within tens
@@ -111,4 +111,4 @@ Before each scenario every repeater's filter is reset to the fresh state (off, n
   nothing changes. Without CAD they are more frequent than listen-before-talk would allow.
 - The advert window's expiry: the limiter runs on uptime and the smallest window is 1 hour of real time.
 - Region rules and `throttle=` across several nodes (covered on one node by the other tests).
-- Anything about a physical board, its flash or its radio driver.
+- Anything about a physical board, its flash, or its radio driver.
