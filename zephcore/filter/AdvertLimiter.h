@@ -5,7 +5,8 @@
  *
  * An origin is keyed by four public-key bytes at fixed offsets and has at most one cache entry. A window
  * starts when the repeater decides to relay an advert (recordForward), not when one is seen. Stamps are
- * minutes of the caller's monotonic clock. RAM only.
+ * minutes of the caller's monotonic clock. RAM only. Callers pass whole adverts: the key reads payload[8..26],
+ * and the mesh core refuses adverts shorter than that before they reach the filter.
  */
 
 #pragma once

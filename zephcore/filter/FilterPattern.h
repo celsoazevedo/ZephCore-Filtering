@@ -13,7 +13,8 @@
  * re_set_step_budget(): the budget is TinyRegex's RE_STEP_BUDGET_DEFAULT, 5000. Running out ends the
  * evaluation as a non-match.
  *
- * TinyRegex compiles into static buffers and keeps the budget in globals: main thread only.
+ * TinyRegex recurses at most 15 levels: each level consumes two of a pattern's at most 30 compiled objects.
+ * It compiles into static buffers and keeps the budget in globals: main thread only.
  */
 
 #pragma once
