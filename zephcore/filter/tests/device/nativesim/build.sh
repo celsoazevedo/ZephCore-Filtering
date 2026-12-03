@@ -13,15 +13,22 @@
 #   rep-nofilter   repeater with -DCONFIG_ZEPHCORE_PACKET_FILTER=n
 #   room, comp     room server and companion of this tree
 #   room-up, comp-up  the same roles from an unmodified zephcore/ in $PRISTINE (skipped when absent)
+#   up-inject      rep-inject from the unmodified tree: upstream's repeater, for upgrade.py
+#   old-f1, old-f2 rep-inject of versions f1 and f2, for upgrade.py, built in $OLD_WS (skipped when absent)
 #
 # Environment: WS (west workspace, default /work/ws), OUT (default /work/build/filter-device),
 # PRISTINE (an unmodified zephcore/ app directory beside $WS/zephyr, default $WS/zephcore-up; from the
 # host, keeping .gitattributes' CRLF for the loramac-node patches: git archive HEAD zephcore, unpacked
-# and renamed to $WS/zephcore-up; see ../README.md).
+# and renamed to $WS/zephcore-up; see ../README.md). OLD_WS (default /work/ws182): a west workspace at the
+# Zephyr pin of f1 and f2, holding their trees as F1_TREE and F2_TREE (default $OLD_WS/zephcore-f1 and
+# $OLD_WS/zephcore, the latter its manifest); see ../README.md.
 set -u
 WS=${WS:-/work/ws}
 OUT=${OUT:-/work/build/filter-device}
 PRISTINE=${PRISTINE:-$WS/zephcore-up}
+OLD_WS=${OLD_WS:-/work/ws182}
+F1_TREE=${F1_TREE:-$OLD_WS/zephcore-f1}
+F2_TREE=${F2_TREE:-$OLD_WS/zephcore}
 HERE=$(cd "$(dirname "$0")" && pwd)
 BOARD=native_sim/native/64
 FEMTO=boards/linux_native/femtofox.conf
@@ -31,7 +38,7 @@ cd "$WS" || exit 1
 
 variants=("$@")
 [ ${#variants[@]} -eq 0 ] && variants=(tools rep rep-inject rep-inject-small rep-inject-log rep-nofilter room comp \
-	room-up comp-up)
+	room-up comp-up up-inject old-f1 old-f2)
 
 wb() {
 	local name=$1 app=$2
@@ -84,6 +91,24 @@ for v in "${variants[@]}"; do
 		else
 			wb comp-up "$PRISTINE" -DEXTRA_CONF_FILE="$FEMTO" || rc=1
 		fi
+		;;
+	up-inject)
+		if [ ! -f "$PRISTINE/CMakeLists.txt" ]; then
+			echo "=== $v skipped: no unmodified tree in $PRISTINE"
+			continue
+		fi
+		wb up-inject "$PRISTINE" -DEXTRA_CONF_FILE="$HERE/inject.conf;$REP" \
+			-DZEPHYR_EXTRA_MODULES="$HERE/lora_inject" || rc=1 ;;
+	old-f1|old-f2)
+		tree=$F1_TREE
+		[ $v = old-f2 ] && tree=$F2_TREE
+		if [ ! -f "$tree/CMakeLists.txt" ] || [ ! -d "$OLD_WS/.west" ]; then
+			echo "=== $v skipped: no tree in $tree or no west workspace in $OLD_WS"
+			continue
+		fi
+		# the tree's own inject radio, built against its own Zephyr
+		(cd "$OLD_WS" && wb $v "$tree" -DEXTRA_CONF_FILE="$tree/filter/tests/device/nativesim/inject.conf;$REP" \
+			-DZEPHYR_EXTRA_MODULES="$tree/filter/tests/device/nativesim/lora_inject") || rc=1
 		;;
 	*) echo "unknown variant $v"; rc=2 ;;
 	esac

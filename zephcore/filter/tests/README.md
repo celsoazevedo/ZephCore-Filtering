@@ -130,7 +130,8 @@ Helpers in `support/`:
     routing of `region load`) is not mirrored;
   - the reply buffer sizes are literals copied from the firmware;
   - that `loop()` and `msUntilNextMaintenance()` call the save hooks is not exercised;
-  - the file store is in memory.
+  - the file store is in memory: `filter_cfg` and the old `filter` of f1 and f2, each with fault
+    switches for the fs calls the firmware makes (open, read, atomic write).
 - That the repeater asks the radio for no airtime estimate while the filter is off (`RepeaterFilter.cpp`
   passes 0, and so does `filter_mesh.h`) is not observable: `checkPacket` and `checkContent` return
   before they use the value, so a test passing the real estimate instead gets the same results.

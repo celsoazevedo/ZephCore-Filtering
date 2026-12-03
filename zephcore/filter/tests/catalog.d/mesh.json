@@ -75,6 +75,36 @@
       "id": "FILT-MESH-015",
       "name": "A config file that exists but cannot be opened boots the empty state: off, no channels, nothing to save, the file kept",
       "source": "zephcore/filter/tests/unit/mesh_default_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-016",
+      "name": "An f2 file at the old name, on or off, with rules, channels and a window: same state, filter_cfg written at boot with the same bytes, old file untouched",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-017",
+      "name": "The first-boot file of f1 (on, Public) at the old name stays on, and is written to filter_cfg at boot",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-018",
+      "name": "An upstream FwdFilter blob or an empty file at the old name: a fresh node, the old file left alone",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-019",
+      "name": "A damaged old file loads as it would from filter_cfg (header cut: empty and off; bad rule record: the rules before it) and that state is written at boot",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-020",
+      "name": "With filter_cfg present the old file is ignored; a later FwdFilter save to the old name changes nothing here",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-021",
+      "name": "A power cut before filter_cfg is in place, or an old file that cannot be read, leaves the old file for the next boot to migrate; a cut after it changes nothing",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
     }
   ]
 }

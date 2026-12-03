@@ -343,8 +343,10 @@ template struct Expose<RulesOf, &PacketFilter::_rules>;
 
 /* ---------------------------------------------------------------- driver */
 
-/* The repeater's config file path (RepeaterDataStore::BASE_PATH + "/filter"). */
-static const char CFG_PATH[] = "/lfs/repeater/filter";
+/* The repeater's config file (RepeaterDataStore::BASE_PATH + "/filter_cfg"), and the old one of f1 and f2 that
+ * a boot without it migrates (FilterFile.cpp). */
+static const char CFG_PATH[] = "/lfs/repeater/filter_cfg";
+static const char LEGACY_PATH[] = "/lfs/repeater/filter";
 
 /* Largest clock value: k_uptime_get() is int64_t and the save deadline adds 3000 ms to it. */
 static const uint64_t CLOCK_MAX = (uint64_t)INT64_MAX - (1ull << 32);
@@ -631,6 +633,7 @@ private:
 		if (a.size() == 2 && a[1] == "rm") {
 			_store.exists = false;
 			_store.bytes.clear();
+			removeLegacy();
 			return "ok";
 		}
 		if ((a.size() == 2 || a.size() == 3) && a[1] == "put") {
@@ -638,18 +641,27 @@ private:
 			if (a.size() == 3 && !fromHex(a[2], bytes)) return err("bad hex");
 			_store.bytes = bytes;
 			_store.exists = true;
+			removeLegacy();
 			return "ok";
 		}
 		return err("usage: cfg get|put [<hex>]|rm");
 	}
 
-	/* Every file: the config file at CFG_PATH and whatever fs put stored elsewhere. */
+	/* The old file is one of the files `cfg put` and `cfg rm` remove (PROTOCOL.md section 4). */
+	void removeLegacy()
+	{
+		_store.legacy_exists = false;
+		_store.legacy_bytes.clear();
+	}
+
+	/* Every file: the config file at CFG_PATH, the old one at LEGACY_PATH and whatever fs put stored elsewhere. */
 	std::string cmdFs(const Args &a)
 	{
 		if (a.size() == 2 && a[1] == "ls") {
 			std::map<std::string, size_t> all;
 			for (const auto &f : _other_files) all[f.first] = f.second.size();
 			if (_store.exists) all[CFG_PATH] = _store.bytes.size();
+			if (_store.legacy_exists) all[LEGACY_PATH] = _store.legacy_bytes.size();
 			std::string out = "ok";
 			for (const auto &f : all) {
 				out += " " + esc((const uint8_t *)f.first.data(), f.first.size(), true) + "=" +
@@ -662,8 +674,10 @@ private:
 			return err("usage: fs ls|get <path>|put <path> [<hex>]|rm <path>");
 		}
 		const bool cfg = path == CFG_PATH;
+		const bool legacy = path == LEGACY_PATH;
 		if (a.size() == 3 && a[1] == "get") {
 			if (cfg) return fileReply(_store.exists, _store.bytes);
+			if (legacy) return fileReply(_store.legacy_exists, _store.legacy_bytes);
 			const auto it = _other_files.find(path);
 			return it == _other_files.end() ? "ok none" : fileReply(true, it->second);
 		}
@@ -671,6 +685,8 @@ private:
 			if (cfg) {
 				_store.exists = false;
 				_store.bytes.clear();
+			} else if (legacy) {
+				removeLegacy();
 			} else {
 				_other_files.erase(path);
 			}
@@ -682,6 +698,9 @@ private:
 			if (cfg) {
 				_store.bytes = bytes;
 				_store.exists = true;
+			} else if (legacy) {
+				_store.legacy_bytes = bytes;
+				_store.legacy_exists = true;
 			} else {
 				_other_files[path] = bytes;
 			}

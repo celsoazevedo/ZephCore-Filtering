@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MIT
  * Host mirror of the repeater's packet filter wiring: a mesh::Mesh that attaches a PacketFilter with the
  * calls, order and arguments of filter/RepeaterFilter.cpp and the filter hooks in app/RepeaterMesh.cpp, and
- * filter/FilterFile.cpp's load and save decisions over an in-memory file.
+ * filter/FilterFile.cpp's load, migration and save decisions over an in-memory filesystem.
  *
  * What the firmware reads from its surroundings is an input here: the clock (k_uptime_get()), the arrival
  * region (recv_pkt_region), the radio's airtime estimate (the Radio passed in) and whether the stock
@@ -52,7 +52,8 @@ inline const char *packetFilterRegion(const FilterMeshRegion *r)
 	return r->isWildcard() ? "unscoped" : r->name;
 }
 
-/* <base>/filter on an in-memory filesystem. The fault switches stand in for Zephyr fs errors. */
+/* <base>/filter_cfg, and the old <base>/filter of f1 and f2 (which upstream's FwdFilter now writes), on an
+ * in-memory filesystem. The fault switches stand in for Zephyr fs errors. */
 struct FilterFileStore {
 	bool exists = false;
 	std::vector<uint8_t> bytes;
@@ -60,9 +61,15 @@ struct FilterFileStore {
 	bool write_fails = false;     /* zephcore_fs_atomic_write() fails: writer, sync or rename */
 	bool format_fails = false;    /* RepeaterDataStore::formatFileSystem() fails */
 
+	bool legacy_exists = false;
+	std::vector<uint8_t> legacy_bytes;
+	bool legacy_open_fails = false;   /* fs_open() of the old file fails */
+	bool legacy_read_fails = false;   /* its first fs_read(), or the fs_seek() back, fails */
+
 	/* Observations, not part of the firmware. */
 	unsigned save_attempts = 0;   /* filterFileSave() calls */
 	bool loaded = false;          /* the last filterFileLoad() reached PacketFilter::load() */
+	bool migrated = false;        /* ... and read the old file */
 	FilterLoadResult last_load = FilterLoadResult::Loaded;
 
 	/* RepeaterDataStore::formatFileSystem(): every file goes. */
@@ -71,6 +78,8 @@ struct FilterFileStore {
 		if (format_fails) return false;
 		exists = false;
 		bytes.clear();
+		legacy_exists = false;
+		legacy_bytes.clear();
 		return true;
 	}
 };
@@ -109,11 +118,50 @@ private:
 	std::vector<uint8_t> &_out;
 };
 
+inline bool filterFileSave(const PacketFilter &filter, FilterFileStore &store);
+
+/* FilterFile.cpp loadFrom(). */
+inline void loadFrom(PacketFilter &filter, const std::vector<uint8_t> &file, FilterFileStore &store)
+{
+	FilterMemReader in(file);
+	store.last_load = filter.load(in);
+	store.loaded = true;
+}
+
+/* FilterFile.cpp migrateLegacy(). */
+inline bool migrateLegacy(PacketFilter &filter, FilterFileStore &store)
+{
+	if (!store.legacy_exists) return false;          /* !zephcore_fs_exists(path) */
+	if (store.legacy_open_fails) {                   /* fs_open(&file, path, FS_O_READ) < 0 */
+		filter.resetEmpty();
+		return true;
+	}
+	/* fs_read(&file, &version, 1) */
+	const long n = store.legacy_read_fails ? -1 : (store.legacy_bytes.empty() ? 0 : 1);
+	const uint8_t version = n == 1 ? store.legacy_bytes[0] : 0;
+	if (n >= 0 && !(n == 1 && version == FILTER_FILE_VERSION)) {
+		return false;
+	}
+	if (n < 0) {                                     /* || fs_seek(&file, 0, FS_SEEK_SET) < 0 */
+		filter.resetEmpty();
+		return true;
+	}
+	store.migrated = true;
+	loadFrom(filter, store.legacy_bytes, store);
+
+	if (filterFileSave(filter, store)) {
+		filter.markSaved();
+	}
+	return true;
+}
+
 /* FilterFile.cpp filterFileLoad(). */
 inline void filterFileLoad(PacketFilter &filter, FilterFileStore &store)
 {
 	store.loaded = false;
+	store.migrated = false;
 	if (!store.exists) {                 /* !zephcore_fs_exists(path) */
+		if (migrateLegacy(filter, store)) return;
 		filter.resetFresh();
 		return;
 	}
@@ -121,14 +169,11 @@ inline void filterFileLoad(PacketFilter &filter, FilterFileStore &store)
 		filter.resetEmpty();
 		return;
 	}
-	FilterMemReader in(store.bytes);
-	FilterLoadResult res = filter.load(in);
-	store.loaded = true;
-	store.last_load = res;
+	loadFrom(filter, store.bytes, store);
 }
 
-/* FilterFile.cpp filterFileSave(): zephcore_fs_atomic_write() of save()'s bytes, which writes a temp file and
- * renames it over the old one; on any failure the old file is left as it was. */
+/* FilterFile.cpp filterFileSave(): zephcore_fs_atomic_write() of save()'s bytes to <base>/filter_cfg, which
+ * writes a temp file and renames it over the old one; on any failure the old file is left as it was. */
 inline bool filterFileSave(const PacketFilter &filter, FilterFileStore &store)
 {
 	store.save_attempts++;

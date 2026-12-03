@@ -26,7 +26,7 @@ Flash it the way you always do. Repeater builds include the filter, switched off
 filter configuration relays everything and decrypts nothing until `filter on`.
 
 Optional, to let the tool count flash writes: add `;boards/common/debug.conf` to `EXTRA_CONF_FILE`. Log
-lines then appear on the console, and if `Saved filter to /lfs/repeater/filter` shows up there, the
+lines then appear on the console, and if `Saved filter to /lfs/repeater/filter_cfg` shows up there, the
 "one write per burst" check runs too. Without it that check is skipped.
 
 ### 2. Check the starting state
@@ -195,8 +195,28 @@ The same firmware as a native_sim Linux process (docs/LINUX_NATIVE.md), in the w
 One command builds every variant and runs everything:
 
 ```sh
-bash zephcore/filter/tests/device/nativesim/run.sh       # SKIP_BUILD=1 to reuse the builds
+bash zephcore/filter/tests/device/nativesim/run.sh           # SKIP_BUILD=1 to reuse the builds
+bash zephcore/filter/tests/device/nativesim/run.sh upgrade   # only the upgrade and downgrade step
 ```
+
+The upgrade step (`nativesim/upgrade.py`) boots one flash image with f1, f2, or upstream 1.18.3, then
+with this firmware, and back. It compares the console's view of the filter (status, every rule in full,
+every channel) and the saved bytes at each step: the move from `<base>/filter` to `<base>/filter_cfg`,
+the old file left alone, downgrades, upstream's `idkfa` saving over the old name, upstream's own filter
+rules on a board that ran plain 1.18.3, and power cuts during the move (cuts on the wall clock, and under
+gdb at four points inside the atomic write). It needs three more builds: `up-inject` (from the unmodified
+tree below) and `old-f1`, `old-f2`. Those two need a second west workspace at their Zephyr pin, with
+their trees exported from the host:
+
+```sh
+git archive ca5b4de zephcore | docker exec -i <container> sh -c 'mkdir -p /work/ws182 && tar x -C /work/ws182'
+git archive 18ae2bc zephcore | docker exec -i <container> sh -c 'mkdir -p /tmp/f1 && tar x -C /tmp/f1 &&
+  mv /tmp/f1/zephcore /work/ws182/zephcore-f1'
+docker exec <container> sh -c 'cd /work/ws182 && west init -l zephcore && west update --narrow -o=--depth=1'
+```
+
+Copying `zephyr/` and `modules/` from `/work/ws` into `/work/ws182` first (with ZephCore's patches
+reverted there) saves most of the download. Without these builds the step is reported as skipped.
 
 The room-server and companion comparison needs an unmodified tree beside `zephyr/`, exported once from
 the host with full paths, so that `.gitattributes` still checks the loramac-node patches out with CRLF:
@@ -210,7 +230,9 @@ built at the same capacity.
 How the firmware runs without hardware:
 
 - **Radio.** The stock native build (Femtofox preset) finds no SPI or GPIO device, logs `LoRa device
-  not ready` and carries on to the CLI loop; its transmits fail. For packet checks the `rep-inject`
+  not ready` and carries on to the CLI loop. Since 1.18.3 it then segfaults at its first transmit,
+  about 10 s after boot, in upstream's native SX126x driver (with the filter off too), so `run.sh` skips
+  the `stock-console` step when that log line appears, and says why. For packet checks the `rep-inject`
   variant replaces the radio with `lora_inject`, a test-only Zephyr LoRa device (`lora_inject/`, added
   with `-DZEPHYR_EXTRA_MODULES` and `inject.conf`/`inject.overlay`, which select ZephCore's SX127x
   operations table: the plain Zephyr LoRa API). Packets appended to a host file are delivered to the
@@ -235,7 +257,7 @@ the filter fresh and saved, relaying on, the node name and regions as found, als
 during it, with an `INTERRUPTED:` summary; for `shadow.py`, that it changes nothing on a board that is not
 fresh, without filter_native, or with an unreadable public key, and that an interruption is followed by
 the restore and its save, and a second one during the restore by a warning),
-`nativesim/build.sh`, `nativesim/run.sh`, `nativesim/roles.py`, `nativesim/lfsimg.c`,
+`nativesim/build.sh`, `nativesim/run.sh`, `nativesim/roles.py`, `nativesim/upgrade.py`, `nativesim/lfsimg.c`,
 `nativesim/lora_inject/`, `nativesim/inject.{conf,overlay}`, `nativesim/printk_pty.conf`,
 `nativesim/serial_harness.py` (keeps a PTY symlink pointing at the native build across reboots, so
 `check.py --port` runs its serial-port path against it).

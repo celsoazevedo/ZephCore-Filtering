@@ -46,36 +46,21 @@ private:
 
 } /* namespace */
 
-static void filterPath(char *path, size_t cap, const char *base_path)
+/* This filter's file, and the name f1 and f2 used, which upstream's FwdFilter now saves to. */
+#define FILTER_FILE_NAME        "filter_cfg"
+#define FILTER_LEGACY_FILE_NAME "filter"
+
+static void filterPath(char *path, size_t cap, const char *base_path, const char *name)
 {
-	snprintf(path, cap, "%s/filter", base_path);
+	snprintf(path, cap, "%s/%s", base_path, name);
 }
 
-void filterFileLoad(PacketFilter &filter, const char *base_path)
+/* load() from an open file, logging what was lost. */
+static void loadFrom(PacketFilter &filter, struct fs_file_t *file, const char *path)
 {
-	char path[48];
-	filterPath(path, sizeof(path), base_path);
+	FsReader in(file);
 
-	/* Probe first: fs_open() of a missing path is logged at ERR by the FS layer. */
-	if (!zephcore_fs_exists(path)) {
-		LOG_DBG("No filter file at %s, starting fresh", path);
-		filter.resetFresh();
-		return;
-	}
-
-	struct fs_file_t file;
-	fs_file_t_init(&file);
-	int rc = fs_open(&file, path, FS_O_READ);
-	if (rc < 0) {
-		LOG_ERR("open %s failed: %d, filter empty", path, rc);
-		filter.resetEmpty();
-		return;
-	}
-	FsReader in(&file);
-	FilterLoadResult res = filter.load(in);
-	fs_close(&file);
-
-	switch (res) {
+	switch (filter.load(in)) {
 	case FilterLoadResult::Loaded:
 		break;
 	case FilterLoadResult::Salvaged:
@@ -91,6 +76,71 @@ void filterFileLoad(PacketFilter &filter, const char *base_path)
 	}
 }
 
+/* The old file, if it is this filter's: loaded, then written to the new name. False when there is none
+ * or it is not this filter's (upstream's FwdFilter blob starts with 'F'). */
+static bool migrateLegacy(PacketFilter &filter, const char *base_path)
+{
+	char path[48];
+	filterPath(path, sizeof(path), base_path, FILTER_LEGACY_FILE_NAME);
+
+	if (!zephcore_fs_exists(path)) return false;
+
+	struct fs_file_t file;
+	fs_file_t_init(&file);
+	int rc = fs_open(&file, path, FS_O_READ);
+	if (rc < 0) {
+		LOG_ERR("open %s failed: %d, filter empty", path, rc);
+		filter.resetEmpty();
+		return true;
+	}
+	uint8_t version = 0;
+	ssize_t n = fs_read(&file, &version, 1);
+	if (n >= 0 && !(n == 1 && version == FILTER_FILE_VERSION)) {
+		fs_close(&file);
+		LOG_INF("%s is not this filter's, left alone", path);
+		return false;
+	}
+	if (n < 0 || fs_seek(&file, 0, FS_SEEK_SET) < 0) {
+		fs_close(&file);
+		LOG_ERR("read %s failed, filter empty", path);
+		filter.resetEmpty();
+		return true;
+	}
+	loadFrom(filter, &file, path);
+	fs_close(&file);
+
+	if (filterFileSave(filter, base_path)) {
+		filter.markSaved();
+		LOG_INF("Moved filter config from %s", path);
+	}
+	return true;
+}
+
+void filterFileLoad(PacketFilter &filter, const char *base_path)
+{
+	char path[48];
+	filterPath(path, sizeof(path), base_path, FILTER_FILE_NAME);
+
+	/* Probe first: fs_open() of a missing path is logged at ERR by the FS layer. */
+	if (!zephcore_fs_exists(path)) {
+		if (migrateLegacy(filter, base_path)) return;
+		LOG_DBG("No filter file at %s, starting fresh", path);
+		filter.resetFresh();
+		return;
+	}
+
+	struct fs_file_t file;
+	fs_file_t_init(&file);
+	int rc = fs_open(&file, path, FS_O_READ);
+	if (rc < 0) {
+		LOG_ERR("open %s failed: %d, filter empty", path, rc);
+		filter.resetEmpty();
+		return;
+	}
+	loadFrom(filter, &file, path);
+	fs_close(&file);
+}
+
 static bool writeFilter(struct fs_file_t *file, void *ctx)
 {
 	FsWriter out(file);
@@ -100,7 +150,7 @@ static bool writeFilter(struct fs_file_t *file, void *ctx)
 bool filterFileSave(const PacketFilter &filter, const char *base_path)
 {
 	char path[48];
-	filterPath(path, sizeof(path), base_path);
+	filterPath(path, sizeof(path), base_path, FILTER_FILE_NAME);
 
 	if (!zephcore_fs_atomic_write(path, writeFilter, const_cast<PacketFilter *>(&filter), "filter")) {
 		return false;

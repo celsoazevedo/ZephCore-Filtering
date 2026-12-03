@@ -3,7 +3,8 @@
 # The packet filter's device checks against the real firmware run as native_sim processes.
 # One command, inside the west workspace container:
 #
-#   bash zephcore/filter/tests/device/nativesim/run.sh
+#   bash zephcore/filter/tests/device/nativesim/run.sh            every step
+#   bash zephcore/filter/tests/device/nativesim/run.sh upgrade    only the upgrade and downgrade step
 #
 # SKIP_BUILD=1 reuses the builds in $OUT. Logs and JSON results go to $OUT/results/.
 set -u
@@ -17,8 +18,14 @@ FN=$OUT/filter_native-build/filter_native
 FN8=$OUT/filter_native-8x8x64/filter_native
 mkdir -p "$RES"
 
+MODE=${1:-all}
+case $MODE in
+all) variants=() ;;
+upgrade) variants=(tools rep-inject up-inject old-f1 old-f2) ;;
+*) echo "usage: run.sh [upgrade]"; exit 2 ;;
+esac
 if [ "${SKIP_BUILD:-0}" != 1 ]; then
-	bash "$HERE/build.sh" || { echo "build failed"; exit 1; }
+	bash "$HERE/build.sh" "${variants[@]}" || { echo "build failed"; exit 1; }
 fi
 
 status=0
@@ -37,7 +44,49 @@ step() {
 	fi
 }
 
+skip() {
+	echo
+	echo "######## $1"
+	echo "SKIP $1: $2" | tee "$RES/$1.out"
+	summary+=("SKIP $1: $2")
+}
+
+# upgrade.py: f1, f2 and upstream 1.18.3 images, then this one, on the same flash image
+upgrade_step() {
+	local missing=""
+	for v in rep-inject up-inject old-f1 old-f2; do
+		[ -x "$OUT/$v/$EXE" ] || missing="$missing $v"
+	done
+	if [ -n "$missing" ]; then
+		skip upgrade "no build of$missing (build.sh needs \$PRISTINE for up-inject and \$OLD_WS for old-f1, old-f2)"
+		return
+	fi
+	step upgrade python3 "$HERE/upgrade.py" --new "$OUT/rep-inject/$EXE" --upstream "$OUT/up-inject/$EXE" \
+		--f1 "$OUT/old-f1/$EXE" --f2 "$OUT/old-f2/$EXE" --lfsimg "$OUT/lfsimg" --workdir "$RES/work-upgrade" \
+		--log "$RES/upgrade.log" --json "$RES/upgrade.json"
+}
+
+# The stock native build has no radio in a container without SPI and GPIO devices. Upstream 1.18.3's native
+# SX126x driver then segfaults at the first transmit, about 10 s after boot (the deferred advert), so the
+# console checks cannot run on it. Recognised from its boot log.
+stock_has_radio() {
+	local d
+	d=$(mktemp -d)
+	timeout 3 "$OUT/rep/$EXE" --flash="$d/flash.bin" > "$d/out.txt" 2>&1
+	! grep -q "LoRa device not ready" "$d/out.txt"
+	local rc=$?
+	rm -rf "${d:?}"
+	return $rc
+}
+
 cd "$DEV" || exit 1
+if [ "$MODE" = upgrade ]; then
+	upgrade_step
+	echo
+	echo "######## summary (results in $RES)"
+	printf '%s\n' "${summary[@]}"
+	exit $status
+fi
 step selftest python3 selftest.py --filter-native "$FN"
 step inject-all python3 check.py --native "$OUT/rep-inject/$EXE" --inject --lfsimg "$OUT/lfsimg" \
 	--filter-native "$FN" --workdir "$RES/work-inject" --gen-seeds 20 \
@@ -45,15 +94,23 @@ step inject-all python3 check.py --native "$OUT/rep-inject/$EXE" --inject --lfsi
 step small-all python3 check.py --native "$OUT/rep-inject-small/$EXE" --inject --lfsimg "$OUT/lfsimg" \
 	--filter-native "$FN" --filter-native "$FN8" --workdir "$RES/work-small" --gen-seeds 20 \
 	--log "$RES/small-all.log" --json "$RES/small-all.json"
-step stock-console python3 check.py --native "$OUT/rep/$EXE" --lfsimg "$OUT/lfsimg" --filter-native "$FN" \
-	--workdir "$RES/work-stock" --only dispatch,replies,persist,capacity,erase,damaged \
-	--log "$RES/stock-console.log" --json "$RES/stock-console.json"
+if stock_has_radio; then
+	step stock-console python3 check.py --native "$OUT/rep/$EXE" --lfsimg "$OUT/lfsimg" --filter-native "$FN" \
+		--workdir "$RES/work-stock" --only dispatch,replies,persist,capacity,erase,damaged \
+		--log "$RES/stock-console.log" --json "$RES/stock-console.json"
+else
+	skip stock-console "the stock build has no radio device here (LoRa device not ready), and upstream \
+1.18.3's native SX126x driver then segfaults at its first transmit (sx126x_ensure_ready -> \
+gpio_native_linux.c:283, k_sem_give on a GPIO device whose chip never opened); not a filter fault, \
+the same with the filter off. The console checks run on rep-inject above."
+fi
 step replies-cli-reset python3 check.py --native "$OUT/rep-inject/$EXE" --inject --lfsimg "$OUT/lfsimg" \
 	--filter-native "$FN" --workdir "$RES/work-cli" --only replies,generated --reset cli \
 	--log "$RES/replies-cli-reset.log" --json "$RES/replies-cli-reset.json"
 step shadow-selftest python3 shadow.py --native "$OUT/rep-inject-log/$EXE" --selftest --filter-native "$FN" \
 	--workdir "$RES/work-shadow" --capture "$RES/shadow-selftest.json" --log "$RES/shadow-selftest.log"
 step roles python3 "$HERE/roles.py" --out "$OUT" --log "$RES/roles.log"
+upgrade_step
 
 # check.py's serial-port path, against the native build behind a PTY symlink that follows reboots
 LINK=$RES/serial-tty
