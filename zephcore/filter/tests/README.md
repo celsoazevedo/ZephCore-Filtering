@@ -121,8 +121,11 @@ Helpers in `support/`:
   with the firmware on 2026-12-01, and nothing keeps the two in sync. Its known divergences:
   - the arrival region (`recv_pkt_region`) is an input, where `RepeaterMesh::onRecvPacket` derives
     it from the packet;
-  - the stock forwarding checks (`disable_fwd`, the flood hop limits, loop detection) are one
-    boolean;
+  - the stock forwarding checks are one boolean, before the region check: `disable_fwd`, the flood
+    hop limits, loop detection, and the refusals upstream's repeater adds after the region check
+    (its `FwdFilter` lists and request limit, the twin guard, `roleAllowsForward`). Each only refuses,
+    so their order relative to the region check changes nothing the filter sees; the upstream
+    receive-time hook `filterRecvFloodPacket` (twin bookkeeping, `FwdFilter` lists) is not mirrored;
   - what `handleCommand` does itself (blank lines, leading spaces, the remote `xx|` header, the
     routing of `region load`) is not mirrored;
   - the reply buffer sizes are literals copied from the firmware;

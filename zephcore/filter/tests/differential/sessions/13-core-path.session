@@ -51,7 +51,7 @@
 > rx hex=019500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=0 hook=- check=- content=- cand=- dec=-
 # ANON_REQ to us that decrypts: consumed, never filtered
-> rx hex=1d00ee0000000000000000000000000000000000000000000000000000000000000000be6092de6f4cda53371a60c67859464500bd snr=0 region=* air=0 stock=1
+> rx hex=1d00ee1111111111111111111111111111111111111111111111111111111111111111be6092de6f4cda53371a60c67859464500bd snr=0 region=* air=0 stock=1
 < ok relay=0 hook=- check=- content=- cand=- dec=-
 # ANON_REQ for another node: filtered
 > rx hex=1d00410000000000000000000000000000000000000000000000000000000000000000be6092de6f4cda53371a60c67859464500bd snr=0 region=* air=0 stock=1
@@ -125,3 +125,35 @@
 < ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=11 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+
+# Mesh core differences (differential/README.md): each probe shows the packet, then the dump with what
+# the one-sided hook run moved, then starts again from a wiped node.
+# CORE#3: the same ANON_REQ from the all-zero key, which is of small order: ZephCore does not decrypt
+# it, so it reaches the filter.
+#! core3 len=3
+> rx hex=1d00ee0000000000000000000000000000000000000000000000000000000000000000be6092de6f4cda53371a60c67859464500bd snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+! CORE#3 ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=11 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+! CORE#3 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=12 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> wipe
+< ok
+> cli on
+< ok OK - filter on
+> cli add
+< ok OK - rule 0 added
+# CORE#2: a direct TRACE whose next 2-byte entry is cut by the payload's end after its first byte,
+# the byte that names this node (ee 00...). ZephCore stops there; the reference reads the zero after
+# the payload and runs the hook.
+> self ee
+< ok
+#! core2 len=3
+> rx hex=2600000000000000000001ee snr=0 region=none air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+! CORE#2 ok relay=0 hook=- check=- content=- cand=- dec=-
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=1 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+! CORE#2 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> wipe
+< ok

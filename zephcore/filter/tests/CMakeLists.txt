@@ -40,7 +40,7 @@ set(AREA_ZEPHCORE_mesh
   lib/monocypher/monocypher.c
   lib/monocypher/monocypher-ed25519.c)
 # Recorded sessions replay through the mesh core with differential/native_identity.h's Identity.
-set(AREA_ZEPHCORE_vectors src/Mesh.cpp src/Dispatcher.cpp src/ContentionTracker.cpp)
+set(AREA_ZEPHCORE_vectors src/Mesh.cpp src/Dispatcher.cpp src/ContentionTracker.cpp lib/monocypher/monocypher.c)
 
 # AREA_OPTIONAL_<area>: the area still builds while its filter sources are
 # missing, with only the test files whose name matches this regex and

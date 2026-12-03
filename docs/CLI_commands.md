@@ -1,12 +1,13 @@
 # CLI Commands
 
-The text CLI of every ZephCore role. Commands are sent over USB serial (CDC-ACM); repeaters and room servers also take them remotely over the mesh from an admin. Commands sent remotely (non-zero `sender_timestamp`) cannot access USB-only commands.
+The text CLI of every ZephCore role. Commands are sent over USB serial (CDC-ACM); repeaters and room servers also take them remotely over the mesh from an admin. Commands sent remotely (non-zero `sender_timestamp`) cannot access USB-only commands. A command sent over the mesh to a repeater or room server must be printable text (UTF-8, tabs and line breaks included); one holding other control characters is dropped without a reply.
 
 | Role | Which commands apply |
 |------|----------------------|
 | **Repeater** | Every section except Room Server, the two Companion sections and Observer |
+| **Forwarder** | The repeater's CLI, with per-radio suffixes and `fwd` — see [Forwarder](#forwarder-zephcore-only-config_zephcore_role_forwarder) |
 | **Room server** | Shares the repeater's CLI — the common commands (radio, region, password, advert, gps, etc.) plus `setperm` / `get acl` — and adds `room.post` |
-| **Companion** | The common commands (`helpers/CommonCLI.cpp`) from USB or the app's CLI, plus Companion WiFi and Companion Extras. The repeater's and room server's own commands (`setperm`, `get acl`, `discover.neighbors`, `uplink.*`, `room.post`) are not there. Over the mesh, a contact with remote CLI permission reaches only the commands upstream's companion has |
+| **Companion** | The common commands (`helpers/CommonCLI.cpp`) from USB or the app's CLI, plus Companion BLE, Companion WiFi and Companion Extras. The repeater's and room server's own commands (`setperm`, `get acl`, `discover.neighbors`, `uplink.*`, `room.post`) are not there. Over the mesh, a contact with remote CLI permission reaches only the commands upstream's companion has |
 | **Observer** | Its own small CLI, USB only — see [Observer](#observer-zephcore-only). No other section applies |
 
 **Sources:**
@@ -15,6 +16,7 @@ The text CLI of every ZephCore role. Commands are sent over USB serial (CDC-ACM)
 - `helpers/CommonCLI.cpp` `handleRegionCmd()` — the `region` sub-CLI (as upstream); the `region load` line reader stays in each role
 - `app/RepeaterUplink.cpp` — `get`/`set uplink.*` (ESP32 uplink builds only)
 - `app/RoomServerMesh.cpp` — room-server-specific commands (`room.post`)
+- `app/ForwarderMesh.cpp`, `helpers/ForwarderPolicy.cpp`, `helpers/ForwarderRules.cpp` — the forwarder's side routing and `fwd`
 - `src/main_companion.cpp`, `app/PowerPolicy.cpp`, `app/CompanionWifi.cpp` — companion-only commands (`v.*`, `autoshutdown`, `help`, `wifi.*`)
 - `app/ObserverMesh.cpp` `handleCLI()`, `app/main_observer.cpp` — the observer's CLI and its `help` banner
 
@@ -44,7 +46,7 @@ The text CLI of every ZephCore role. Commands are sent over USB serial (CDC-ACM)
 | `start dfu` | *(ZephCore only)* nRF52: reboot into the UF2 bootloader for drag-and-drop update. ESP32-S3: reboot into the ROM download mode on USB-Serial-JTAG (`303a:1001`), so ordinary `esptool write-flash` and browser flashers can reach the chip. Every other chip replies with an error and does **not** reboot — ESP32-C3/C6 and classic ESP32 never lose the port to USB OTG so esptool resets them itself, and nRF54L15/MG24/STM32WL have no USB device peripheral and are flashed over SWD |
 | `start ota` | nRF52: reboot into BLE OTA DFU mode. ESP32 repeater (S3/C-series): start the WiFi AP + HTTP OTA server, `Started: http://192.168.100.1/update`. ESP32 companion built with `--sysbuild` (releases; not the Heltec V3, Wireless Tracker or the C6 boards): open the BLE OTA window, `BLE OTA open for 600 s`; a passkey-bonded nRF Connect Device Manager uploads `<board>-update.bin` and resets the node; the window stays open while an upload runs. Again while open: `BLE OTA already open (<n> s left)`. Every other build replies `Err: no OTA in this build - flash over USB` and does **not** reboot |
 | `stop ota` | *(ZephCore only)* ESP32: stop the WiFi OTA server (`OTA stopped`) or close the BLE OTA window (`BLE OTA closed`); `OTA not active` when nothing is open, `Not supported` elsewhere |
-| `clkreboot` | Set clock to a fixed reference time (15 May 2024 8:50pm UTC) then reboot. On a board with a hardware RTC the reference time is written to the chip too, as upstream, so the reset survives the reboot |
+| `clkreboot` | Set clock to a fixed reference time (15 May 2024 8:50pm UTC) then reboot. The one command that moves the clock back at once. On a board with a hardware RTC the reference time is written to the chip too, as upstream, so the reset survives the reboot |
 | `powersaving` / `powersaving on` / `powersaving off` | Upstream's command and replies. On ESP32 light-sleep builds (repeaters of boards with `light_sleep: true`, companions of boards with `light_sleep_companion: true`) it gates light sleep: `off` (persisted) keeps the SoC awake, which also keeps a USB Serial/JTAG console attached; `on` allows sleep again, replying `on - After N s (console window)` while the console window is open, else `on - Immediate effect`. Default **on** on those repeaters, and prefs from firmware that stored the field without acting on it are read as on once. Default **off** on companions: a companion sleeps only after `powersaving on`, and then not while a USB host is attached, the display is on, or a Bluetooth link is not yet encrypted. nRF52/nRF54L: stored, replies `on - Immediate effect` (they always idle in System ON; `off` changes nothing). Other boards: `Board not supported` |
 
 ---
@@ -54,8 +56,8 @@ The text CLI of every ZephCore role. Commands are sent over USB serial (CDC-ACM)
 | Command | Description |
 |---------|-------------|
 | `clock` | Display current UTC time |
-| `clock sync` | Sync clock from the sender's timestamp (only advances, cannot go backwards). Arms the 7-day mesh-time-sync suppression window. |
-| `time <unix_timestamp>` | Set RTC to a specific Unix timestamp (cannot go backwards). Arms the 7-day mesh-time-sync suppression window. |
+| `clock sync` | Sync clock from the sender's timestamp. A later time is set at once; an earlier one is slewed (the clock runs at 11/12 speed until it matches, so it never goes back; reply `OK - clock slewing back <n> s`), unless it is before the firmware's build day (`ERR: clock cannot go before the build day`). Arms the 7-day mesh-time-sync suppression window. |
+| `time <unix_timestamp>` | Set RTC to a specific Unix timestamp. A later time is set at once; an earlier one is slewed as for `clock sync` (reply `OK - clock slewing back <n> s`), unless it is before the firmware's build day (`(ERR: clock cannot go before the build day)`). Arms the 7-day mesh-time-sync suppression window. |
 
 Every clock set (these commands, GPS, the app, mesh time sync, SNTP) is also written to the board's hardware RTC when it has one, so the time survives a power-off.
 
@@ -84,8 +86,8 @@ Every clock set (these commands, GPS, the app, mesh time sync, SNTP) is also wri
 
 | Command | Description |
 |---------|-------------|
-| `password <new_password>` | Set the admin password (**max 15 characters**) |
-| `setperm <perms_hex> <pubkey_hex>` | *(ZephCore only)* Set ACL permissions for a node (app format: 2-char hex perms first) |
+| `password <new_password>` | Set the admin password (**max 15 characters**). An empty one is refused: a stored empty admin password matches no login, so admin is then only reachable through the ACL (`setperm`) or the serial console |
+| `setperm <perms_hex> <pubkey_hex>` | *(ZephCore only)* Set ACL permissions for a node (app format: 2-char hex perms first). A small-order key (the all-zero key among them) is refused with `Err - invalid params` |
 | `setperm <pubkey_hex> <perms_dec>` | Set ACL permissions for a node (Arduino format: pubkey first, decimal perms) |
 | `get acl` | *(USB only)* List all ACL entries, as upstream: `ACL:` then one `<perms hex> <public key hex>` line per entry, printed straight to the console (the `  -> ` reply line is empty). Guest entries (permissions 0) are skipped. |
 
@@ -93,7 +95,7 @@ Every clock set (these commands, GPS, the app, mesh time sync, SNTP) is also wri
 
 > **`allow.read.only` is room-server only.** `RoomServerMesh.cpp` is its sole consumer; `RepeaterMesh.cpp` never reads it, so on a repeater the setting silently did nothing. The CLI now only exposes it on `CONFIG_ZEPHCORE_ROLE_ROOM_SERVER` builds — a deliberate divergence from Arduino MeshCore, whose shared CommonCLI offers the knob on every role. The pref itself is unchanged: it stays byte 114 of the on-flash prefs layout, identical to Arduino's, so existing prefs files are unaffected.
 
-> **Guest access differs by role, matching Arduino MeshCore.** On a **repeater**, an empty `guest.password` (the default) means *open* guest access — a blank submitted password logs in as `PERM_ACL_GUEST`, which cannot run CLI commands or read the access list, so it gets login plus status/telemetry only. On a **room server**, an empty `guest.password` *disables* guest login, so a room is never accidentally left open; to run an open room use `set allow.read.only on`, which grants read-only (`PERM_ACL_GUEST`), not post rights. Set a non-empty `guest.password` to require one on either role.
+> **Guest access differs by role, matching Arduino MeshCore.** On a **repeater**, an empty `guest.password` (the default) means *open* guest access — a blank submitted password logs in as `PERM_ACL_GUEST`, which cannot run CLI commands or read the access list, so it gets login plus status/telemetry only. On a **room server**, an empty `guest.password` *disables* guest login, so a room is never accidentally left open; to run an open room use `set allow.read.only on`, which grants read-only (`PERM_ACL_GUEST`), not post rights. Set a non-empty `guest.password` to require one on either role. On both roles a login only ever raises a client's role, never lowers it; lowering is `setperm`'s.
 
 ---
 
@@ -164,20 +166,30 @@ Regions control which flood packets the repeater forwards. The region tree is hi
 
 | Command | Description |
 |---------|-------------|
-| `gps` | GPS status in upstream's form: `on, active\|standby, fix\|no fix, N sats`, `off`, or `Can't find GPS`. `standby` (upstream: `deactivated`) means on but asleep between duty-cycle fixes. `Can't find GPS` also when the boot probe heard no NMEA within 10 s of the first power-on (no module fitted), until the next boot; the other `gps` commands then answer `gps toggle not found` / `gps provider not found` / `error` |
-| `get gps` | *(ZephCore only)* The detail: `> on state=<off\|standby\|acquiring> sats=N fix=Ns ago lat= lon=`, or `no fix next=Ns` (seconds to the next wake); `> off`; `> not found` where `gps` says `Can't find GPS` |
-| `gps diag` | Receiver liveness, in upstream's key form: `req:<0\|1> en:<0\|1> ok:<n> sat:<n> fix:<0\|1> fa:<ms\|never> bc:<n> sc:<n>`. `req` is the requested setting, `en` the module powered and searching (0 in duty-cycle standby), `ok` NMEA sentences the driver has parsed since boot (a count that stops rising means the module or its UART went silent, whatever `sat` says), `fa` the age of the last validated fix, `bc`/`sc` module power-on/off counts. Upstream's UART byte and bad-checksum counters are absent: the GNSS driver only passes valid sentences. Module configuration results are `get gps diag` |
-| `gps sync` | Take a fresh fix now (wake the GPS or extend its window); the fix sets the clock. `gps is off` / `gps provider not found` otherwise |
-| `gps on` | Enable GPS module |
-| `gps off` | Disable GPS module. Persisted: a repeater or room server with GPS off stays off across reboots. A full power-off on every board (nothing is kept powered for a fast restart, so the fix after `gps on` is a cold start with the long acquire window). Boards whose GPS has no power line (RAK4631, RAK3401 1W, Station G2) put the module to sleep over UART |
-| `gps setloc` | Update stored latitude/longitude from the last GPS fix (unchanged if there has been none since boot) |
-| `gps advert` | Show current location advertising policy |
-| `gps advert none` | Do not include location in advertisements |
+| `gps` | GPS status, upstream's form (1.18 GPS rework, `6c9600e1`): `> on, <activity>, <last fix>, <mode>` or `> off, <mode>`. Activity: `active` (acquiring), `waiting` (asleep between duty-cycle fixes), `inactive`. Last fix: `N sats <age> ago` or `no fix` (age in `s`, `m` or `h`, rounded down). Mode: `continuous` or `periodic (Ns)` (`gps period`). `Error, gps provider not found` when there is no GPS, which also covers a boot probe that heard no NMEA within 10 s of the first power-on (no module fitted), until the next boot. Upstream's `off(hw)` (a hardware GPS switch) does not occur here |
+| `get gps` | *(ZephCore only)* The detail: `> on state=<off\|standby\|acquiring> sats=N fix=Ns ago lat= lon=`, or `no fix next=Ns` (seconds to the next wake); `> off`; `> not found` where `gps` says `Error, gps provider not found` |
+| `gps diag` | Receiver liveness, in upstream's key form: `> req:<0\|1> en:<0\|1> ok:<n> sat:<n> fix:<0\|1> fa:<ms\|never> bc:<n> sc:<n>`. `req` is the requested setting, `en` the module powered and searching (0 in duty-cycle standby), `ok` NMEA sentences the driver has parsed since boot (a count that stops rising means the module or its UART went silent, whatever `sat` says), `fa` the age of the last validated fix, `bc`/`sc` module power-on/off counts. Upstream's UART byte and bad-checksum counters are absent: the GNSS driver only passes valid sentences. Module configuration results are `get gps diag` |
+| `gps sync` | Take a fresh fix now (wake the GPS or extend its window); the fix sets the clock. `OK`; `Error, gps is off` (upstream instead waits for the next fix) / `Error, gps provider not found` |
+| `gps fix` | The last fix, upstream's form: `> Fix (N sat): <lat>, <lon>` while the fix is live (acquiring, a fix in the last 2 s), `> Fix <age> ago (N sat)[, acq <t>]: <lat>, <lon>` otherwise, `> No fix[, acq <t>]` before any fix since boot. `acq` is how long the current acquire window has run, shown while acquiring |
+| `gps once` / `gps once -s` | A fix now. GPS off: powered on for one acquire window (the long cold-start one) and off again after a validated fix or the timeout, `OK - turning on and acquiring`; nothing is saved, and `gps on` during the window keeps it on. In duty-cycle standby: woken now, `OK - waking gps`. Already acquiring: the window is extended as `gps sync`, `OK - gps already on`. `-s` is accepted and changes nothing: every validated fix sets the clock here. `Error, gps provider not found` without a GPS |
+| `gps period` / `gps period <value>` | The acquisition period, upstream's name for `set gps duty`: the same setting. `> 0 (continuous)` or `> N` (seconds). A value is digits with an optional `s`, `m`, `h` or `d` (`30m`, `48h`, `2d`); `0` = continuous. Setting it also turns the GPS on (saved), as upstream; clamped like `set gps duty` (10 s to 1 week), so `gps period 5` stores 10. `Error, invalid gps period` / `Error, gps provider not found`. Stored in prefs.json as `gps.int`; upstream's new `gps.period` key is not written, so the prefs.json format is unchanged |
+| `gps firstfix` / `gps firstfix <value>` | Limit of a first-fix acquire window, upstream's command (#3823): `> N` (seconds) or `> 0 (no limit)`. A value takes `gps period`'s syntax (`30m`, `1h`); `0` = search until a fix; at most `1d`. `OK`, `Error, invalid first fix timeout`, `Error, gps provider not found`. Saved (`gps.ffix`); unset, the build default (`CONFIG_ZEPHCORE_GPS_FIRST_FIX_TIMEOUT_SEC`, 300 s) applies, where upstream's default is 1 h. A first-fix window under way takes the new value at once, counted from its start. **Where upstream differs:** upstream applies it to periodic windows until the first fix since boot; here it is the window after enable and, on a companion, every window after a full power-off (`set gps standby`), the first window of a repeater included. A `gps once` window stays bounded with `0` (by the build default) |
+| `gps fix_stats` | Time to first fix, upstream's form: `> ttf:<last>/<max> ok:<n> miss:<n>`. `ttf` is the time from the start of an acquire window to its first good fix (4+ satellites, rounded to the second, one unit), `-` before any; `ok` / `miss` the current run of windows that got a fix / ended without one. A window that `gps off` cuts short counts as neither. RAM only, since boot |
+| `gps guard` | *(builds with `CONFIG_ZEPHCORE_GPS_GUARD`, as upstream's `GPS_GUARD`)* Anti-spoofing guard status: `> <fix> time <time>`. Fix: `ok Nsat` (trusted), `settle n/5` (consistent fixes so far), `rej <sats\|hdop\|region\|fence\|jump>[ <d>km]`, `no fix Nsat`. Time: `ok +Ns` (last GPS time taken, offset to the clock), `wait` (taken before, no current trusted fix to check again, e.g. asleep between fixes), `rej <nofix\|range\|step>[ Ns]`, `-` (none yet). `... ALERT gps-clk +Ns Mm` while a trusted fix has disagreed with the clock by the same offset for an hour or more; `> off` when off. `Error, gps guard not supported` without a GPS |
+| `gps guard on` / `gps guard off` | Turn the guard on or off; saved (`gps.guard`, default on). Off: every fix and GPS time is taken, as a build without it. `OK` |
+| `gps guard accept` | While a time alert is up: take the GPS time and set the clock. `OK - clock set from GPS`; `Error, no time alert`; `Error, no current trusted fix with the alerted time` |
+| `gps fence` / `gps fence <metres>` | Radius around the reference position (`gps ref`) outside which fixes are rejected; `0` = off, at most 20000000. Default `CONFIG_ZEPHCORE_GPS_GUARD_FENCE_M` (1000); a value set here is saved (`gps.fence`). `> N`; `OK` / `Error, invalid fence` |
+| `gps ref` | The fence's reference position, `> <lat>, <lon>`: the configured `lat`/`lon` on a repeater or room server, following `set lat`, `set lon` and `gps setloc`. A companion has none (`0.000000, 0.000000`, fence off): its lat/lon follows the GPS, as upstream |
+| `gps on` | Enable GPS module. `OK` / `Error, gps toggle not found` |
+| `gps off` | Disable GPS module, `OK`. Persisted: a repeater or room server with GPS off stays off across reboots. A full power-off on every board (nothing is kept powered for a fast restart, so the fix after `gps on` is a cold start with the long acquire window). Boards whose GPS has no power line (RAK4631, RAK3401 1W, Station G2) put the module to sleep over UART |
+| `gps setloc` | Update stored latitude/longitude from the last GPS fix (unchanged if there has been none since boot). `OK` |
+| `gps advert` | Show current location advertising policy: `> none`, `> share` or `> prefs` |
+| `gps advert none` | Do not include location in advertisements. `OK`; `Error, invalid policy` for anything else |
 | `gps advert share` | Include live GPS location in advertisements |
-| `gps advert prefs` | Include stored lat/lon from prefs in advertisements |
-| `set gps duty <sec>` | *(ZephCore only)* GPS duty interval (standby seconds between fixes). `0` = always-on (continuous; streams fresh fixes, can download a full almanac). Floor 10s, cap 604800 (1 week). Persists to flash, applied live. |
+| `gps advert prefs` | Include stored lat/lon from prefs in advertisements. `get advert.loc` / `set advert.loc` are the same setting under upstream's newer name |
+| `set gps duty <sec>` | *(ZephCore only)* The setting upstream calls `gps period` (seconds only, does not turn the GPS on). GPS duty interval (standby seconds between fixes). `0` = always-on (continuous; streams fresh fixes, can download a full almanac). Floor 10s, cap 604800 (1 week). Persists to flash, applied live. |
 | `set gps duty default` | *(ZephCore only)* Reset GPS duty to the role default (repeater/room 48h, companion 300s) |
-| `set gps standby <sec>` | *(ZephCore only)* Every board. Duty intervals up to `<sec>` keep the GPS module's state between fixes (a fix in seconds on wake); longer intervals power it off fully (cold start, minutes, but no draw in between) and give each wake the long acquire window (300 s on a companion instead of 120 s; servers always use 300 s). `0` = always power off fully. Default 3600. Cap 604800. Persists to flash; applies at the next standby. What "keeps its state" means depends on the board: backup sleep with the RTC supply kept (T1000-E, MeshTracker X1), the module's standby pin with the supply kept (SenseCAP Solar). A board with a single way to switch its GPS off (a bare supply switch, a bare standby pin such as the Wio Tracker L1, or the UART sleep command) does the same on both sides of the limit. |
+| `set gps standby <sec>` | *(ZephCore only)* Every board. Duty intervals up to `<sec>` keep the GPS module's state between fixes (a fix in seconds on wake); longer intervals power it off fully (cold start, minutes, but no draw in between) and give each wake the long acquire window (`gps firstfix`, 300 s by default, on a companion instead of 120 s; servers always use 300 s after their first window). `0` = always power off fully. Default 3600. Cap 604800. Persists to flash; applies at the next standby. What "keeps its state" means depends on the board: backup sleep with the RTC supply kept (T1000-E, MeshTracker X1), the module's standby pin with the supply kept (SenseCAP Solar). A board with a single way to switch its GPS off (a bare supply switch, a bare standby pin such as the Wio Tracker L1, or the UART sleep command) does the same on both sides of the limit. |
 | `set gps standby default` | *(ZephCore only)* Reset the standby threshold to 3600 s |
 | `set gps diag <0\|1\|on\|off>` | *(ZephCore only)* Arm GPS module-configuration diagnostics (see below). Not persisted — clears on reboot |
 
@@ -230,7 +242,76 @@ As upstream, the one setting is `gps` (`0`/`1`), listed only on a board with a G
 
 | Command | Description |
 |---------|-------------|
-| `tempradio <freq>,<bw>,<sf>,<cr>,<timeout_mins>` | Apply temporary radio parameters; automatically reverts after `timeout_mins`. Constraints: freq 150–2500 MHz, bw 7–500 kHz (**7–1000 on LR2021 boards**), sf 5–12, cr 5–8. Saved prefs are never mutated — concurrent `set` commands and reboots both restore the real saved values. That now covers adaptive CAD too: the visited preset runs at its own base detPeak (the learned offset addresses a different ladder there), the staircase is suspended for the duration so no visitor value can reach prefs, and the revert restores the learned offset. `get cad` shows `a:tmp` while the window is open. The anti-mute TX-starvation safety still runs, on the visitor's offset. |
+| `tempradio <freq>,<bw>,<sf>,<cr>,<timeout_mins>` | Apply temporary radio parameters; automatically reverts after `timeout_mins` (1–35000, about 24 days; longer is refused). Constraints: freq 150–2500 MHz, bw a LoRa bandwidth: 7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250 or 500 kHz (LR1110 boards start at 10.4, LR2021 boards at 31.25 and also take 203, 406, 812 and 1000, SX127x boards start at 62.5). Any other value is refused, sf 5–12, cr 5–8. Saved prefs are never mutated — concurrent `set` commands and reboots both restore the real saved values. That now covers adaptive CAD too: the visited preset runs at its own base detPeak (the learned offset addresses a different ladder there), the staircase is suspended for the duration so no visitor value can reach prefs, and the revert restores the learned offset. `get cad` shows `a:tmp` while the window is open. The anti-mute TX-starvation safety still runs, on the visitor's offset. |
+
+---
+
+## Forwarder (ZephCore only; `CONFIG_ZEPHCORE_ROLE_FORWARDER`)
+
+The forwarder is one node on two radios: side `a` is the `lora0` radio, side `b` the `lora1` radio (fixed to the
+hardware; renaming a side does not change it). It takes the repeater's whole CLI. Each radio has its own copy of the
+keys below; everything else is the node's and is the same on both sides (ADR 0015). How it works, setup and
+rule examples: [FORWARDER.md](FORWARDER.md).
+
+**Per-radio keys** (`get`/`set`): `name`, `radio`, `freq`, `tx`, `af`, `dutycycle`, `rxdelay`, `txdelay`,
+`direct.txdelay`, `int.thresh`, `agc.reset.interval`, `cad.auto`, `cad.busycap`, `cad.ceiling`, `cad.offset`,
+`cad.reset`, `cad.stats`, `probe.interval`, `lbt.cadsym`, `lbt.stats`, `freqerr`, `dc.restarts`, `extra.sf`, `radio.rxgain`,
+`radio.fem.rxgain`, `rxduty`, `advert.interval`, `flood.advert.interval`, `path.hash.mode`.
+**Per-radio commands**: `tempradio`, `advert`, `advert.zerohop`, `stats-radio`, `stats-packets`,
+`discover.neighbors`.
+
+| Where the line comes from | Per-radio key without suffix | `.peer` suffix | `.a` / `.b` suffix |
+|---|---|---|---|
+| Remote admin over LoRa | the side you are logged in through | the other side | that side |
+| USB serial | refused: `Err - <key> is per radio, use <key>.a or <key>.b` | refused | that side |
+
+The suffix goes on the key or command word: `set freq.b 869.432`, `get name.peer`, `set radio.a 869.618,62.5,8,5`,
+`tempradio.b 869.4,62.5,7,5,10`, `advert.zerohop.b`, `stats-radio.a`. A shared key with a suffix is refused
+(`Err - <key> is shared by both radios, no suffix`). Over serial, `advert` and `advert.zerohop` without a suffix
+send from both radios, and `clear stats` always clears both; the reply then has an `a:` and a `b:` line.
+`neighbors` lists both radios' neighbours, each line ending in `:a` or `:b`. `get role` answers `forwarder`.
+
+### `fwd` — what crosses between the radios
+
+Rules are checked after the repeater's own forwarding checks (hop limits, regions, `loop.detect`, `filter`), only
+for packets that would cross. First match wins; with no match the default applies. A new forwarder has no rules and
+`default deny`: nothing crosses until rules are added. Rules persist in `/lfs/repeater/fwd`.
+
+| Command | Description |
+|---------|-------------|
+| `fwd` / `fwd list [n]` | The rules, numbered, from rule `n` on (for replies too long for one radio packet), and the default |
+| `fwd add <dir> <allow\|deny> [field ...]` | Append a rule. `<dir>` is `a>b`, `b>a` or `both` |
+| `fwd ins <n> <dir> <allow\|deny> [field ...]` | Insert a rule at position `n` |
+| `fwd del <n>` | Delete rule `n` |
+| `fwd default allow\|deny` | What a packet no rule matches gets |
+| `fwd clear` | Delete every rule; the default stays |
+| `fwd stats [n]` | Packets carried each way (`a>b:`, `b>a:`, counted when queued on the far radio), then how often each rule and the default decided, since boot |
+| `fwd help` | Syntax summary |
+
+Fields (all given must match):
+
+| Field | Matches |
+|---|---|
+| `route=` | `flood` (both kinds), `uflood` (un-scoped), `tflood` (region-scoped transport flood), `direct`; a comma list |
+| `type=` | payload type: `req`, `resp`, `txt`, `ack`, `advert`, `grp_txt`, `grp_data`, `anon_req`, `path`, `trace`, `multipart`, `control`, `raw`; a comma list |
+| `region=` | the packet's transport code is the region's. `#name`, or a bare name, is the public hashtag region; `$name` is a private region from the region map |
+| `channel=` | a `grp_txt`/`grp_data` packet that verifies with the channel: `#name` (hashtag channel) or the 32-hex-char key. The hash byte and the MAC must both match |
+| `hops<=` | the hop count as received, 0–63 |
+
+A direct packet only reaches the rules when the forwarder is its next hop, and not when the hop after the forwarder is
+a neighbour heard only on the radio it arrived on, so `fwd add both allow route=direct` carries replies and paths without
+carrying another node's direct traffic. A region-scoped flood reaches the rules only if its region is in the region
+map with floods allowed (`region put`), as on a repeater. The filter of a meshcore-forwarder that carries all direct
+traffic and floods of region `#cs` or channels `#cs`/`#hamradio`:
+
+```
+region put #cs
+region save
+fwd add both allow route=direct
+fwd add both allow region=#cs
+fwd add both allow type=grp_txt channel=#cs
+fwd add both allow type=grp_txt channel=#hamradio
+```
 
 ---
 
@@ -258,6 +339,20 @@ All `set uplink.*` changes are saved immediately and only applied after reboot.
 | `set uplink.mqtt.user <user>` | Set MQTT username *(reboot required)* |
 | `set uplink.mqtt.password <pass>` | Set MQTT password *(reboot required)* |
 | `set uplink.mqtt.iata <code>` | Set MQTT site code *(reboot required)* |
+
+---
+
+## Companion BLE
+
+Companion builds. Upstream's commands and replies (#3754); reachable over USB, from the app's CLI and, as upstream, over the air from a contact with remote CLI permission.
+
+| Command | Description |
+|---------|-------------|
+| `get ble.name` | The Bluetooth name: `> <name>`, the saved one or the default `MeshCore-<node name>` |
+| `set ble.name <name>` | Advertise `<name>` instead of the default, without the `MeshCore-` prefix (so apps that filter on it no longer list the node). Saved (`comp.ble_name`, up to 31 characters); `> BLE name is now <name> (reboot to apply)`. `Error, bad chars` for `[ ] \ : , ? *`, as `set name`. The advertised name is cut to 28 characters and to printable ASCII (`;` becomes `-`), as the default; a name with nothing left after that falls back to the default |
+| `set ble.name` | Back to the default: `> BLE name reset to MeshCore-<node name> (reboot to apply)` |
+
+Applies at the next boot, as upstream. Renaming the node (`set name`, the app) changes the default name at once; a saved `ble.name` stays.
 
 ---
 
@@ -319,7 +414,7 @@ The observer role (ESP32, `boards/common/observer.conf`) has its own CLI and, ap
 | `set name <name>` | Node name |
 | `set freq <mhz\|hz>` | 300–1000 MHz; a value above 1000000 is read as Hz (`869618000`) |
 | `set sf <7-12>` | Spreading factor |
-| `set bw <idx\|khz>` | Index `0`–`5` = 125, 250, 500, 62.5, 41.7, 31.25 kHz; any other number is kHz, 7–500 (7–1000 on LR2021) |
+| `set bw <idx\|khz>` | Index `0`–`5` = 125, 250, 500, 62.5, 41.7, 31.25 kHz; any other number is kHz and must be a LoRa bandwidth: 7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250 or 500 kHz (LR1110 boards start at 10.4, LR2021 boards at 31.25 and also take 203, 406, 812 and 1000, SX127x boards start at 62.5). Any other value is refused |
 | `set cr <5-8>` | Coding rate |
 | `set lat <-90..90>` / `set lon <-180..180>` | Position in decimal degrees. Once a position is set and the name is no longer the default, the observer publishes its own advert to MQTT |
 | `set meshtimesync <on\|off>` | Mesh clock consensus correction. See `MESHTIMESYNC.md` |
@@ -349,15 +444,15 @@ The observer role (ESP32, `boards/common/observer.conf`) has its own CLI and, ap
 | `get lon` | Stored longitude |
 | `get dutycycle` | Duty cycle as percentage (e.g. "50.0%") |
 | `get af` | Raw airtime factor value |
-| `get txdelay` | Adaptive TX delay status: contention estimate and flood delay factor |
+| `get txdelay` | *(ZephCore)* Contention estimate (copies heard per forward) and the LBT slot window it sizes, e.g. `> slots (est=4.2 win=10)`. Forwards and retries after a busy channel wait a random number of slots from the window; it is 10 slots, more on dense sites (up to 64) |
 | `get rxdelay` | *(deprecated)* Always returns "adaptive (rxdelay deprecated)" |
 | `get direct.txdelay` | *(deprecated)* Always returns "adaptive (direct.txdelay deprecated)" |
-| `get backoff.multiplier` | *(ZephCore only)* Per-dupe reactive backoff multiplier |
 | `get flood.max` | Max flood retransmit hops |
 | `get flood.max.unscoped` | Max retransmit hops for un-scoped floods |
 | `get flood.max.advert` | Max retransmit hops for ADVERT floods |
 | `get flood.advert.interval` | Flood advertisement interval in hours |
 | `get advert.interval` | Local advertisement interval in minutes |
+| `get advert.loc` | Location advertising policy: `none`, `share` or `prefs` (the setting `gps advert` shows; as upstream `bed72861`) |
 | `get allow.read.only` | *(room server only)* Whether read-only clients are allowed |
 | `get guest.password` | Guest access password |
 | `get owner.info` | Owner/contact info (pipes `\|` display as newlines) |
@@ -366,11 +461,12 @@ The observer role (ESP32, `boards/common/observer.conf`) has its own CLI and, ap
 | `get leds.radio` | *(ZephCore only)* Activity-LED mode: `tx`, `rx`, `all` or `off`. Appends `(no radio LED on this board)` where the board has neither a `lora-tx-led` nor a `lora-tx-pwm-led` alias |
 | `get leds.hb` | *(ZephCore only)* Heartbeat-LED mode: `all`, `hb`, `unread` or `off`. Appends `(no heartbeat LED on this board)` where the board has neither `led0` nor `led1` |
 | `get leds.brightness` | *(ZephCore only)* Brightness of a PWM-capable heartbeat/activity LED, `0` to `100` as a percentage. Boards without a `heartbeat-pwm-led` / `lora-tx-pwm-led` alias still report a value (nothing reads it) |
-| `get buzzer` | *(ZephCore only; room server only)* Buzzer/vibration mode as `<n> (<name>)`: `0 (silent)`, `1 (sound+vib)`, `2 (vibrate)`, `3 (sound)`. Compiled out on repeater builds (`#ifndef ZEPHCORE_REPEATER`) — a repeater answers `unknown config: buzzer`. |
+| `get buzzer` | *(Companion and room server)* Buzzer/vibration mode as `<n> (<name>)`: `0 (silent)`, `1 (sound+vib)`, `2 (vibrate)`, `3 (sound)`; upstream's companion replies `> on` / `> off`. On a companion also over the air from a contact with remote CLI permission, as upstream. Compiled out on repeater builds (`#ifndef ZEPHCORE_REPEATER`) — a repeater answers `unknown config: buzzer`. |
 | `get agc.reset.interval` | Removed — replies `Removed - Automatic AGC reset is on`. Periodic AGC recalibration was deleted (it reset the noise floor to its unseeded sentinel on every fire). Use `set rxduty` to cut RX current. |
 | `get multi.acks` | Extra ACK transmit count (`0` or `1`) |
 | `get path.hash.mode` | Path hashing algorithm: `0`, `1`, or `2` |
 | `get loop.detect` | Loop detection level: `off`, `minimal`, `moderate`, or `strict` |
+| `get twin.guard` | *(ZephCore only, repeater and forwarder)* Twin guard state and the damaged flood copies it has not forwarded since boot or `clear stats`: `> on, 123 refused`. Room servers and companions answer `unknown config` |
 | `get radio.rxgain` | RX gain boost: `on` or `off` |
 | `get radio.fem.rxgain` | External FEM's LNA in the RX path: `on` (through the LNA) or `off` (bypassed). Default `on` |
 | `get rxduty` | *(ZephCore only)* RX duty cycle mode: `0` or `1` |
@@ -385,11 +481,14 @@ The observer role (ESP32, `boards/common/observer.conf`) has its own CLI and, ap
 | `get loop.wakes` | *(ZephCore only)* Debug builds only (`CONFIG_ZEPHCORE_LOOP_WAKE_STATS`, on in `debug.conf`). Event-loop wakes since boot: `wakes=N up=Ss` then a count per event bit (`bN=`, the role's `MESH_EVENT_*` bit numbers; one wake can carry several bits). Wakes per second = wakes / up. Read it twice and take the difference to measure a window. |
 | `get mem [<n>]` | *(ZephCore only)* Builds with `CONFIG_ZEPHCORE_MEM_STATS` only (off by default, also in `debug.conf`). One line per call, `n` counting from 0 (the default): first the threads, `t <n> <name> prio=<p> size=<stack bytes> peak=<used> free=<unused>`, then the kernel heaps, `h <n> <address> size=<bytes> alloc=<now> peak=<max>`, then `end`. For sizing stacks and heaps against measured use; resolve a heap address with `nm` on `zephyr.elf`. |
 | `get dc.restarts` | *(ZephCore only)* Duty-cycle re-arm counter — RxTimeout re-arms **plus** parked-RX watchdog recoveries, sharing one total. **Read it as a rate: divide by uptime.** A bare count is not interpretable, and the two sources it merges cost very differently. An RxTimeout re-arm is ~7 ms of deaf time (the `Calibrate(ALL)` gap in the driver's `restart_rx`) after which the chip returns to duty cycle immediately — packets, not power. A watchdog recovery means the chip sat parked in *full RX* for one to two watchdog periods (`2·(preamble+8)` symbols, floored at 250 ms) — power, not packets, since parked RX still receives. The counter cannot tell you which, so read the worst case. **Measured normal: ~250/hr on a high site at SF8/BW 62.5** (one every ~14 s), where the worst case — every event a park — costs about 3.5% of the duty cycle's savings. Nothing to act on below roughly **2000/hr**; above that the parked-RX share starts eating a meaningful fraction of the saving and it becomes worth splitting the counter to find out. A high rate means the preamble detector is tripping without a decodable packet following, which on an elevated site is usually distant marginal traffic rather than interference — cross-check `get cad.stats`, whose adaptive detPeak offset rises independently in a genuinely busy RF environment. Reset by `clear stats`. |
+| `get lbt.cadsym` / `set lbt.cadsym <4\|8\|16>` | *(ZephCore only, LBT-logging builds: `lbt_logging.conf`)* LBT CAD length in symbols, for trials. RAM only; a reboot returns to 4. The node caps it so 8 preamble symbols remain (4 only at SF9 and above), the backoff slot follows it, and setting it resets the `get cad.stats` probe statistics. |
 | `get cad` | Always `on` — ZephCore performs CAD/LBT unconditionally and has no enable knob. Kept as a boolean reply for Arduino MeshCore app compatibility; the real status lives in `get cad.stats`. |
 | `get cad.auto` | *(ZephCore only)* Whether the adaptive-CAD staircase is acting on probe statistics (`on`/`off`). Set with `set cad.auto`. |
 | `get cad.offset` | *(ZephCore only)* Operating detPeak offset from the chip family's per-SF/per-bandwidth base, signed. Also shown as `o` in `get cad.stats`, alongside the absolute peak it resolves to. |
+| `get cad.ceiling` | *(ZephCore only)* Seconds a packet may be held back by listen-before-talk before it is sent without it. Set with `set cad.ceiling`. |
 | `get cad.busycap` | *(ZephCore only)* Faint-tolerance / airtime cap in percent, or `0 (off)`. Also shown as `bc` in `get cad.stats`. |
-| `get cad.stats` | *(ZephCore only)* Adaptive-CAD status: header (`a` auto on/off, `o` operating detPeak offset, `pk` absolute peak with family base, `sp` noise-floor RSSI burst quality as `mean-spread-dB/zero-spread-%` (plus `(burst-count rN/bN/aN/dN)` on the local USB console, omitted over the air to protect the 161 B reply budget, where `r` is completed RSSI reads, `b` reads the chip refused as busy, `a` bursts abandoned because of one, and `d` attempts turned away before a burst even started by the duty-cycle sleep window — on a healthy radio `b`/`a` stay at 0, and a large `a` against a near-zero burst count is the signature of a sampler being refused rather than one losing the odd read) — a non-zero mean proves the 8 reads are independent however high the share climbs; only mean `0.0` with a high share indicts the sampler. See `ADAPTIVE_CAD.md`. `bc` busy cap), then a 3-rung window around the operating offset (`*` marks it) with probe/busy/fp/tp counts and false-positive rate — the three levels the knee controller reads. Probing runs even while `cad.auto` is off (dry-run), so this is the observation tool for picking a site-appropriate detPeak. See `ADAPTIVE_CAD.md`. Not available on SX127x boards (no hardware CAD). |
+| `get cad.stats` | *(ZephCore only)* Adaptive-CAD status: header (`a` auto on/off, `o` operating detPeak offset, `pk` absolute peak with family base, `sp` noise-floor RSSI burst quality as `mean-spread-dB/zero-spread-%` (plus `(burst-count rN/bN/aN/dN/cN/lN)` on the local USB console, omitted over the air to protect the 161 B reply budget, where `r` is completed RSSI reads, `b` reads the chip refused as busy, `a` bursts abandoned because of one, `d` attempts turned away before a burst even started by the duty-cycle sleep window, `c` bursts read a second time because they were a seed or 6 dB or more below the floor (the RSSI start-up dip after a receive restart), and `l` bursts dropped because even the second read lay below thermal noise — on a healthy radio `b`/`a` stay at 0, and a large `a` against a near-zero burst count is the signature of a sampler being refused rather than one losing the odd read) — a non-zero mean proves the 8 reads are independent however high the share climbs; only mean `0.0` with a high share indicts the sampler. See `ADAPTIVE_CAD.md`. `bc` busy cap), then a 3-rung window around the operating offset (`*` marks it) with probe/busy/fp/tp/u counts and false-positive rate — the three levels the knee controller reads. `u` is busy probes after which a preamble or header was seen but nothing decoded: a real transmitter, not counted as a false positive. Probing runs even while `cad.auto` is off (dry-run), so this is the observation tool for picking a site-appropriate detPeak. See `ADAPTIVE_CAD.md`. Not available on SX127x boards (no hardware CAD). |
+| `get lbt.stats` | *(ZephCore only)* Listen-before-talk outcomes, one line: `streak` how long LBT has been refusing every transmit right now and `max` the longest such run, `ref` refusals since the last transmit that got out after a clear CAD (counted only; the retry is a random 1-10 slots, counted from the end of the reception the node was waiting for). Then per attempt: `clr` CAD clear and transmitted, `busy` CAD busy with its share of `clr`+`busy`, `rx` busy verdicts followed by a reception within one max-length packet (the busy was real; it undercounts, since a packet whose preamble was missed cannot be decoded), `err` driver errors, `gate` attempts refused before the driver (radio not ready, receiving, previous transmit still ending), `slot` the retry slot width (one CAD + 3 ms), `cad` the CAD length in symbols (4 by default), `ceil` sends made without LBT past `cad.ceiling`. A busy is not transmitted over; it is re-queued and retried a random number of slots after the reception it heard ends, until `cad.ceiling`. SX127x boards show `lbt:none` (no hardware CAD). Reset by `clear stats`. |
 | `get extra.sf` | LR2021 side detectors: the extra spreading factors currently received alongside `sf`, comma-separated (bare, no `> ` prefix), or `No extra SF configured`. Reflects the saved prefs, not what the chip accepted — if the set became invalid after an `sf`/`bw` change it is reported here but was refused at boot (a `WRN` line says so). |
 | `get adc.multiplier` | Battery voltage ADC calibration multiplier |
 | `get bootloader.ver` | Bootloader version string |
@@ -425,7 +524,7 @@ four radio parameters together, since they are one interop-critical set.
 |---------|-------------|-------------|
 | `set name <name>` | No `[ ] \ : , ? *` | Set node name |
 | `set repeat <on\|off>` | | Enable or disable packet forwarding. **Companion:** off-grid mode, the same as the display toggle ([OFFGRID.md](OFFGRID.md)), local only and applied at once. `on` moves the node to the nearest of 433.000 / 869.495 / 918.000 MHz and starts forwarding; `off` returns to the frequency it left. A node already on an off-grid frequency stays there both ways. BW, SF, CR and TX power are not touched; the frequency move resets the learned CAD offset. Replies `OK - repeat is now ON (869.495 MHz)`, or `Error: no off-grid frequency for this band` on a 2.4 GHz preset. `set radio` / `set freq` to any other frequency turns it off |
-| `set radio <freq>,<bw>,<sf>,<cr>` | freq 150–2500, bw 7–500 (7–1000 on LR2021), sf 5–12, cr 5–8 | **Comma-separated**, not space-separated — spaces parse as a single argument and the command is rejected. Set radio params *(reboot required)*. If freq, bw or sf actually changed, this also performs a full `set cad.reset` and replies `OK - reboot to apply (CAD reset)` — the learned detPeak offset and its probe statistics belong to the old preset. The radio keeps running the old preset, at its learned offset, until the reboot; CAD adaptation is suspended in the meantime so it cannot re-dirty the reset. A cr-only change resets nothing. |
+| `set radio <freq>,<bw>,<sf>,<cr>` | freq 150–2500, bw a LoRa bandwidth: 7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250 or 500 kHz (LR1110 boards start at 10.4, LR2021 boards at 31.25 and also take 203, 406, 812 and 1000, SX127x boards start at 62.5). Any other value is refused, sf 5–12, cr 5–8 | **Comma-separated**, not space-separated — spaces parse as a single argument and the command is rejected. Set radio params *(reboot required)*. If freq, bw or sf actually changed, this also performs a full `set cad.reset` and replies `OK - reboot to apply (CAD reset)` — the learned detPeak offset and its probe statistics belong to the old preset. The radio keeps running the old preset, at its learned offset, until the reboot; CAD adaptation is suspended in the meantime so it cannot re-dirty the reset. A cr-only change resets nothing. |
 | `set freq <mhz>` | 150–2500 *(USB only)* | Set frequency alone *(reboot required)*. Same CAD reset as `set radio` when the frequency actually changes. On LR2021 boards a frequency at or above 1500 MHz also moves the radio to its 2.4 GHz front end — see the note below the table. |
 | `set tx <dbm>` | −9 to board max (default 30) | Set TX power |
 | `set lat <latitude>` | | Set stored latitude |
@@ -435,25 +534,26 @@ four radio parameters together, since they are one interop-critical set.
 | `set txdelay <value>` | | Accepted for prefs compatibility — **ignored** (txdelay is adaptive) |
 | `set rxdelay <value>` | | Accepted for prefs compatibility — **ignored** (rxdelay is adaptive) |
 | `set direct.txdelay <value>` | | Accepted for prefs compatibility — **ignored** (direct.txdelay is adaptive) |
-| `set backoff.multiplier <m>` | 0.0–2.0 | *(ZephCore only)* Per-dupe reactive backoff multiplier (0 = disable reactive backoff) |
 | `set flood.max <count>` | 0–64 | Maximum flood retransmit hops |
 | `set flood.max.unscoped <count>` | 0–64 | Hop limit for un-scoped floods only, including transport floods with code `0` (default 64 = same as flood.max); scoped/transport floods still use flood.max |
 | `set flood.max.advert <count>` | 0–64 | Hop limit for ADVERT floods only (default 8); curbs advert churn independent of flood.max |
 | `set flood.advert.interval <hours>` | `0` (off) or 3–168 | How often the repeater floods its own advertisement. `0` disables periodic flood adverts. With `advert.interval` also `0` the repeater is hidden: it stops answering node discovery requests (`discover.neighbors`, the app's discover) as well. |
 | `set advert.interval <mins>` | `0` (off) or min–240 | How often the repeater sends local (zero-hop) advertisements. `0` — the default — disables them. Stored halved (the pref holds minutes/2), so odd values round down. |
+| `set advert.loc <none\|share\|prefs>` | default **prefs** | Location in adverts: `none` leaves it out, `share` sends the live GPS position, `prefs` the stored `lat`/`lon`. The same setting as `gps advert <policy>`, available on every board (upstream `bed72861`); `Error, invalid policy` for anything else. Persisted. |
 | `set allow.read.only <on\|off>` | | *(room server only)* Allow or deny read-only client connections |
 | `set guest.password <pwd>` | | Set guest access password |
 | `set owner.info <text>` | Use `\|` for newlines | Owner/contact information |
 | `set int.thresh <value>` | | Interference detection threshold |
-| `set buzzer <0\|1\|2\|3>` | or `off` / `on` / `vibrate` / `sound` | *(ZephCore only; room server only)* `0`/`off` silent, `1`/`on` sound + vibration, `2`/`vibrate` vibration only, `3`/`sound` sound only. Modes 2 and 3 need a vibration motor; without one the node replies `Error: no vibration motor on this board - use 0 or 1`. Applied live and persisted. Compiled out on repeater builds. |
+| `set buzzer <0\|1\|2\|3>` | or `off` / `on` / `vibrate` / `sound` | *(Companion and room server; upstream's companion takes `on` / `off` only)* `0`/`off` silent, `1`/`on` sound + vibration, `2`/`vibrate` vibration only, `3`/`sound` sound only. Modes 2 and 3 need a vibration motor; without one the node replies `Error: no vibration motor on this board - use 0 or 1`. Applied live and persisted. On a companion also over the air from a contact with remote CLI permission, as upstream. Compiled out on repeater builds. |
 | `set leds <on\|off\|1\|0>` | default **on** | *(ZephCore only)* Master switch for every LED on the node, applied live and persisted: heartbeat, unread-message and LoRa TX-activity LEDs, plus the message and shutdown flashes. Works on every role, including headless repeaters where the TX LED is the only one that ever lights. Does **not** cover the display backlight, which is a separate UI brightness setting. |
 | `set leds.radio <tx\|rx\|all\|off>` | default **tx** | *(ZephCore only)* What the LoRa activity LED reacts to, applied live and persisted. `tx` lights it for the duration of each transmit (the behaviour before this setting existed), `rx` gives a 30 ms blink per valid packet received, `all` does both, `off` keeps it dark. Sits **below** `set leds`: the master switch off keeps it dark whatever this says. Only boards defining a `lora-tx-led` or `lora-tx-pwm-led` alias have this LED; elsewhere the value is stored but does nothing, and the reply says so. |
 | `set leds.hb <hb\|unread\|all\|off>` | default **all** | *(ZephCore only)* What the heartbeat LED reacts to, applied live and persisted. `all` is the 4 s liveness tick that widens from 20 ms to 200 ms while messages are unread (the behaviour before this setting existed), `hb` never widens, `unread` stays dark until there are unread messages, `off` keeps it dark. The immediate flash on a received message (button-UI companions, while no app is connected) follows the same setting: it fires in `all` and `unread` only, so `hb` and `off` stay silent on messages. The shutdown flash is not affected by this setting. Also sits below `set leds`. See the LED-topology notes below for what this does on single-LED boards. |
-| `set leds.brightness <0-100>` | default **100** | *(ZephCore only)* Brightness of a PWM-capable heartbeat/activity LED, applied live and persisted, `%` suffix accepted. Only boards defining a `heartbeat-pwm-led` or `lora-tx-pwm-led` alias have a dimmable LED; elsewhere the value is stored but has no effect. Also sits below `set leds`. |
+| `set leds.brightness <0-100>` | default **100** (**10** on `sensecap_solar`) | *(ZephCore only)* Brightness of a PWM-capable heartbeat/activity LED, applied live and persisted, `%` suffix accepted. Only boards defining a `heartbeat-pwm-led` or `lora-tx-pwm-led` alias have a dimmable LED; elsewhere the value is stored but has no effect. The default applies only to a node with no saved value; a board picks its own with `CONFIG_ZEPHCORE_LED_DEFAULT_BRIGHTNESS`. Also sits below `set leds`. |
 | `set agc.reset.interval <ms>` | Accepted, ignored | Removed — replies `Removed - Automatic AGC reset is on`. The prefs byte is still read and written so the on-flash layout stays byte-exact, but nothing acts on it. |
 | `set multi.acks <0\|1>` | | Enable extra ACK transmits |
 | `set path.hash.mode <mode>` | 0, 1, or 2 | Path hashing algorithm |
 | `set loop.detect <mode>` | `off`, `minimal`, `moderate`, `strict` | Loop detection sensitivity |
+| `set twin.guard <on\|off\|default>` | default **on** | *(ZephCore only, repeater and forwarder)* Do not forward a damaged copy of a flood this repeater already forwarded: same type and length as a payload forwarded in the last 60 s, 1-24 bits different, and that payload heard at least twice from other repeaters. The LoRa CRC lets some errors in a packet's last two bytes through, and each such copy would otherwise flood the whole mesh as a new packet. Encrypted packet types only (messages, channel messages, requests, responses, logins, path returns). Applies at once; saved in `prefs.json` |
 | `set radio.rxgain <0\|1\|on\|off>` | | RX gain boost, applied live. Replies `Error: unsupported` on radios without RX boost (SX127x); the pref is still saved. |
 | `set radio.fem.rxgain <0\|1\|on\|off>` | default **1** | Routes receive through the external FEM's LNA (`1`) or around it via the FEM's bypass path (`0`), applied live. Sensitivity for battery life — `0` costs roughly 17 dB and saves the LNA's supply current. Transmit, and the driver's idle/sleep gating of the FEM, are unaffected either way. Supported only where the FEM's receive path is software-selectable and that select line is wired to the radio node as `lna-bypass-gpios` — today the KCT8103L boards, `heltec_t096`, `heltec_wireless_tracker_v2`, `heltec_wifi_lora32_v43` and `heltec_wifi_lora32_v4_r8`. Every other board reports `Error: unsupported`: `heltec_wifi_lora32_v4`'s GC1109 has no receive-path select (its CPS is don't-care in RX, same as MeshCore); `station_g2`, `gat562_30s`, `ikoka_nano_30dbm` and `promicro_sx1262` have only the DIO2/TXEN/RXEN transmit-receive switch; `rak3401_1watt`'s SKY66122 is enabled by a standalone always-on regulator outside the radio node; and non-SX126x radios (LR1110, LR2021, SX127x) never implement it. The pref is still saved when unsupported. **Do not expect the FEM's chip-enable to be the knob** — deasserting `antenna-enable-gpios` in RX shuts the part down and takes the through path with it (~69 dB measured on a V4.3), which is what 1.17.2 did before this moved to `lna-bypass-gpios`. |
 | `set rxduty <0\|1\|on\|off>` | | *(ZephCore only)* RX duty cycle mode *(reboot required)*. Window timing auto-sized per SF/BW/preamble from the SX126x datasheet constraints (boot log line `rxduty:` shows the result). Zero-loss guarantee assumes senders on preamble-32 firmware (current MeshCore at SF≤8); legacy preamble-16 senders are only caught ~50% worst-phase — keep off until the local mesh has converted. Presets with 16-symbol preambles (SF≥9) fall back to continuous RX automatically. |
@@ -468,6 +568,7 @@ four radio parameters together, since they are one interop-critical set.
 | `set cad.offset <n>` | −8 to 12, default 0 | *(ZephCore only)* Operating detPeak offset from the chip family's base for the current SF, bandwidth and CAD symbol count (Semtech LoRa Basics Modem reference tables; SX126x ~18–34, LR11xx ~50–85, LR20xx its own symbol-indexed table). Negative = more sensitive LBT (catches weaker signals, risks false busy), positive = less sensitive. Wide range so dense hilltops / quiet valleys can settle far from base. The per-family absolute clamp in the driver (SX126x 12–48, LR11xx 40–100, LR20xx 48–90) is a firmware guardrail against a CAD that never/always fires, not a chip limit (`cadDetPeak` is a full `uint8_t`); the driver reports it so the controller narrows this range to match rather than exploring offsets that collapse onto one peak. Applied live; the auto staircase may move it later if `cad.auto` is on. |
 | `set probe.interval <sec>` | 0 (off) or 10–255, default **15** | *(ZephCore only)* Seconds between periodic radio measurements. ONE reading serves both: the noise-floor RSSI sample (median of 8) and the CAD calibration probe, which consumes that same reading rather than measuring separately — so this is also the noise-floor sampling rate, and it sets how often an idle repeater wakes. Default 15 s → ~1–2 h CAD staircase response; the floor EMA warms up over 8 samples (~2 min) and its unguarded bypass runs every 16th (~4 min). Longer = fewer wakes, slower to track a changing RF environment. 0 disables CAD probing entirely (also freezes auto adaptation); the floor sampler then falls back to its build-time default. |
 | `set cad.busycap <pct>` | 0 (off) or 10–90, default **15** | *(ZephCore only)* Faint-tolerance / airtime cap: the max percentage of **quiet-moment probes** that may trip on a faint signal before the staircase backs off to a less sensitive detPeak. Not a percentage of TX attempts — probes are prefiltered to quiet moments, so strong traffic never enters the statistic. On a congested hilltop most busy verdicts are distant traffic won on capture anyway, so deferring for all of it starves the node's own airtime. Self-targeting: a quiet node's busy rate never reaches the cap. Shown as `bc:` in `get cad.stats`. 0 disables the cap (pure knee-seeking). |
+| `set cad.ceiling <sec>` | 5-59, default **15** | *(ZephCore only)* Listen-before-talk escape hatch. A packet still held back this many seconds after the channel check first found the channel busy is sent without the check. A packet being received at that moment still holds it back, for at most that packet. The duty-cycle limit still applies. Applies at once. Counted as `ceil` in `get lbt.stats`. |
 | `set cad.reset` | | *(ZephCore only)* Full CAD reset: clears the accumulated per-level probe statistics **and** returns the operating detPeak offset to the family base (`cad.offset` = 0), applying it to the radio live and persisting it. Use after a change to the base tables, or to undo a staircase that has walked somewhere unhelpful. Before 1.17.4 this cleared only the statistics, leaving the node to re-converge *from* the walked offset with no evidence for why it was there. `set radio`, `set freq` and the companion app's set-radio-params now run this automatically when they move freq, bandwidth or SF, so it is only needed by hand after a firmware base-table change. |
 | `set extra.sf <sf> [sf] [sf]` | up to 3 SFs, `0`/`off` clears | **LR2021 only** (`Error: unsupported` elsewhere) — LoRa *side detectors*: demodulate up to three extra spreading factors concurrently with `sf`, on the same bandwidth, so one repeater can serve several SF communities. Which SF a packet arrived on is a chip-side readout, not a guess. Chip constraints, enforced in the driver and reported as `Error: unsupported or invalid extra SF config`: every extra SF must be **greater** than `sf`, all distinct, highest−lowest ≤ 4, and at BW ≥ 500 kHz at most 2 (only 1 when `sf` ≥ 10). **Receive only, and the bridge it creates is one-way.** TX always uses the single configured `sf`, and all detectors share one bandwidth, so this is multi-SF, not multi-channel. A node with `sf 7` + `extra.sf 8` hears SF8 traffic and *does* forward it — but the forward goes out at SF7, so traffic moves SF8 -> SF7 only and nothing comes back. An SF8 node's direct messages are delivered while its ACKs never arrive, so it retries to its limit every time; adverts and one-way flood traffic propagate fine. Because every extra SF must be **greater** than `sf`, the main SF is always the lowest in the set and TX always uses it — so the bridge direction is fixed at high-SF-in / low-SF-out and **cannot be reversed**. Two nodes back to back both point the same way; there is no configuration that carries SF7 -> SF8. Treat it as a collector for slower-SF stragglers, not as a link between two SF islands. Applied live and restored on every RX entry. **Interaction with CAD:** the chip's SF constraint for CAD is the inverse of the one for RX, so the driver switches side detectors off for each LBT CAD and back on when RX re-arms — two extra SPI commands per TX, no configuration required. Persisted; a set that no longer fits after an `sf`/`bw` change is refused at boot and logged. |
 | `set prv.key <hex>` | **128-char hex** (64-byte expanded Ed25519 key) | Replace private key; derive new identity *(reboot to apply)*. The length must be exact — `fromHex` rejects anything else with `Error, bad key`. `get prv.key` returns the same 128-char form. Not USB-gated. |
@@ -519,6 +620,6 @@ four radio parameters together, since they are one interop-critical set.
   For a node that is dark in use but still blinks three times at power-off (buzzer muted), use
   `set leds on` with `set leds.hb off` (and `set leds.radio off` where the board has a radio LED).
 - **USB-only commands** — `get acl`, `get prv.key`, `set freq`, `log` (dump), `stats-packets`, `stats-radio`, `stats-core`, `erase` — are blocked when the command arrives over the mesh (remote admin). These are the only ones gated on `sender_timestamp == 0`; `get public.key` and `set prv.key` are **not** among them.
-- **Adaptive contention window** — `txdelay`, `rxdelay`, and `direct.txdelay` are accepted and stored for Arduino prefs compatibility but have no effect. Use `get txdelay` to inspect the current adaptive state and `set backoff.multiplier` to tune reactive backoff.
+- **Adaptive contention window** — `txdelay`, `rxdelay`, and `direct.txdelay` are accepted and stored for Arduino prefs compatibility but have no effect. Use `get txdelay` to see the contention estimate and the current slot window. `get/set backoff.multiplier` were removed in 1.18.3 together with the per-copy delay they tuned.
 - **Region load mode** — after `region load`, every line received is parsed as a region entry until a blank line is sent. The loaded map is only committed to the live region tree at that point; use `region save` to persist it. Region rows must be indented by at least one space, so an **unindented line that starts with a name character aborts the mode and is executed as a normal command** — the escape hatch if a `region load` is started by accident or a client dies mid-transfer. An abort discards the partial map, leaving the live region tree untouched. The exported wildcard header line `*` stays unindented and is ignored as before, so pasting the output of `region` still loads cleanly.
 - **Reboot delay** — `start dfu`, `start ota` (nRF52 BLE-DFU path only), `reboot`, `poweroff`, `clkreboot` and `erase` defer the reset by **2 seconds** so the reply can be transmitted over LoRa first. On a companion the handler then keeps deferring in 20 ms steps until the BLE/USB transport has drained, up to a further 3 s grace. On ESP32 `start ota` starts the WiFi OTA server or opens the BLE OTA window and does **not** reboot; the reboot comes from the upload client.

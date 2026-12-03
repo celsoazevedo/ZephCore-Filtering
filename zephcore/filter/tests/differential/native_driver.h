@@ -320,7 +320,6 @@ public:
 	mesh::Packet *getOutboundByIdx(int) override { return NULL; }
 	mesh::Packet *removeOutboundByIdx(int) override { return NULL; }
 	uint32_t getOutboundSchedule(int) const override { return 0; }
-	bool rescheduleOutbound(int, uint32_t) override { return false; }
 	uint8_t peekNextOutboundPriority(uint32_t) const override { return 0; }
 };
 
@@ -476,7 +475,7 @@ private:
 	unsigned long throttlePasses() const
 	{
 		unsigned long n = 0;
-		for (int i = 0; i < _mesh->_filter.numRules(); i++) n += _mesh->_filter.ruleStats(i).throttle_pass;
+		for (int i = 0; i < _mesh->_packet_filter.numRules(); i++) n += _mesh->_packet_filter.ruleStats(i).throttle_pass;
 		return n;
 	}
 
@@ -517,7 +516,7 @@ private:
 		const std::string command = "filter " + text;
 		char reply[filter_test::CLI_REPLY_SIZE];
 		memset(reply, 0, sizeof(reply));
-		_mesh->handleFilterCommand(command.c_str(), reply);
+		_mesh->handlePacketFilterCommand(command.c_str(), reply);
 		return "ok " + esc((const uint8_t *)reply, strnlen(reply, sizeof(reply)), false);
 	}
 
@@ -594,7 +593,7 @@ private:
 		_radio.air = (uint32_t)air_ms;
 		_mesh->recv_pkt_region = region;
 		_mesh->stock_checks_pass = stock_v != 0;
-		const PacketFilter &f = _mesh->_filter;
+		const PacketFilter &f = _mesh->_packet_filter;
 		const uint32_t lim0 = f.limiterDrops(), ab0 = f.budgetAborts();
 		const unsigned long tp0 = throttlePasses();
 		const mesh::DispatcherAction action = _mesh->receive(&_pkt);
@@ -615,7 +614,7 @@ private:
 	std::string runLoop()
 	{
 		const unsigned before = _store.save_attempts;
-		_mesh->runFilterSave();
+		_mesh->runPacketFilterSave();
 		tally.saves += _store.save_attempts - before;
 		return std::string("save=") + (_store.save_attempts != before ? "1" : "0");
 	}
@@ -704,7 +703,7 @@ private:
 
 	std::string cmdDump()
 	{
-		const PacketFilter &f = _mesh->_filter;
+		const PacketFilter &f = _mesh->_packet_filter;
 		auto &slots = f.*get(RulesOf());
 		char b[256];
 		snprintf(b, sizeof(b),

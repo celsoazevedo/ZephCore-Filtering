@@ -29,6 +29,16 @@ Rules (each names its source):
                 zero-filled slot beyond the payload and runs the hook when this node's key starts 00.
                 Only when the rx differs, the first dump after it may, and only in what that hook run
                 moved.
+  CORE#2        Probe `core2`: a direct TRACE whose next hash entry runs past the payload never reaches
+                the forward hook on ZephCore (Mesh.cpp: "the next hash entry must be whole"); the
+                reference compares the entry with the zero bytes after the payload (the SNR byte at
+                index 184) and runs the hook when they equal this node's key. Outside the probe the
+                generator cuts such a TRACE back to the end of its path (trace_entry_cut). Only when
+                the rx differs, the first dump after it may, and only in what that hook run moved.
+  CORE#3        Probe `core3`: a flood ANON_REQ addressed to this node from a small-order sender key
+                (Identity::isSmallOrder) is not decrypted on ZephCore and reaches the forward hook; the
+                reference decrypts it under the all-zero secret and consumes it. Only when the rx
+                differs, the first dump after it may, and only in what that hook run moved.
   PARITY#13     A boot with no usable config file (none, or a header that is damaged or of an unknown
                 version) leaves the filter off here and on in the reference. Parity13 predicts each
                 side's on/off state from its own file, and every dump or status line compared must
@@ -44,6 +54,8 @@ Rules (each names its source):
 """
 
 import collections
+import hashlib
+import hmac
 import re
 
 import cfgcodec
@@ -371,6 +383,82 @@ def parse_rx_wire(cmd):
     return None
 
 
+def rx_arg(cmd, name):
+    """One `name=value` field of an rx command, or None."""
+    for tok in cmd.split(" ")[1:]:
+        if tok.startswith(name + "="):
+            return tok[len(name) + 1:]
+    return None
+
+
+def parse_wire(w):
+    """(route, type, path-length byte, payload) of a packet Dispatcher::tryParsePacket accepts, or None
+    (`ok badpkt`; PROTOCOL.md section 5, Parse)."""
+    if not w or w[0] >> 6 != 0:
+        return None
+    route, ptype = w[0] & 3, (w[0] >> 2) & 15
+    i = 1 + (4 if route in (0, 3) else 0)
+    if len(w) <= i or w[i] >> 6 == 3:
+        return None
+    pl = w[i]
+    n = (pl & 63) * ((pl >> 6) + 1)
+    payload = w[i + 1 + n:]
+    if n > 64 or len(w) < i + 1 + n or len(payload) > 184:
+        return None
+    return route, ptype, pl, payload
+
+
+def trace_entry_cut(route, ptype, pl, payload, snr):
+    """For a direct TRACE whose next hash entry runs past the payload (CORE#2): (offset of the entry, the
+    bytes the reference compares with the node key there, None where it reads past the packet slot's
+    SNR byte at index 184). None for any other packet."""
+    if route not in (2, 3) or ptype != 9 or pl >= 64 or len(payload) < 9:
+        return None
+    s = payload[8] & 3
+    off, ln = pl << s, len(payload) - 9
+    if off >= ln or off + (1 << s) <= ln:
+        return None
+    first, end = 9 + off, 9 + off + (1 << s)
+    if end > 185:
+        return off, None
+    slot = bytearray(185)
+    slot[:len(payload)] = payload
+    slot[184] = snr & 0xFF
+    return off, bytes(slot[first:end])
+
+
+_P = 2 ** 255 - 19
+_D = -121665 * pow(121666, _P - 2, _P) % _P
+_SQRTM1 = pow(2, (_P - 1) // 4, _P)
+
+
+def small_order(key):
+    """Identity::isSmallOrder(): key decodes, as Monocypher decodes it (non-canonical y allowed), to a point
+    of order 1, 2, 4 or 8."""
+    y = (int.from_bytes(key, "little") & ((1 << 255) - 1)) % _P
+    x2 = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P) % _P
+    if x2 != 0 and pow(x2, (_P - 1) // 2, _P) != 1:
+        return False
+    x = pow(x2, (_P + 3) // 8, _P)
+    if x * x % _P != x2:
+        x = x * _SQRTM1 % _P
+    for _ in range(3):   # doubled three times: [8]P, on -x^2 + y^2 = 1 + d x^2 y^2
+        t = _D * x * x * y * y % _P
+        x, y = 2 * x * y * pow(1 + t, _P - 2, _P) % _P, (y * y + x * x) * pow(1 - t, _P - 2, _P) % _P
+    return (x, y) == (0, 1)
+
+
+def anon_req_small_order(route, ptype, payload, node_key):
+    """A flood ANON_REQ the reference consumes and ZephCore does not (CORE#3): addressed to this node, from a
+    small-order sender key, verifying and decrypting under the all-zero secret (PROTOCOL.md section 5)."""
+    if route not in (0, 1) or ptype != 7 or len(payload) < 36 or payload[0] != node_key[0]:
+        return False
+    ct = payload[35:]
+    if not ct or len(ct) % 16 or hmac.new(bytes(32), ct, hashlib.sha256).digest()[:2] != payload[33:35]:
+        return False
+    return small_order(payload[1:33])
+
+
 class Comparator:
     def __init__(self):
         self.excused = collections.Counter()   # rule tag -> differences excused
@@ -392,6 +480,7 @@ class Comparator:
         self.probe_step = collections.Counter()
         self.excusals = {}                     # index -> tag, for session recording
         self.p13 = Parity13()
+        self.node_key = bytes([0xEE]) * 32     # the drivers' default; `self` sets it
 
     # ---------------------------------------------------------------- helpers
 
@@ -438,6 +527,9 @@ class Comparator:
         if ref is None or ours is None:
             self.fail(i, cmd, ref, ours, "a driver produced no response (exited?)", "dead")
         self.track_time(verb, ours if ours.startswith("ok") else ref)
+        if verb == "self" and ref == "ok" and ours == "ok":
+            key = bytes.fromhex(cmd.split(" ", 1)[1])
+            self.node_key = key + bytes(32 - len(key))
         ending = False
         if self.probe is not None:
             self.probe_step[verb] += 1
@@ -632,6 +724,30 @@ class Comparator:
 
     # ---------------------------------------------------------------- probes
 
+    def core_rx_differs(self, p, cmd, ref, ours):
+        """True when an rx differs exactly as the mesh core difference of probe p predicts: the hook ran on
+        one side only, for a packet that meets the difference's condition."""
+        ran = {"ref": rx_fields(ref).get("hook", "-") != "-", "ours": rx_fields(ours).get("hook", "-") != "-"}
+        if p == "core1":
+            w = parse_rx_wire(cmd)
+            return (w is not None and w[0] in (2, 3) and w[1] == 9 and w[2] < 64 and w[3] < 9 and
+                    ours == NO_HOOK and ran["ref"])
+        hexarg, snr = rx_arg(cmd, "hex"), rx_arg(cmd, "snr")
+        try:
+            pkt = parse_wire(bytes.fromhex(hexarg or ""))
+            snr = int(snr)
+        except (ValueError, TypeError):
+            return False
+        if pkt is None:
+            return False
+        route, ptype, pl, payload = pkt
+        if p == "core2":
+            cut = trace_entry_cut(route, ptype, pl, payload, snr)
+            if cut is None or cut[1] is None:
+                return False
+            return cut[1] == self.node_key[:len(cut[1])] and ours == NO_HOOK and ran["ref"]
+        return anon_req_small_order(route, ptype, payload, self.node_key) and ref == NO_HOOK and ran["ours"]
+
     def feed_probe(self, i, cmd, verb, ref, ours):
         """True when the probe accepted (or excused) this response."""
         p = self.probe
@@ -695,29 +811,28 @@ class Comparator:
                     self.excuse(i, "PARITY#10")
                 return True
             return False
-        if p == "core1":
+        if p in ("core1", "core2", "core3"):
+            tag = "CORE#" + p[4]
             if verb == "rx":
                 self.probe_args["dumps_at_rx"] = self.probe_step["dump"]
                 self.probe_args["rx_excused"] = False
                 if ref == ours:
                     return True
-                w = parse_rx_wire(cmd)
-                ok = (w is not None and w[0] in (2, 3) and w[1] == 9 and w[2] < 64 and w[3] < 9)
-                if not ok or ours != NO_HOOK or rx_fields(ref).get("hook", "-") == "-":
-                    self.fail(i, cmd, ref, ours, "CORE#1 probe: unexpected difference", "core1:rx")
-                self.excuse(i, "CORE#1")
+                if not self.core_rx_differs(p, cmd, ref, ours):
+                    self.fail(i, cmd, ref, ours, "%s probe: unexpected difference" % tag, p + ":rx")
+                self.excuse(i, tag)
                 self.probe_args["rx_excused"] = True
                 return True
-            # the first dump after the rx: only what the hook moved there may differ, if it ran there only
+            # the first dump after the rx: only what the hook moved there may differ, if it ran on one side only
             if (verb == "dump" and self.probe_step["rx"] == 1 and
                     self.probe_step["dump"] == self.probe_args["dumps_at_rx"] + 1):
                 if ref != ours:
                     if not self.probe_args["rx_excused"]:
-                        self.fail(i, cmd, ref, ours, "CORE#1 probe: the dump differs, the rx did not", "core1:dump")
+                        self.fail(i, cmd, ref, ours, "%s probe: the dump differs, the rx did not" % tag, p + ":dump")
                     if without_hook_counters(ref) != without_hook_counters(ours):
-                        self.fail(i, cmd, ref, ours, "CORE#1 probe: the dump differs beyond the hook's counters",
-                                  "core1:dump")
-                    self.excuse(i, "CORE#1")
+                        self.fail(i, cmd, ref, ours, "%s probe: the dump differs beyond the hook's counters" % tag,
+                                  p + ":dump")
+                    self.excuse(i, tag)
                 return True
             return False
         if p == "parity7":

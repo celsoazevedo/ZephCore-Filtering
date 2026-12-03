@@ -29,7 +29,7 @@ jobs:
       - name: Default capacity, plain
         run: python3 zephcore/filter/tests/run.py run
       - name: Upstream host tests
-        run: python3 tests/run.py run --profile quick --sanitize
+        run: python3 tests/run.py run --sanitize
       - name: Release workflow is in step with upstream's build.yml
         run: python3 zephcore/filter/tools/release_workflow.py --check
       - name: Keep the results

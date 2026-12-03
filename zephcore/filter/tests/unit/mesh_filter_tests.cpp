@@ -43,11 +43,11 @@ struct Node : BasicMeshFixture<FilterMesh> {
 	{
 		char reply[CLI_REPLY_SIZE] = { 0 };
 		const std::string command = std::string("filter ") + args;
-		CHECK(mesh.handleFilterCommand(command.c_str(), reply));
+		CHECK(mesh.handlePacketFilterCommand(command.c_str(), reply));
 		return reply;
 	}
 
-	const PacketFilter &filter() const { return mesh._filter; }
+	const PacketFilter &filter() const { return mesh._packet_filter; }
 };
 
 mesh::Packet groupText(const mesh::GroupChannel &ch, const char *sender, const char *text, uint8_t hops = 2,
@@ -278,22 +278,22 @@ TEST(mesh_filter_deferred_save, "FILT-MESH-012", "An edit is saved once, 3 s aft
 	 * write)"; RepeaterMesh::formatFileSystem() cancels a pending filter save before it formats (PARITY.md #8).
 	 * One rule and the Public channel: any capacity holds them. */
 	Node n;
-	CHECK(n.mesh._filter_save_at == 3000);   /* first boot (Public), and Node's `filter on` at 0: saved at 3 s */
+	CHECK(n.mesh._packet_filter_save_at == 3000);   /* first boot (Public), and Node's `filter on` at 0: saved at 3 s */
 	n.mesh.uptime_ms = 3000;
-	n.mesh.runFilterSave();
+	n.mesh.runPacketFilterSave();
 	CHECK(n.store.save_attempts == 1 && n.store.exists);
 
 	n.mesh.uptime_ms = 10000;
 	CHECK(n.cli("add type=advert") == "OK - rule 0 added");
 	n.mesh.uptime_ms = 11000;
 	CHECK(n.cli("ratelimit advert 5") == "OK - advert ratelimit 5h");
-	CHECK(n.mesh.msUntilFilterSave() == 3000);
+	CHECK(n.mesh.msUntilPacketFilterSave() == 3000);
 	n.mesh.uptime_ms = 13999;
-	n.mesh.runFilterSave();
+	n.mesh.runPacketFilterSave();
 	CHECK(n.store.save_attempts == 1);
 	n.mesh.uptime_ms = 14000;
-	n.mesh.runFilterSave();
-	n.mesh.runFilterSave();
+	n.mesh.runPacketFilterSave();
+	n.mesh.runPacketFilterSave();
 	CHECK(n.store.save_attempts == 2);
 	CHECK(n.store.bytes.size() == 7 + 190 + 50);
 
@@ -301,16 +301,16 @@ TEST(mesh_filter_deferred_save, "FILT-MESH-012", "An edit is saved once, 3 s aft
 	n.cli("off");
 	n.store.format_fails = true;
 	CHECK(!n.mesh.formatFileSystem());
-	CHECK(n.mesh.msUntilFilterSave() == mesh::MAINTENANCE_IDLE);
+	CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
 	n.mesh.uptime_ms = 18000;
-	n.mesh.runFilterSave();
+	n.mesh.runPacketFilterSave();
 	CHECK(n.store.save_attempts == 2 && n.store.exists);
 
 	n.store.format_fails = false;
 	n.cli("on");
 	CHECK(n.mesh.formatFileSystem());
-	CHECK(n.mesh.msUntilFilterSave() == mesh::MAINTENANCE_IDLE);
+	CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
 	n.mesh.uptime_ms = 30000;
-	n.mesh.runFilterSave();
+	n.mesh.runPacketFilterSave();
 	CHECK(n.store.save_attempts == 2 && !n.store.exists);
 }

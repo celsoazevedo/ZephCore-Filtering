@@ -577,7 +577,7 @@ static StaticPoolPacketManager packet_mgr;
  * offline queue are ~110 KB) in PSRAM, so WiFi and BLE fit in internal DRAM.
  * Safe: only the main thread touches it, never an ISR or a flash operation,
  * and the SoC boot zeroes .ext_ram.bss before any constructor runs. */
-#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI) && IS_ENABLED(CONFIG_ESP_SPIRAM)
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI) && IS_ENABLED(CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM)
 #define COMPANION_MESH_SECTION __attribute__((section(".ext_ram.bss.companion_mesh")))
 #else
 #define COMPANION_MESH_SECTION
@@ -852,6 +852,11 @@ static void gps_event_callback(void)
 	k_event_post(&mesh_events, MESH_EVENT_GPS_ACTION);
 }
 
+static uint32_t rtc_now(void)
+{
+	return rtc_clock.getCurrentTime();
+}
+
 /* A validated fix (main thread, from gps_process_event()): set the clock and
  * the node position. */
 static void gps_fix_callback(double lat, double lon, int64_t utc_time)
@@ -999,6 +1004,7 @@ int main(void)
 		gps_set_enable_callback(gps_enable_callback);
 		gps_set_fix_callback(gps_fix_callback);
 		gps_set_event_callback(gps_event_callback);
+		gps_set_clock_source(rtc_now);
 	}
 
 	if (env_sensors_available()) {
@@ -1031,6 +1037,7 @@ int main(void)
 		zephcore_ble_set_passkey(companion_mesh.prefs.ble_pin);
 		LOG_INF("BLE passkey loaded from prefs: %06u", companion_mesh.prefs.ble_pin);
 	}
+	zephcore_ble_set_custom_name(companion_mesh.prefs.ble_name);
 #endif
 
 	/* The radio reads its preset through this from Radio::begin() on. */
@@ -1136,6 +1143,16 @@ int main(void)
 	/* The GPS is powered at boot: match its power to prefs, then start the
 	 * state machine if enabled. */
 	if (gps_is_available()) {
+#ifdef CONFIG_ZEPHCORE_GPS_GUARD
+		/* No reference on a companion: its lat/lon follows the GPS. */
+		gps_guard_set_enabled(companion_mesh.prefs.gps_guard != 0);
+		if (companion_mesh.prefs.gps_fence >= 0) {
+			gps_guard_set_fence((uint32_t)companion_mesh.prefs.gps_fence);
+		}
+#endif
+		if (companion_mesh.prefs.gps_first_fix >= 0) {
+			gps_set_first_fix_timeout_sec((uint32_t)companion_mesh.prefs.gps_first_fix);
+		}
 		gps_set_poll_interval_sec(companion_mesh.prefs.gps_interval);
 		gps_set_standby_max_sec(companion_mesh.prefs.gps_standby_max);
 		gps_ensure_power_state(companion_mesh.prefs.gps_enabled);

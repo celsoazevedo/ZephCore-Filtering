@@ -32,12 +32,12 @@ static const size_t CLI_REPLY_SIZE = 256;
 static const size_t CLI_REMOTE_REPLY_SIZE = 161;
 
 /* RepeaterFilter.cpp: a save follows the latest edit by this much. */
-static const int64_t FILTER_SAVE_DELAY_MS = 3000;
+static const int64_t PACKET_FILTER_SAVE_DELAY_MS = 3000;
 
 /* RepeaterFilter.cpp: handleCommand()'s smallest reply buffer: a remote reply after its 3-byte "xx|" header. */
 static_assert(CLI_REMOTE_REPLY_SIZE - 3 >= FILTER_CLI_REPLY_MAX, "a filter reply needs FILTER_CLI_REPLY_MAX bytes");
 
-/* The RegionEntry fields filterRegion() reads (helpers/RegionMap.h): id 0 is the wildcard. */
+/* The RegionEntry fields packetFilterRegion() reads (helpers/RegionMap.h): id 0 is the wildcard. */
 struct FilterMeshRegion {
 	uint16_t id;
 	char name[31];
@@ -45,8 +45,8 @@ struct FilterMeshRegion {
 	bool isWildcard() const { return id == 0; }
 };
 
-/* RepeaterFilter.cpp filterRegion(): the arrival region as the filter names it. */
-inline const char *filterRegion(const FilterMeshRegion *r)
+/* RepeaterFilter.cpp packetFilterRegion(): the arrival region as the filter names it. */
+inline const char *packetFilterRegion(const FilterMeshRegion *r)
 {
 	if (r == NULL) return NULL;
 	return r->isWildcard() ? "unscoped" : r->name;
@@ -159,64 +159,70 @@ public:
 	}
 
 	/* ---- RepeaterMesh state (RepeaterMesh.h) */
-	PacketFilter _filter;
-	int64_t _filter_save_at = 0;   /* k_uptime_get() deadline of the pending save; 0 = none */
+	PacketFilter _packet_filter;
+	int64_t _packet_filter_save_at = 0;   /* k_uptime_get() deadline of the pending save; 0 = none */
 
 	/* ---- inputs: what the firmware reads from its surroundings */
 	int64_t uptime_ms = 0;                           /* k_uptime_get() */
 	const FilterMeshRegion *recv_pkt_region = NULL;  /* RepeaterMesh::onRecvPacket() derives it */
-	bool stock_checks_pass = true;                   /* _prefs.disable_fwd, the flood hop limits, loop detect */
+	/* allowPacketForward()'s stock refusals, between the filter check and onForwardAllowed(): disable_fwd,
+	 * the flood hop limits, loop detection, FwdFilter::matches(), the twin guard, roleAllowsForward(),
+	 * FwdFilter::overLimit(). */
+	bool stock_checks_pass = true;
 
 	FilterMeshObserved seen;
 
-	/* The filter part of RepeaterMesh::begin(): the store and region map it uses, then loadFilter(). */
+	/* The filter part of RepeaterMesh::begin(): the store and region map it uses, then loadPacketFilter(). */
 	void attach(FilterFileStore &store, FilterRegionResolver &regions)
 	{
 		_store = &store;
 		_regions = &regions;
-		loadFilter();
+		loadPacketFilter();
 	}
 
-	/* RepeaterFilter.cpp RepeaterMesh::handleFilterCommand(); _regions stands for RegionResolver(region_map). */
-	bool handleFilterCommand(const char *command, char *reply)
+	/* RepeaterFilter.cpp RepeaterMesh::handlePacketFilterCommand(); _regions stands for
+	 * PacketFilterRegionResolver(region_map). */
+	bool handlePacketFilterCommand(const char *command, char *reply)
 	{
 		if (strncmp(command, "filter", 6) != 0 || (command[6] != ' ' && command[6] != 0)) return false;
 		const char *args = command + 6;
 		while (*args == ' ') args++;
 
-		filterCli(_filter, *_regions, args, reply);
+		filterCli(_packet_filter, *_regions, args, reply);
 
-		if (_filter.takeEdited()) _filter_save_at = k_uptime_get() + FILTER_SAVE_DELAY_MS;
+		if (_packet_filter.takeEdited()) _packet_filter_save_at = k_uptime_get() + PACKET_FILTER_SAVE_DELAY_MS;
 		return true;
 	}
 
-	/* RepeaterFilter.cpp RepeaterMesh::loadFilter(), from RepeaterMesh::begin(). */
-	void loadFilter()
+	/* RepeaterFilter.cpp RepeaterMesh::loadPacketFilter(), from RepeaterMesh::begin(). */
+	void loadPacketFilter()
 	{
-		filterFileLoad(_filter, *_store);
-		if (_filter.takeEdited()) _filter_save_at = k_uptime_get() + FILTER_SAVE_DELAY_MS;
+		filterFileLoad(_packet_filter, *_store);
+		if (_packet_filter.takeEdited()) _packet_filter_save_at = k_uptime_get() + PACKET_FILTER_SAVE_DELAY_MS;
 	}
 
-	/* RepeaterFilter.cpp RepeaterMesh::runFilterSave(), from RepeaterMesh::loop(). */
-	void runFilterSave()
+	/* RepeaterFilter.cpp RepeaterMesh::runPacketFilterSave(), from RepeaterMesh::loop(). */
+	void runPacketFilterSave()
 	{
-		if (_filter_save_at == 0 || k_uptime_get() < _filter_save_at) return;
-		_filter_save_at = 0;
-		if (_filter.isDirty() && filterFileSave(_filter, *_store)) _filter.markSaved();
+		if (_packet_filter_save_at == 0 || k_uptime_get() < _packet_filter_save_at) return;
+		_packet_filter_save_at = 0;
+		if (_packet_filter.isDirty() && filterFileSave(_packet_filter, *_store)) {
+			_packet_filter.markSaved();
+		}
 	}
 
-	/* RepeaterFilter.cpp RepeaterMesh::msUntilFilterSave(), folded into msUntilNextMaintenance(). */
-	uint32_t msUntilFilterSave() const
+	/* RepeaterFilter.cpp RepeaterMesh::msUntilPacketFilterSave(), folded into msUntilNextMaintenance(). */
+	uint32_t msUntilPacketFilterSave() const
 	{
-		if (_filter_save_at == 0) return mesh::MAINTENANCE_IDLE;
-		const int64_t left = _filter_save_at - k_uptime_get();
+		if (_packet_filter_save_at == 0) return mesh::MAINTENANCE_IDLE;
+		const int64_t left = _packet_filter_save_at - k_uptime_get();
 		return left > 0 ? (uint32_t)left : 0;
 	}
 
 	/* RepeaterMesh::formatFileSystem(): an erase cancels a pending filter save, whatever its outcome. */
 	bool formatFileSystem()
 	{
-		_filter_save_at = 0;  // ZEPHCORE: the erased filter config is not written back before the reboot
+		_packet_filter_save_at = 0;  // ZEPHCORE: the erased filter config is not written back before the reboot
 		return _store->formatFileSystem();
 	}
 
@@ -229,7 +235,7 @@ protected:
 	{
 		seen = FilterMeshObserved();   /* observation, not firmware */
 		// ZEPHCORE: the packet filter's content verdict covers one packet.
-		_filter.clearContentVerdict();
+		_packet_filter.clearContentVerdict();
 		return Mesh::onRecvPacket(pkt);
 	}
 
@@ -242,37 +248,38 @@ protected:
 	bool repeaterAllowPacketForward(const mesh::Packet *packet)
 	{
 		// ZEPHCORE: the packet filter is consulted before the stock checks.
-		if (filterDropsPacket(packet)) return false;
-		if (!stock_checks_pass) return false;  /* disable_fwd, isFloodHopLimitExceeded(), isLooped() */
+		if (packetFilterDrops(packet)) return false;
+		if (!stock_checks_pass) return false;  /* every stock refusal: see stock_checks_pass */
 		if (packet->isRouteFlood() && recv_pkt_region == NULL) {
 			return false;
 		}
 		// ZEPHCORE: every stock check passed, so the packet is relayed.
-		_filter.onForwardAllowed(packet, k_uptime_get());
+		_packet_filter.onForwardAllowed(packet, k_uptime_get());
 		return true;
 	}
 
-	/* RepeaterFilter.cpp RepeaterMesh::filterDropsPacket(); the verdict is recorded. */
-	bool filterDropsPacket(const mesh::Packet *packet)
+	/* RepeaterFilter.cpp RepeaterMesh::packetFilterDrops(); the verdict is recorded. */
+	bool packetFilterDrops(const mesh::Packet *packet)
 	{
-		const uint32_t air_ms = _filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
-		return observeCheck(_filter.checkPacket(packet, k_uptime_get(), filterRegion(recv_pkt_region),
-							air_ms)) == FILTER_ACT_DROP;
+		const uint32_t air_ms = _packet_filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
+		return observeCheck(_packet_filter.checkPacket(packet, k_uptime_get(),
+							       packetFilterRegion(recv_pkt_region), air_ms)) == FILTER_ACT_DROP;
 	}
 
 	/* RepeaterFilter.cpp RepeaterMesh::searchChannelsByHash(); the count is recorded. */
 	int searchChannelsByHash(const uint8_t *hash, mesh::GroupChannel channels[], int max_matches) override
 	{
-		return observeCandidates(_filter.searchChannelsByHash(hash, channels, max_matches));
+		return observeCandidates(_packet_filter.searchChannelsByHash(hash, channels, max_matches));
 	}
 
 	/* RepeaterFilter.cpp RepeaterMesh::onGroupDataRecv(); the verdict is recorded. */
 	void onGroupDataRecv(mesh::Packet *packet, uint8_t type, const mesh::GroupChannel &channel, uint8_t *data,
 			     size_t len) override
 	{
-		const uint32_t air_ms = _filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
-		if (observeContent(_filter.checkContent(packet, type, channel, data, len, k_uptime_get(),
-							filterRegion(recv_pkt_region), air_ms)) == FILTER_ACT_DROP) {
+		const uint32_t air_ms = _packet_filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
+		if (observeContent(_packet_filter.checkContent(packet, type, channel, data, len, k_uptime_get(),
+							       packetFilterRegion(recv_pkt_region), air_ms)) ==
+		    FILTER_ACT_DROP) {
 			packet->markDoNotRetransmit();
 		}
 	}

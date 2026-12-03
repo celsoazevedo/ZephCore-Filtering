@@ -15,7 +15,7 @@
 #include "FilterFile.h"
 
 /* A save follows the latest edit by this much. */
-#define FILTER_SAVE_DELAY_MS 3000
+#define PACKET_FILTER_SAVE_DELAY_MS 3000
 
 /* handleCommand()'s smallest reply buffer: a remote reply after its 3-byte "xx|" header. */
 static_assert(CLI_REMOTE_REPLY_SIZE - 3 >= FILTER_CLI_REPLY_MAX, "a filter reply needs FILTER_CLI_REPLY_MAX bytes");
@@ -23,9 +23,9 @@ static_assert(CLI_REMOTE_REPLY_SIZE - 3 >= FILTER_CLI_REPLY_MAX, "a filter reply
 namespace {
 
 /* `filter ... region=` names, resolved as RegionMap::findByNamePrefix() does. */
-class RegionResolver final : public FilterRegionResolver {
+class PacketFilterRegionResolver final : public FilterRegionResolver {
 public:
-	explicit RegionResolver(RegionMap &map) : _map(map) {}
+	explicit PacketFilterRegionResolver(RegionMap &map) : _map(map) {}
 
 	const char *resolveRegion(const char *typed) override
 	{
@@ -40,63 +40,65 @@ private:
 } /* namespace */
 
 /* The arrival region as the filter names it: none, "unscoped" (the wildcard) or the region's name. */
-static const char *filterRegion(const RegionEntry *r)
+static const char *packetFilterRegion(const RegionEntry *r)
 {
 	if (r == NULL) return NULL;
 	return r->isWildcard() ? "unscoped" : r->name;
 }
 
-bool RepeaterMesh::filterDropsPacket(const mesh::Packet *packet)
+bool RepeaterMesh::packetFilterDrops(const mesh::Packet *packet)
 {
-	const uint32_t air_ms = _filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
-	return _filter.checkPacket(packet, k_uptime_get(), filterRegion(recv_pkt_region), air_ms) ==
+	const uint32_t air_ms = _packet_filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
+	return _packet_filter.checkPacket(packet, k_uptime_get(), packetFilterRegion(recv_pkt_region), air_ms) ==
 	       FILTER_ACT_DROP;
 }
 
 int RepeaterMesh::searchChannelsByHash(const uint8_t *hash, mesh::GroupChannel channels[], int max_matches)
 {
-	return _filter.searchChannelsByHash(hash, channels, max_matches);
+	return _packet_filter.searchChannelsByHash(hash, channels, max_matches);
 }
 
 void RepeaterMesh::onGroupDataRecv(mesh::Packet *packet, uint8_t type, const mesh::GroupChannel &channel,
 				   uint8_t *data, size_t len)
 {
-	const uint32_t air_ms = _filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
-	if (_filter.checkContent(packet, type, channel, data, len, k_uptime_get(), filterRegion(recv_pkt_region),
-				 air_ms) == FILTER_ACT_DROP) {
+	const uint32_t air_ms = _packet_filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
+	if (_packet_filter.checkContent(packet, type, channel, data, len, k_uptime_get(),
+					packetFilterRegion(recv_pkt_region), air_ms) == FILTER_ACT_DROP) {
 		packet->markDoNotRetransmit();
 	}
 }
 
-bool RepeaterMesh::handleFilterCommand(const char *command, char *reply)
+bool RepeaterMesh::handlePacketFilterCommand(const char *command, char *reply)
 {
 	if (strncmp(command, "filter", 6) != 0 || (command[6] != ' ' && command[6] != 0)) return false;
 	const char *args = command + 6;
 	while (*args == ' ') args++;
 
-	RegionResolver regions(region_map);
-	filterCli(_filter, regions, args, reply);
+	PacketFilterRegionResolver regions(region_map);
+	filterCli(_packet_filter, regions, args, reply);
 
-	if (_filter.takeEdited()) _filter_save_at = k_uptime_get() + FILTER_SAVE_DELAY_MS;
+	if (_packet_filter.takeEdited()) _packet_filter_save_at = k_uptime_get() + PACKET_FILTER_SAVE_DELAY_MS;
 	return true;
 }
 
-void RepeaterMesh::loadFilter()
+void RepeaterMesh::loadPacketFilter()
 {
-	filterFileLoad(_filter, _store->getBasePath());
-	if (_filter.takeEdited()) _filter_save_at = k_uptime_get() + FILTER_SAVE_DELAY_MS;
+	filterFileLoad(_packet_filter, _store->getBasePath());
+	if (_packet_filter.takeEdited()) _packet_filter_save_at = k_uptime_get() + PACKET_FILTER_SAVE_DELAY_MS;
 }
 
-void RepeaterMesh::runFilterSave()
+void RepeaterMesh::runPacketFilterSave()
 {
-	if (_filter_save_at == 0 || k_uptime_get() < _filter_save_at) return;
-	_filter_save_at = 0;
-	if (_filter.isDirty() && filterFileSave(_filter, _store->getBasePath())) _filter.markSaved();
+	if (_packet_filter_save_at == 0 || k_uptime_get() < _packet_filter_save_at) return;
+	_packet_filter_save_at = 0;
+	if (_packet_filter.isDirty() && filterFileSave(_packet_filter, _store->getBasePath())) {
+		_packet_filter.markSaved();
+	}
 }
 
-uint32_t RepeaterMesh::msUntilFilterSave() const
+uint32_t RepeaterMesh::msUntilPacketFilterSave() const
 {
-	if (_filter_save_at == 0) return mesh::MAINTENANCE_IDLE;
-	const int64_t left = _filter_save_at - k_uptime_get();
+	if (_packet_filter_save_at == 0) return mesh::MAINTENANCE_IDLE;
+	const int64_t left = _packet_filter_save_at - k_uptime_get();
 	return left > 0 ? (uint32_t)left : 0;
 }

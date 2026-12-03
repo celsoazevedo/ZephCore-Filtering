@@ -33,7 +33,7 @@ MUTATIONS = [
      'case FILTER_ACT_ALLOW:\n\t\treturn "drop";\n\tcase FILTER_ACT_DROP:\n\t\treturn "allow";',
      "driver: the allow and drop verdicts swapped in the rx response"),
     ("stash-not-cleared", "tests/support/filter_mesh.h",
-     "\t\t_filter.clearContentVerdict();\n\t\treturn Mesh::onRecvPacket(pkt);",
+     "\t\t_packet_filter.clearContentVerdict();\n\t\treturn Mesh::onRecvPacket(pkt);",
      "\t\treturn Mesh::onRecvPacket(pkt);",
      "wiring: the content verdict is not cleared before a receive (a stale verdict can reach the next packet)"),
     ("content-drop-ignored", "tests/support/filter_mesh.h",
@@ -41,18 +41,16 @@ MUTATIONS = [
      "\t\t\t;",
      "wiring: a content drop does not stop the packet; it reaches the forward hook"),
     ("content-region-null", "tests/support/filter_mesh.h",
-     "\t\tif (observeContent(_filter.checkContent(packet, type, channel, data, len, k_uptime_get(),\n"
-     "\t\t\t\t\t\t\tfilterRegion(recv_pkt_region), air_ms)) == FILTER_ACT_DROP) {",
-     "\t\tif (observeContent(_filter.checkContent(packet, type, channel, data, len, k_uptime_get(),\n"
-     "\t\t\t\t\t\t\tNULL, air_ms)) == FILTER_ACT_DROP) {",
+     "\t\t\t\t\t\t\t       packetFilterRegion(recv_pkt_region), air_ms)) ==\n\t\t    FILTER_ACT_DROP) {",
+     "\t\t\t\t\t\t\t       NULL, air_ms)) ==\n\t\t    FILTER_ACT_DROP) {",
      "wiring: content rules see no arrival region"),
     ("window-off-by-one", "AdvertLimiter.cpp",
      "now_min - _cache[idx].stamp_min >= window_min",
      "now_min - _cache[idx].stamp_min > window_min",
      "filter: the advert window lasts one minute longer"),
     ("window-before-stock", "tests/support/filter_mesh.h",
-     "\t\tif (filterDropsPacket(packet)) return false;\n\t\tif (!stock_checks_pass) return false;",
-     "\t\tif (filterDropsPacket(packet)) return false;\n\t\t_filter.onForwardAllowed(packet, k_uptime_get());\n"
+     "\t\tif (packetFilterDrops(packet)) return false;\n\t\tif (!stock_checks_pass) return false;",
+     "\t\tif (packetFilterDrops(packet)) return false;\n\t\t_packet_filter.onForwardAllowed(packet, k_uptime_get());\n"
      "\t\tif (!stock_checks_pass) return false;",
      "wiring: an advert refused by the stock checks starts its origin window"),
     ("throttle-boundary", "PacketFilter.cpp",
@@ -60,8 +58,8 @@ MUTATIONS = [
      "now_ms - s.throttle_last_ms <= (uint64_t)r.throttle * 1000u",
      "filter: the throttle window includes its end (the next pass comes 1 ms late)"),
     ("save-deadline-first-edit", "tests/support/filter_mesh.h",
-     "\t\tif (_filter.takeEdited()) _filter_save_at = k_uptime_get() + FILTER_SAVE_DELAY_MS;\n\t\treturn true;",
-     "\t\tif (_filter.takeEdited() && _filter_save_at == 0) _filter_save_at = k_uptime_get() + FILTER_SAVE_DELAY_MS;\n"
+     "\t\tif (_packet_filter.takeEdited()) _packet_filter_save_at = k_uptime_get() + PACKET_FILTER_SAVE_DELAY_MS;\n\t\treturn true;",
+     "\t\tif (_packet_filter.takeEdited() && _packet_filter_save_at == 0) _packet_filter_save_at = k_uptime_get() + PACKET_FILTER_SAVE_DELAY_MS;\n"
      "\t\treturn true;",
      "wiring: the save deadline is armed by the first edit of a burst, not the latest"),
     ("region-wildcard-null", "tests/support/filter_mesh.h",

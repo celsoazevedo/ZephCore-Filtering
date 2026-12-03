@@ -3,25 +3,53 @@ project(zephcore_host_tests LANGUAGES C CXX)
 
 option(ZEPHCORE_TEST_SANITIZERS "Enable host address/undefined behavior sanitizers" OFF)
 set(PRODUCTION "${CMAKE_CURRENT_LIST_DIR}/../zephcore")
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(SX126X_PATCH "${PRODUCTION}/patches/zephyr/0003-lora-sx126x-native.patch")
+set(LORA_RADIO_ZC "${PRODUCTION}/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c")
+set(SX126X_ZC "${PRODUCTION}/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${SX126X_PATCH}" "${LORA_RADIO_ZC}" "${SX126X_ZC}"
+  "${CMAKE_CURRENT_LIST_DIR}/support/extract_sx126x_helpers.py")
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_LIST_DIR}/support/extract_sx126x_helpers.py"
+  "${SX126X_PATCH}" "${CMAKE_CURRENT_BINARY_DIR}/sx126x_helpers.inc"
+  "${LORA_RADIO_ZC}" "${CMAKE_CURRENT_BINARY_DIR}/lora_radio_zc.inc"
+  "${SX126X_ZC}" "${CMAKE_CURRENT_BINARY_DIR}/sx126x_zc.inc"
+  COMMAND_ERROR_IS_FATAL ANY)
 add_executable(zephcore_unit
   unit/main.cpp
   unit/packet_tests.cpp
   unit/policy_tests.cpp
+  unit/filter_tests.cpp
+  ${PRODUCTION}/helpers/FwdFilter.cpp
+  unit/forwarder_rules_tests.cpp
+  ${PRODUCTION}/helpers/ForwarderRules.cpp
+  unit/forwarder_policy_tests.cpp
+  ${PRODUCTION}/helpers/ForwarderPolicy.cpp
+  unit/twin_guard_tests.cpp
+  ${PRODUCTION}/helpers/TwinGuard.cpp
   unit/pool_tests.cpp
   unit/contention_tests.cpp
   unit/advert_tests.cpp
   unit/dispatcher_tests.cpp
   unit/identity_tests.cpp
   unit/timesync_tests.cpp
+  unit/clock_slew_tests.cpp
   unit/helper_tests.cpp
   unit/radio_tests.cpp
+  unit/sx126x_heltec_tests.cpp
+  unit/sx126x_rx_gate_tests.cpp
+  unit/sx126x_zc_tests.cpp
   unit/lora_timing_tests.cpp
   unit/prefs_codec_tests.cpp
   unit/prefs_json_tests.cpp
   unit/lpp_tests.cpp
   unit/telemetry_text_tests.cpp
+  unit/gps_cli_text_tests.cpp
+  unit/gps_guard_tests.cpp
   unit/kiss_modem_tests.cpp
   unit/chat_contacts_tests.cpp
+  unit/env_sensor_tests.cpp
   support/hash_capture.cpp
   support/identity_utils_boundary.cpp
   ${PRODUCTION}/src/Dispatcher.cpp
@@ -41,15 +69,21 @@ add_executable(zephcore_unit
   ${PRODUCTION}/helpers/PrefsJson.cpp
   ${PRODUCTION}/helpers/ConfigSerializer.cpp
   ${PRODUCTION}/helpers/ui/telemetry_text.cpp
+  ${PRODUCTION}/helpers/gps_cli_text.cpp
+  ${PRODUCTION}/helpers/gps_guard.cpp
   ${PRODUCTION}/app/KissModem.cpp
+  ${PRODUCTION}/adapters/sensors/ZephyrEnvSensors.cpp
 )
 target_compile_features(zephcore_unit PRIVATE cxx_std_17)
 target_compile_definitions(zephcore_unit PRIVATE CONFIG_ZEPHCORE_PACKET_LOGGING=0
   CONFIG_ZEPHCORE_UI_DESIGN_JOYSTICK=1 CONFIG_ZEPHCORE_UI_DESIGN_BUTTON=0)
+set_source_files_properties(${PRODUCTION}/adapters/sensors/ZephyrEnvSensors.cpp
+  PROPERTIES COMPILE_DEFINITIONS "CONFIG_SENSOR=1;CONFIG_PM_DEVICE=1;CONFIG_ZEPHCORE_SENSORS_LOG_LEVEL=0")
 target_include_directories(zephcore_unit PRIVATE
-  support unit ${PRODUCTION} ${PRODUCTION}/include ${PRODUCTION}/helpers ${PRODUCTION}/helpers/compat
+  "${CMAKE_CURRENT_BINARY_DIR}" support unit ${PRODUCTION} ${PRODUCTION}/include ${PRODUCTION}/helpers ${PRODUCTION}/helpers/compat
   ${PRODUCTION}/lib/monocypher
   ${PRODUCTION}/adapters/radio
+  ${PRODUCTION}/adapters/sensors
   ${PRODUCTION}/patches/zephyr-new/include ${PRODUCTION}/patches/zephyr-new/drivers/lora/lr11xx)
 if(MSVC)
   target_compile_options(zephcore_unit PRIVATE /W4)

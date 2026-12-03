@@ -46,6 +46,7 @@ set(ZEPHCORE_SOURCES
   ${ZC}/helpers/compat/SHA256.cpp
   ${ZC}/helpers/RegionMap.cpp
   ${ZC}/helpers/TransportKeyStore.cpp
+  ${ZC}/lib/monocypher/monocypher.c
   ${TESTS}/support/host_crypto.cpp
   ${TESTS}/support/host_psa.cpp)
 
@@ -59,7 +60,8 @@ target_include_directories(filter_native SYSTEM PRIVATE
   ${ZC}
   ${ZC}/include
   ${ZC}/helpers
-  ${ZC}/helpers/compat)
+  ${ZC}/helpers/compat
+  ${ZC}/lib/monocypher)
 target_compile_definitions(filter_native PRIVATE NATIVE_DRIVER_PIN="${NATIVE_PIN}")
 if(FILTER_NATIVE_CAPACITY)
   string(REPLACE "," ";" caps "${FILTER_NATIVE_CAPACITY}")

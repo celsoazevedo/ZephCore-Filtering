@@ -32,12 +32,31 @@ from oracle_client import (PUBLIC_PSK, esc, group_payload, group_text, hashtag_s
                            channel_hash, packet)
 import capacity as caplib  # noqa: E402
 import cfgcodec  # noqa: E402
+import fuzzcmp  # noqa: E402
 
 # Payload types and routes.
 T_REQ, T_RESPONSE, T_TXT_MSG, T_ACK, T_ADVERT, T_GRP_TXT, T_GRP_DATA, T_ANON_REQ = range(8)
 T_PATH, T_TRACE, T_MULTIPART, T_CONTROL = 8, 9, 10, 11
 T_RAW = 15
 R_TFLOOD, R_FLOOD, R_DIRECT, R_TDIRECT = 0, 1, 2, 3
+
+# Every 32-byte encoding of a point of order 1, 2, 4 or 8 (CORE#3): the eight points with either sign bit,
+# and the non-canonical y = p and y = p + 1.
+SMALL_ORDER_KEYS = [bytes.fromhex(h) for h in (
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000000000000080",
+    "0100000000000000000000000000000000000000000000000000000000000000",
+    "0100000000000000000000000000000000000000000000000000000000000080",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")]
 
 TYPE_NAMES = {"advert": T_ADVERT, "txt": T_GRP_TXT, "data": T_GRP_DATA, "req": T_REQ, "response": T_RESPONSE,
               "msg": T_TXT_MSG, "ack": T_ACK, "anonreq": T_ANON_REQ, "path": T_PATH, "trace": T_TRACE,
@@ -521,7 +540,8 @@ class Gen:
 
     def gen_probe(self):
         g = self.rng
-        kinds = ["parity4", "parity4", "parity3", "parity9", "parity10", "core1", "parity6load", "parity13"]
+        kinds = ["parity4", "parity4", "parity3", "parity9", "parity10", "core1", "core2", "core3", "parity6load",
+                 "parity13"]
         if self.max_rules < 32 or self.max_chans < 32:
             kinds += ["parity7", "parity7"]
         k = g.choice(kinds)
@@ -619,6 +639,44 @@ class Gen:
             self.m.channels = {"Public": PUBLIC_PSK}
             self.m.nrules = 0
             self.emit("#! parity13 len=%d air=%d" % (len(items), air), *items, self.onoff())
+        elif k == "core2":
+            # a direct TRACE whose next hash entry runs past the payload, the bytes inside it naming this node
+            s = g.choice([1, 2, 3])
+            inside = g.randint(1, (1 << s) - 1)
+            hops = g.randint(0, min(63, (175 - (1 << s)) >> s))
+            key = bytes([g.randrange(1, 256)]) + bytes(g.randrange(256) for _ in range(inside - 1))
+            payload = (bytes(g.randrange(256) for _ in range(8)) + bytes([s | (g.randrange(64) << 2)]) +
+                       bytes(g.randrange(256) for _ in range(hops << s)) + key)
+            route = g.choice([R_DIRECT, R_TDIRECT])
+            wire = packet(route, T_TRACE, payload, path=bytes(g.randrange(256) for _ in range(hops)),
+                          codes=(g.randrange(65536), g.randrange(65536)))
+            restore = self.m.self_key
+            self.m.boot()
+            self.m.channels = {"Public": PUBLIC_PSK}
+            self.m.nrules = 0
+            self.emit("#! core2 len=5", "self " + key.hex(), self.cli(self.pick(["add type=trace", "add",
+                                                                               "add route=direct",
+                                                                               "add type=trace action=forward"])),
+                      "rx hex=%s snr=%d region=none air=%d stock=%d" % (wire.hex(), g.randint(-128, 127),
+                                                                        g.randint(0, 500), g.randint(0, 1)),
+                      "dump", "wipe", self.onoff(), "self " + restore.hex())
+        elif k == "core3":
+            # a flood ANON_REQ to this node from a small-order key, under the all-zero secret
+            sender = self.pick(SMALL_ORDER_KEYS)
+            body = group_payload(bytes(32), bytes(g.randrange(256) for _ in range(g.randint(1, 40))))[1:]
+            dest = self.m.self_key[0]
+            wire = packet(g.choice([R_FLOOD, R_TFLOOD]), T_ANON_REQ, bytes([dest]) + sender + body,
+                          path=bytes(g.randrange(256) for _ in range(g.choice([0, 1, 2, 5]))),
+                          codes=(g.randrange(65536), g.randrange(65536)))
+            self.m.boot()
+            self.m.channels = {"Public": PUBLIC_PSK}
+            self.m.nrules = 0
+            self.emit("#! core3 len=4", self.cli(self.pick(["add type=anonreq", "add", "add route=flood",
+                                                            "add type=anonreq action=forward"])),
+                      "rx hex=%s snr=%d region=%s air=%d stock=%d" % (wire.hex(), g.randint(-128, 127),
+                                                                      g.choice(["*", "*", "none"]),
+                                                                      g.randint(0, 500), g.randint(0, 1)),
+                      "dump", "wipe", self.onoff())
         else:
             path_len = g.choice([0, 1, 2, 5, 0x41, 0x82, 63])
             plen = g.randrange(9)
@@ -1235,7 +1293,18 @@ class Gen:
                     region = esc(self.pick(full), space=True)
         air = self.pick([0, 0, 1, 50, 120, 250, 1000, 2500, g.randint(0, 5000), (1 << 32) - 1, g.randrange(1 << 32)])
         stock = 1 if g.random() < 0.85 else 0
+        wire = self.core2_cut(wire, snr)
         self.emit("rx hex=%s snr=%d region=%s air=%d stock=%d" % (wire.hex(), snr, region, air, stock))
+
+    def core2_cut(self, wire, snr):
+        """Outside the core2 probe: a direct TRACE whose next hash entry runs past the payload is cut back to
+        the end of its path when the reference would take that entry as this node's (CORE#2), or would read
+        it past the packet slot."""
+        pkt = fuzzcmp.parse_wire(wire)
+        cut = fuzzcmp.trace_entry_cut(*pkt, snr) if pkt is not None else None
+        if cut is None or (cut[1] is not None and cut[1] != self.m.self_key[:len(cut[1])]):
+            return wire
+        return wire[:len(wire) - len(pkt[3]) + 9 + cut[0]]
 
 
 def generate(seed, length=None, capacity=DEFAULT_CAPACITY):

@@ -28,7 +28,7 @@ esc = oracle_client.esc
 unesc = oracle_client.unesc
 
 PUBLIC_PSK_HEX = "8b3387e9c5cdea6ac9e5edbaa115cd72"
-SAVE_DELAY_S = 3.0          # RepeaterFilter.cpp FILTER_SAVE_DELAY_MS
+SAVE_DELAY_S = 3.0          # RepeaterFilter.cpp PACKET_FILTER_SAVE_DELAY_MS
 REBOOT_DELAY_S = 2.0        # CommonCLI::scheduleReboot
 CONSOLE_LINE_MAX = 255      # server_main_common.cpp CLI_LINE_BUF_SIZE - 1
 FILTER_FILE = "/repeater/filter"   # inside the LittleFS volume (/lfs/repeater/filter)

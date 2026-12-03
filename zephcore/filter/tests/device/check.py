@@ -1146,7 +1146,7 @@ def check_rx(ctx):
     ctx.cmd("filter chan add Public %s" % PUBLIC_PSK_HEX)
 
     # regions: the arrival region the repeater derives from a transport code (RepeaterFilter.cpp
-    # filterRegion), against region= rules resolved by name prefix
+    # packetFilterRegion), against region= rules resolved by name prefix
     import hashlib
     import hmac
 

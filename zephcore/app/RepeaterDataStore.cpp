@@ -120,7 +120,7 @@ bool RepeaterDataStore::loadLegacyPrefs(const char* path, NodePrefs& prefs) {
 		memcpy(&bw, &buf[116], sizeof(bw));
 		if (freq < ZC_RADIO_FREQ_MIN_MHZ || freq > ZC_RADIO_FREQ_MAX_MHZ ||
 		    buf[112] < 5 || buf[112] > 12 ||
-		    bw < ZC_RADIO_BW_MIN_KHZ || bw > ZC_RADIO_BW_MAX_KHZ) {
+		    !zcRadioBwValid(bw)) {
 			LOG_WRN("Invalid radio params in prefs, using defaults: freq=%.3f sf=%u bw=%.1f",
 				(double)freq, buf[112], (double)bw);
 		}
@@ -161,6 +161,28 @@ bool RepeaterDataStore::savePrefs(const NodePrefs& prefs) {
 
 	char path[48];
 	snprintf(path, sizeof(path), "%s/prefs.json", BASE_PATH);
+	if (!zephcore_prefs_json_save(path, prefs, serverPrefsToJson)) {
+		return false;
+	}
+	LOG_INF("Saved prefs to %s", path);
+	return true;
+}
+
+bool RepeaterDataStore::loadSidePrefs(NodePrefs& prefs) {
+	char path[48];
+	snprintf(path, sizeof(path), "%s/prefs_b.json", BASE_PATH);
+	if (!zephcore_prefs_json_load(path, prefs, serverPrefsFromJson)) {
+		return false;
+	}
+	LOG_INF("Loaded prefs from %s", path);
+	return true;
+}
+
+bool RepeaterDataStore::saveSidePrefs(const NodePrefs& prefs) {
+	if (!_initialized) begin();
+
+	char path[48];
+	snprintf(path, sizeof(path), "%s/prefs_b.json", BASE_PATH);
 	if (!zephcore_prefs_json_save(path, prefs, serverPrefsToJson)) {
 		return false;
 	}

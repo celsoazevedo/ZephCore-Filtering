@@ -124,7 +124,7 @@ send `filter on` before items 1 to 5 and `filter off` after them to return to th
    15 minutes, send `filter get 0` twice a few minutes apart. Expect `forward type=advert hits=N air=0s`
    with N above 0 and growing; `filter stats` shows the same N. Remove it with `filter del 0`.
    First execution on hardware of: `RepeaterMesh::allowPacketForward` calling the filter
-   (`filterDropsPacket`, `PacketFilter::checkPacket`) on the real receive path, with the real radio's
+   (`packetFilterDrops`, `PacketFilter::checkPacket`) on the real receive path, with the real radio's
    airtime estimate.
 2. **A drop rule stops relays.** With a second node that can hear the repeater, or with the packet log:
    send `filter add type=advert`, then make the second node (or any node nearby) send a flood advert.
