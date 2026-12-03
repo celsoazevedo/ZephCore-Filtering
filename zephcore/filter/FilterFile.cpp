@@ -23,11 +23,19 @@ public:
 	size_t read(uint8_t *buf, size_t len) override
 	{
 		ssize_t n = fs_read(_file, buf, len);
-		return n < 0 ? 0 : (size_t)n;
+		if (n < 0) {
+			_failed = true;
+			return 0;
+		}
+		return (size_t)n;
 	}
+
+	/* An fs_read() failed: what load() took for the end of the file may not be. */
+	bool failed() const { return _failed; }
 
 private:
 	struct fs_file_t *_file;
+	bool _failed = false;
 };
 
 class FsWriter final : public FilterWriter {
@@ -55,12 +63,16 @@ static void filterPath(char *path, size_t cap, const char *base_path, const char
 	snprintf(path, cap, "%s/%s", base_path, name);
 }
 
-/* load() from an open file, logging what was lost. */
-static void loadFrom(PacketFilter &filter, struct fs_file_t *file, const char *path)
+/* load() from an open file, logging what was lost. False when an fs_read() failed. */
+static bool loadFrom(PacketFilter &filter, struct fs_file_t *file, const char *path)
 {
 	FsReader in(file);
+	FilterLoadResult res = filter.load(in);
 
-	switch (filter.load(in)) {
+	if (in.failed()) {
+		LOG_ERR("read %s failed", path);
+	}
+	switch (res) {
 	case FilterLoadResult::Loaded:
 		break;
 	case FilterLoadResult::Salvaged:
@@ -74,6 +86,7 @@ static void loadFrom(PacketFilter &filter, struct fs_file_t *file, const char *p
 		LOG_WRN("%s header damaged, filter empty", path);
 		break;
 	}
+	return !in.failed();
 }
 
 /* The old file, if it is this filter's: loaded, then written to the new name. False when there is none
@@ -100,18 +113,20 @@ static bool migrateLegacy(PacketFilter &filter, const char *base_path)
 		LOG_INF("%s is not this filter's, left alone", path);
 		return false;
 	}
-	if (n < 0 || fs_seek(&file, 0, FS_SEEK_SET) < 0) {
-		fs_close(&file);
+	bool read_ok = n == 1 && fs_seek(&file, 0, FS_SEEK_SET) == 0 && loadFrom(filter, &file, path);
+	fs_close(&file);
+	if (!read_ok) {
 		LOG_ERR("read %s failed, filter empty", path);
 		filter.resetEmpty();
 		return true;
 	}
-	loadFrom(filter, &file, path);
-	fs_close(&file);
 
 	if (filterFileSave(filter, base_path)) {
 		filter.markSaved();
 		LOG_INF("Moved filter config from %s", path);
+	} else {
+		/* An edit that changes nothing, so the deferred save tries once more. */
+		filter.setAdvertRatelimit(filter.advertRatelimit());
 	}
 	return true;
 }

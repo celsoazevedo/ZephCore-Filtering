@@ -105,6 +105,16 @@
       "id": "FILT-MESH-021",
       "name": "A power cut before filter_cfg is in place, or an old file that cannot be read, leaves the old file for the next boot to migrate; a cut after it changes nothing",
       "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-022",
+      "name": "A read error part-way through the old file: empty and off, nothing written, the old file kept for the next boot; a file that is only short still moves what it holds",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-023",
+      "name": "A failed write of filter_cfg at boot leaves the state edited: the save 3 s later writes it, even after upstream has written over the old file",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
     }
   ]
 }

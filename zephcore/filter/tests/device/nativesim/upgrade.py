@@ -444,6 +444,44 @@ def scenario_power_cut(args, log, res):
 	if not gdb:
 		res.info("gdb cuts", "gdb not found: cuts inside the write not run")
 
+	def gdb_run(cmds):
+		"""The new firmware under gdb, from migrateLegacy() on: cmds, then kill."""
+		argv = [gdb, "-q", "-batch", "-ex", "set pagination off", "-ex", "set confirm off", "-ex", "break migrateLegacy",
+			"-ex", "run"]
+		for c in cmds:
+			argv += ["-ex", c]
+		argv += ["-ex", "kill", "--args", args.new, "--flash=%s" % b.t.flash]
+		try:
+			r = subprocess.run(argv, cwd=str(b.dir), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+			out = r.stdout.decode("latin-1")
+		except subprocess.TimeoutExpired as e:
+			out = "timeout: %s" % ((e.stdout or b"").decode("latin-1")[-300:])
+		log.write("gdb", out)
+		return out
+
+	if gdb:
+		# an fs_read() of the old file fails part-way (rule 1's record): not taken for a short file
+		shutil.copy(seed, b.t.flash)
+		out = gdb_run(["break fs_read", "ignore $bpnum 4", "continue", "bt 3", "return (ssize_t)-5", "delete",
+			       "break RepeaterMesh::loop", "continue"])
+		res.check("read error: fs_read failed inside the load", "PacketFilter::load" in out and "RepeaterMesh::loop" in out,
+			  out[-400:])
+		cfg, tmp, old = b.file(CFG), b.file(CFG + ".tmp"), b.file(OLD)
+		res.check("read error: nothing written, old file whole", cfg is None and tmp is None and old == old_bytes,
+			  "cfg %s, tmp %s, old %s" % (hexs(cfg)[:16], hexs(tmp)[:16], hexs(old)[:16]))
+		b.boot("new")
+		same_view(res, "read error: the next boot moves everything", b.snapshot(), before)
+		b.stop()
+		res.expect("read error: then filter_cfg holds the old bytes", hexs(b.file(CFG)), hexs(old_bytes))
+
+		# the write of filter_cfg fails at boot (its rename): the deferred save writes it 3 s later
+		shutil.copy(seed, b.t.flash)
+		out = gdb_run(["break fs_rename", "continue", "return -5", "delete", "break filterFileSave", "continue",
+			       "bt 2", "finish"])
+		res.check("failed write: the deferred save ran", "runPacketFilterSave" in out, out[-400:])
+		res.expect("failed write: then filter_cfg holds the old bytes", hexs(b.file(CFG)), hexs(old_bytes))
+		res.expect("failed write: old file whole", hexs(b.file(OLD)), hexs(old_bytes))
+
 	# a temp file half written by a cut, beside the old file
 	shutil.copy(seed, b.t.flash)
 	b.t.file_put(old_bytes[:100], CFG + ".tmp")

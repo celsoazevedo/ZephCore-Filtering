@@ -65,6 +65,7 @@ struct FilterFileStore {
 	std::vector<uint8_t> legacy_bytes;
 	bool legacy_open_fails = false;   /* fs_open() of the old file fails */
 	bool legacy_read_fails = false;   /* its first fs_read(), or the fs_seek() back, fails */
+	size_t legacy_read_fails_at = SIZE_MAX;   /* an fs_read() reaching this offset of the old file fails */
 
 	/* Observations, not part of the firmware. */
 	unsigned save_attempts = 0;   /* filterFileSave() calls */
@@ -84,13 +85,20 @@ struct FilterFileStore {
 	}
 };
 
-/* FilterFile.cpp FsReader over the stored bytes. */
+/* FilterFile.cpp FsReader over the stored bytes; a read reaching fail_at fails as fs_read() does. */
 class FilterMemReader final : public FilterReader {
 public:
-	explicit FilterMemReader(const std::vector<uint8_t> &bytes) : _bytes(bytes), _pos(0) {}
+	explicit FilterMemReader(const std::vector<uint8_t> &bytes, size_t fail_at = SIZE_MAX)
+		: _bytes(bytes), _pos(0), _fail_at(fail_at)
+	{
+	}
 
 	size_t read(uint8_t *buf, size_t len) override
 	{
+		if (len > 0 && _pos + len > _fail_at) {
+			_failed = true;
+			return 0;
+		}
 		const size_t left = _bytes.size() - _pos;
 		const size_t n = len < left ? len : left;
 		if (n > 0) memcpy(buf, _bytes.data() + _pos, n);
@@ -98,9 +106,13 @@ public:
 		return n;
 	}
 
+	bool failed() const { return _failed; }
+
 private:
 	const std::vector<uint8_t> &_bytes;
 	size_t _pos;
+	size_t _fail_at;
+	bool _failed = false;
 };
 
 /* FilterFile.cpp FsWriter into the temp file's bytes. */
@@ -121,11 +133,13 @@ private:
 inline bool filterFileSave(const PacketFilter &filter, FilterFileStore &store);
 
 /* FilterFile.cpp loadFrom(). */
-inline void loadFrom(PacketFilter &filter, const std::vector<uint8_t> &file, FilterFileStore &store)
+inline bool loadFrom(PacketFilter &filter, const std::vector<uint8_t> &file, FilterFileStore &store,
+		     size_t fail_at = SIZE_MAX)
 {
-	FilterMemReader in(file);
+	FilterMemReader in(file, fail_at);
 	store.last_load = filter.load(in);
 	store.loaded = true;
+	return !in.failed();
 }
 
 /* FilterFile.cpp migrateLegacy(). */
@@ -137,20 +151,25 @@ inline bool migrateLegacy(PacketFilter &filter, FilterFileStore &store)
 		return true;
 	}
 	/* fs_read(&file, &version, 1) */
-	const long n = store.legacy_read_fails ? -1 : (store.legacy_bytes.empty() ? 0 : 1);
+	const bool read_fails = store.legacy_read_fails || store.legacy_read_fails_at == 0;
+	const long n = read_fails ? -1 : (store.legacy_bytes.empty() ? 0 : 1);
 	const uint8_t version = n == 1 ? store.legacy_bytes[0] : 0;
 	if (n >= 0 && !(n == 1 && version == FILTER_FILE_VERSION)) {
 		return false;
 	}
-	if (n < 0) {                                     /* || fs_seek(&file, 0, FS_SEEK_SET) < 0 */
+	store.migrated = n == 1;
+	/* n == 1 && fs_seek(&file, 0, FS_SEEK_SET) == 0 && loadFrom(...) */
+	bool read_ok = n == 1 && loadFrom(filter, store.legacy_bytes, store, store.legacy_read_fails_at);
+	if (!read_ok) {
 		filter.resetEmpty();
 		return true;
 	}
-	store.migrated = true;
-	loadFrom(filter, store.legacy_bytes, store);
 
 	if (filterFileSave(filter, store)) {
 		filter.markSaved();
+	} else {
+		/* An edit that changes nothing, so the deferred save tries once more. */
+		filter.setAdvertRatelimit(filter.advertRatelimit());
 	}
 	return true;
 }

@@ -232,13 +232,13 @@ TEST(mesh_migrate_power_cut, "FILT-MESH-021", "A power cut before filter_cfg is 
 {
 	const Bytes old = twoRules(true, 48);
 	{
-		/* the atomic write fails (cut before the rename): state loaded, nothing saved or pending */
+		/* the atomic write fails (cut before the rename): state loaded, the deferred save armed, then the cut */
 		FilterFileStore store = oldNode(old);
 		store.write_fails = true;
 		{
 			Boot n(store);
 			CHECK(store.migrated && store.save_attempts == 1 && !store.exists);
-			CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
+			CHECK(n.mesh.msUntilPacketFilterSave() == 3000);
 			checkTwoRules(n, "on", 48);
 		}
 		store.write_fails = false;
@@ -268,5 +268,82 @@ TEST(mesh_migrate_power_cut, "FILT-MESH-021", "A power cut before filter_cfg is 
 		Boot n(store);
 		CHECK(store.migrated && store.save_attempts == 1 && store.bytes == old);
 		checkTwoRules(n, "on", 48);
+	}
+}
+
+TEST(mesh_migrate_read_error, "FILT-MESH-022", "A read error part-way through the old file: empty and off, nothing written, the old file kept for the next boot; a file that is only short still moves what it holds")
+{
+	const Bytes old = twoRules(true, 48);
+	{
+		/* the read of rule 1's record fails: not taken for a short file */
+		FilterFileStore store = oldNode(old);
+		store.legacy_read_fails_at = HDR + RULE + 10;
+		{
+			Boot n(store);
+			CHECK(store.loaded && store.save_attempts == 0 && !store.exists);
+			CHECK(!n.mesh._packet_filter.isEnabled() && n.mesh._packet_filter.numRules() == 0 &&
+			      n.mesh._packet_filter.numChannels() == 0);
+			CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
+			CHECK(store.legacy_bytes == old);
+		}
+		store.legacy_read_fails_at = SIZE_MAX;
+		Boot n(store);
+		CHECK(store.migrated && store.last_load == FilterLoadResult::Loaded && store.save_attempts == 1);
+		CHECK(store.bytes == old && store.legacy_bytes == old);
+		checkTwoRules(n, "on", 48);
+	}
+	{
+		/* the same cut as a file that ends there, with no read error: rule 0 moves, without channels, as
+		 * the same file at filter_cfg loads (then saved by an edit that changes nothing) */
+		const Bytes cut(old.begin(), old.begin() + HDR + RULE + 10);
+		FilterFileStore store = oldNode(cut);
+		Boot n(store);
+		CHECK(store.migrated && store.last_load == FilterLoadResult::Salvaged && store.save_attempts == 1);
+		CHECK(store.legacy_bytes == cut && store.bytes.size() == HDR + RULE);
+		CHECK(toHex(Bytes(store.bytes.begin(), store.bytes.begin() + HDR)) == "07010100003000");
+		CHECK(n.cli("") == status("on", 1, 0, 48));
+
+		FilterFileStore direct;
+		direct.exists = true;
+		direct.bytes = cut;
+		Boot d(direct);
+		CHECK(direct.last_load == FilterLoadResult::Salvaged && d.cli("") == n.cli(""));
+		CHECK(d.cli("ratelimit advert 48") == "OK - advert ratelimit 48h");
+		d.loopAt(3000);
+		CHECK(direct.bytes == store.bytes);
+	}
+}
+
+TEST(mesh_migrate_write_fails, "FILT-MESH-023", "A failed write of filter_cfg at boot leaves the state edited: the save 3 s later writes it, even after upstream has written over the old file")
+{
+	const Bytes old = twoRules(false, 48);
+	FilterFileStore store = oldNode(old);
+	store.write_fails = true;
+	{
+		Boot n(store);
+		CHECK(store.migrated && store.save_attempts == 1 && !store.exists);
+		CHECK(n.mesh.msUntilPacketFilterSave() == 3000);
+		checkTwoRules(n, "off", 48);
+		/* `idkfa` before the save: upstream's blob replaces the old file */
+		store.legacy_bytes = fromHex(FWD_FILTER_HEX);
+		store.write_fails = false;
+		n.loopAt(3000);
+		CHECK(store.save_attempts == 2 && store.bytes == old);
+		CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
+	}
+	{
+		Boot n(store);
+		CHECK(store.loaded && !store.migrated && store.save_attempts == 2);
+		checkTwoRules(n, "off", 48);
+	}
+	{
+		/* the deferred save fails too: one more attempt, then nothing until an edit */
+		FilterFileStore again = oldNode(old);
+		again.write_fails = true;
+		Boot n(again);
+		n.loopAt(3000);
+		CHECK(again.save_attempts == 2 && !again.exists);
+		n.loopAt(6000);
+		CHECK(again.save_attempts == 2 && n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
 	}
 }
