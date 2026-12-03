@@ -69,3 +69,30 @@ jobs:
             build-filter-tests/fuzz/
           if-no-files-found: ignore
           retention-days: 14
+
+  # Coverage-guided fuzzing (zephcore/filter/tests/fuzz/README.md): the committed corpus, then a short libFuzzer
+  # run of every target under ASan and UBSan. A crash or failed invariant fails the job.
+  libfuzzer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install host build tools
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build clang
+      - name: Default capacity, with the reference's pattern layer
+        run: FUZZ_REFERENCE_SRC=$(python3 zephcore/filter/tests/oracle/fetch.py) zephcore/filter/tests/fuzz/run.sh 180
+      - name: Small-RAM capacity
+        run: zephcore/filter/tests/fuzz/run.sh 120 small
+      - name: Keep the crashes and logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filter-libfuzzer-results
+          path: |
+            build-filter-tests/fuzz-*/artifacts/
+            build-filter-tests/fuzz-*/*.log
+          if-no-files-found: ignore
+          retention-days: 14
