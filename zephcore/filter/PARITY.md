@@ -1,55 +1,56 @@
-# Differences from the reference
+# Differences from jhuebert's filter
 
-The reference is jhuebert/MeshCore `repeater-filter` at the commit in [PROVENANCE.md](PROVENANCE.md). Anything
-that differs from it and is not listed here is a bug.
+Compared with jhuebert/MeshCore `repeater-filter` at the commit in [PROVENANCE.md](PROVENANCE.md). Any other
+difference is a bug. The tests refer to these numbers, so keep them.
 
 ## Deliberate differences
 
-| # | Reference | Here | Why |
-|---|---|---|---|
-| 1 | Config file `/filter_cfg`, with a scratch file and a backup copy that is loaded when the main file is unusable | One file, `filter`, in the repeater's storage directory. If its header is damaged the filter starts empty and relays everything | ZephCore replaces files atomically (temp file, sync, rename; ADR 0008), so a write cannot leave a half-written file. A file damaged later, by flash corruption, is not recovered from a second copy |
-| 2 | A save is written to scratch, read back, then promoted; a failed save is retried every 3 s | One atomic write after the last edit. A failed save is not retried: the config stays in RAM, unsaved, until the next edit triggers another attempt. Release builds have logging off, so nothing reports the failure, as with ZephCore's own settings and ACL saves | `AGENTS.md` rule 2: no read-back checks or retries without a named failure they recover from |
-| 3 | Config versions 3 to 6 are migrated on load | Only version 7 is read | No ZephCore node ever wrote an older version |
-| 4 | 32-bit `millis()` folded into a 64-bit clock by the loop | 64-bit uptime passed in | Zephyr has a 64-bit uptime; nothing to fold |
-| 5 | Capacities are compile-time `-D` flags, 32 rules, 32 channels and 512 advert origins on every board | Kconfig options with the same defaults, except 8 rules, 8 channels and 64 advert origins on a SoC with 64 KB of RAM or less | ZephCore configuration convention; at the full size the repeater does not fit in 64 KB of RAM |
-| 6 | `filter add` accepts some intervals that the load-time validator refuses: any `snr=(a,b)` with a < 0 <= b (for example `snr=(-1,1)`), and inverted exclusive pairs such as `hops=(3,2)`. After such a rule is added, no save ever succeeds again and a reboot loses every later edit | The validator accepts every rule `filter add` can store. An inverted interval is kept and simply never matches | Reference bug (`PacketFilter.cpp:660-667`, an unsigned comparison of signed values). Without the fix this port would save the rule and then drop it, and every rule after it, at the next boot |
-| 7 | A config file that announces more rules or channels than the build can hold is rejected whole | If it announces at most 32 of each (the format's normal size), the records that fit are loaded; beyond that it is rejected whole, as in the reference | Only reachable between builds with different capacities, for example a small-RAM build reading a file from a full-size one; rejecting the file would also drop every rule and channel that does fit. Identical at the default capacities |
-| 8 | `erase` formats the filesystem and keeps running, so a pending or later save writes the filter config back | `erase` reboots 2 s later (ZephCore behaviour) and cancels a pending filter save | A factory reset must not leave filter rules behind |
-| 9 | Padding bytes inside a loaded rule record are kept in RAM, written back, and salt the `prob=` roll | Padding is always zero | Only a hand-made file with a valid CRC can carry non-zero padding; a corrupted byte fails the CRC in both |
-| 10 | An `snr=` endpoint that is not a finite number (`nan`, `inf`) or is astronomically large is converted with platform-dependent results (on a PC, `snr=nan` is stored as 0 dB) | Refused with `Err - bad snr interval` | The conversion is undefined behaviour in C; there is no single reference result to match |
-| 11 | A flood packet with transport code 0 arriving while the wildcard region denies floods is seen by the filter as `unscoped` | The filter sees no region for it, so a `region=unscoped` rule does not count it | ZephCore's repeater assigns no region to such a packet before the filter runs (upstream behaviour). The packet is refused by the stock checks in both |
-| 12 | In a build with 4 channels or fewer, `filter list` and `filter get` cut long conditions short, some without a marker, because the display buffer is sized from the channel count | Conditions are shown whole, whatever the channel capacity | The reference's cut is an artefact of a buffer size, and contradicts its own rule that a listing never shows a partial value. Not reachable at the default 32 channels or the small-RAM 8 |
-| 13 | A node with no saved filter configuration (first boot, or with a config file whose header is damaged or whose version is unknown and no usable backup copy) has the filter **on**. With no rules it relays everything, but on a first boot, where it stores `Public`, it decrypts `Public` messages, and it counts airtime | The filter is **off** in those cases. `filter on` switches it on, and that is saved like any other setting. A file that loads (whole or in part) keeps the on/off state it was saved with | The owner's decision: the filter does nothing until an operator chooses to use it |
+1. **Storage.** His: `/filter_cfg`, a scratch file, and a backup. Here: one file, `filter_cfg` (`filter` up to
+   f2, moved on upgrade). Why: ZephCore writes files atomically. A file damaged later is not recovered from a
+   copy: the filter starts empty.
+2. **Saving.** His: write, read back, and retry every 3 s. Here: one atomic write 3 s after the last edit; a
+   failure is neither retried nor reported. Why: no retries without a known fault (`AGENTS.md`).
+3. **Old formats.** His: reads versions 3 to 6. Here: version 7 only. Why: no ZephCore node wrote older ones.
+4. **Clock.** His: a 32-bit `millis()` folded into 64 bits. Here: Zephyr's 64-bit uptime.
+5. **Capacity.** His: 32 rules, 32 channels, and 512 advert origins everywhere. Here: the same, through Kconfig,
+   but 8, 8, and 64 on boards with 64 KB of RAM or less. Why: otherwise those boards do not fit.
+6. **Interval bug.** His: some intervals `filter add` accepts (`snr=(-1,1)`, `hops=(3,2)`) make every later
+   save fail. Here: they save and load; an inverted interval never matches. Why: a bug in his validator.
+7. **Oversized file.** His: a file with more rules or channels than the build holds is rejected. Here: with up to
+   32 of each, the records that fit load. Why: moving between builds keeps what fits. Same at default capacity.
+8. **`erase`.** His: keeps running, so a pending save writes the rules back. Here: ZephCore reboots, and the
+   pending save is cancelled. Why: a factory reset must clear the rules.
+9. **Padding.** His: non-zero padding in a hand-made file is kept and changes `prob=`. Here: always zero. Why:
+   only a crafted file can carry it.
+10. **Non-finite `snr=`.** His: `nan` and `inf` give platform-dependent values. Here: refused. Why: undefined in C.
+11. **Denied unscoped floods.** His: seen as region `unscoped`. Here: no region, so `region=unscoped` does not
+    count them. Why: ZephCore assigns no region; both refuse the packet.
+12. **Listings in tiny builds.** His: with 4 channels or fewer, long conditions are cut, some without a marker.
+    Here: shown whole. Why: an artefact of his buffer size. Default and small-RAM builds are not affected.
+13. **Off by default.** His: on when there is no saved configuration. Here: off until `filter on`; a loaded file
+    keeps its state. Why: the owner's choice.
 
 ## Same on purpose
 
-Behaviour that looks odd but is kept because the reference does it; changing one of these would make the two
-firmwares decide differently on the same rules.
+Odd, but kept so that both firmwares decide the same:
 
-- A rejected `filter add`, setting the advert window to its current value, and enabling a rule that is already
-  enabled each count as an edit and cause a save of an unchanged config.
-- A first boot stores the `Public` channel and saves about 3 s later without any command.
-- The save comes 3 s after the latest edit. A power cut inside that time loses the edit; so does a `reboot` sent
-  within about 1 s of it, because ZephCore's `reboot` waits 2 s (the reference reboots at once and loses any
-  edit of the last 3 s).
-- A config file with an unknown version or a damaged header loads as an empty filter, without `Public`.
-- A partly damaged file loads the rules before the damage and is not rewritten until the next edit.
-- The status line shows `cache 0/N` while the advert window is 0; `filter ratelimit` shows the real count.
-- Numbers are parsed leniently in most places (`prob=+5` is accepted) but a rule index refuses a sign.
-- `path=` refuses a chain of four 4-byte entries followed by `$`.
-- The advert cache evicts by first insertion; refreshing an origin does not protect it.
-- The `prob=` roll changes when a rule is edited, including when deleting a channel renumbers its `chan=` list.
-- In a pattern, a character range that crosses byte 0x80 depends on whether `char` is signed. It is unsigned on
-  every supported microcontroller and on ARM Linux, as on the reference's boards; a native build for an x86 PC
-  has signed `char` and differs there.
-- `filter list` and `filter get` print a rule in a form that `filter add` does not accept back as a whole:
-  only the conditions round-trip, not the leading action word or `disabled`.
-- With the rule list full, every `filter add`, even a malformed one, answers `rule list full`.
-- `region=#` resolves to the last defined region, because the `#` is ignored and an empty prefix matches all.
-- `prob=100` is stored and shown although it behaves like no `prob=` at all.
-- With the filter on, the repeater decrypts group messages for every channel key it stores, including `Public`,
-  even with no rules.
-- A pattern's step budget bounds steps, not time: a pathological pattern can cost on the order of 0.1 s per
-  evaluation on a microcontroller, and a full list of such rules on the order of seconds per decrypted group
-  message, during which the repeater does nothing else (estimated from host measurements, not measured on a
-  device). It takes patterns an admin stored; anyone who can send on a stored channel can then trigger it.
+- Edits that change nothing (a rejected `filter add`, the advert window set to its value, enabling an enabled
+  rule) still cause a save.
+- A first boot saves `Public` about 3 s later.
+- An edit is saved 3 s later: a power cut sooner loses it, as does `reboot` within about 1 s (ZephCore's `reboot`
+  waits 2 s).
+- An unknown version or damaged header loads empty, without `Public`; a partly damaged file loads the rules
+  before the damage.
+- The status line shows `cache 0/N` while the advert window is 0.
+- Numbers parse leniently (`prob=+5`), but a rule index refuses a sign.
+- `path=` refuses four 4-byte entries followed by `$`.
+- The advert cache evicts the oldest entry; refreshing an origin does not protect it.
+- Editing a rule, or deleting a channel it names, changes which packets `prob=` picks.
+- Pattern ranges across byte 0x80 depend on whether `char` is signed (unsigned on every supported board).
+- `filter list` output is not valid `filter add` input; only the conditions round-trip.
+- With the rule list full, every `filter add` answers `rule list full`, even a malformed one.
+- `region=#` matches the last region.
+- `prob=100` is stored, though it equals no `prob=`.
+- While on, the filter decrypts every stored channel, `Public` included, even with no rules.
+- A pattern's budget limits steps, not time: a pathological rule set could stall the repeater for seconds per
+  message (estimated). Only an admin can add rules.

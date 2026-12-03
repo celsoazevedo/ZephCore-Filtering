@@ -1,21 +1,17 @@
 # Repeater packet filter: user guide
 
-The packet filter lets a ZephCore repeater decide which packets it relays. You add rules over the repeater's
-command line, locally over serial or remotely as an admin, and each rule either drops the packets it matches or
-only counts them; a separate limit relays each node's advert at most once per time window. It is meant for
-people who run repeaters on a busy mesh and want to cut traffic that does not need to travel through them.
+The packet filter lets a ZephCore repeater choose which packets it relays. Each rule drops or only counts the
+packets it matches, and a separate limit relays each node's advert at most once per window. Rules are set over
+serial or remotely as an admin.
 
-> **Read this first.** This filter is a port of the packet filter that jhuebert designed and wrote for his
-> MeshCore fork ([jhuebert/MeshCore](https://github.com/jhuebert/MeshCore), branch `repeater-filter`). The
-> design is his, and so is the
-> [original guide](https://github.com/jhuebert/MeshCore/blob/602d3f4bc4c0c040597f4aacc155d098bc07299d/FILTER.md)
-> this page is adapted from. The ZephCore port was written entirely by AI and has not yet been run on real
-> hardware; [../README.md](../README.md) says exactly what has and has not been done.
+> **Read this first.** This is a port of jhuebert's filter ([jhuebert/MeshCore](https://github.com/jhuebert/MeshCore),
+> branch `repeater-filter`), and this guide is adapted from
+> [his](https://github.com/jhuebert/MeshCore/blob/602d3f4bc4c0c040597f4aacc155d098bc07299d/FILTER.md). The port is
+> 100% AI-written; [../README.md](../README.md) says how it is tested.
 >
-> In practice: the filter is **off until you type `filter on`**. Start with counting rules (`action=forward`),
-> which never drop anything, then switch the filter on. Read the counters (`filter stats`, `filter get <idx>`)
-> for a while, and only then turn a rule into a drop. Keep serial access to the repeater the first time you
-> enforce a drop.
+> The filter is **off until `filter on`**. Add new rules with `action=forward` first: they count matches without
+> dropping anything. Switch the filter on, read the counters (`filter stats`, `filter get <idx>`), and only then
+> make a rule drop. Keep serial access the first time you enforce a drop.
 
 **Quick navigation:** [Getting the filter](#getting-the-filter) ·
 [Switching the filter on](#switching-the-filter-on) · [Quick start](#quick-start) ·
@@ -26,22 +22,20 @@ people who run repeaters on a busy mesh and want to cut traffic that does not ne
 
 ## Getting the filter
 
-The filter is built into every repeater build of this fork (the build option `CONFIG_ZEPHCORE_PACKET_FILTER` is
-set by default for the repeater role). Only repeaters have it: room servers, companions and observers have no
-`filter` command.
+Every repeater build of this fork includes the filter (`CONFIG_ZEPHCORE_PACKET_FILTER`, on by default). Room
+servers, forwarders, companions, and observers do not have it.
 
-To check, send `filter`. A repeater with the filter answers with its status line. On a new install it reads:
+Send `filter` to check. A new install answers:
 
 ```text
 off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
 ```
 
-`off` means the filter is built in but switched off (see [Switching the filter on](#switching-the-filter-on)).
-The numbers after the slashes are what your build can hold (see [Limits and capacity](#limits-and-capacity)).
-A build without the filter answers `Unknown command`.
+`off` means built in but switched off. The numbers after the slashes are what the build can hold (see
+[Limits and capacity](#limits-and-capacity)). A build without the filter answers `Unknown command`.
 
-To build a repeater without the filter, add `-DCONFIG_ZEPHCORE_PACKET_FILTER=n`; the result is the stock
-ZephCore repeater. For example (the rest of the build is in [BUILDING.md](../../../docs/BUILDING.md)):
+To build a repeater without it, add `-DCONFIG_ZEPHCORE_PACKET_FILTER=n` (see ZephCore's
+[BUILDING.md](../../../docs/BUILDING.md)):
 
 ```sh
 west build -b rak4631 zephcore --pristine -- \
@@ -50,28 +44,27 @@ west build -b rak4631 zephcore --pristine -- \
 
 ## Switching the filter on
 
-**The filter is off until you type `filter on`.** A new install and a repeater after `erase` start with the
-filter off, no rules and the `Public` channel stored. A repeater whose filter file cannot be read also starts
-with the filter off (see [Saving, power cuts and factory reset](#saving-power-cuts-and-factory-reset)). The
-status line then starts with `off;`.
+**The filter is off until you type `filter on`.** A new install and a repeater after `erase` start off, with no
+rules and only `Public` stored. One whose filter file cannot be read also starts off (see
+[Saving, power cuts and factory reset](#saving-power-cuts-and-factory-reset)).
 
-**One exception: a repeater that ran this fork's first release, `1.18.2-zephcore-f1`.** That release started
-with the filter on and saved it about 3 seconds after its first boot, so after upgrading, the repeater is still
-on although nobody typed `filter on`. Send `filter` after upgrading: if you did not mean it to be on, type
-`filter off`.
-
-- **While the filter is off** it does no work on packets: it decrypts nothing, checks no rule, applies no advert
-  limit and counts nothing. The repeater relays as it would without the filter.
-- **Rules you add while it is off** are stored and saved, but do nothing until `filter on`. The same goes for
-  channels and the advert window.
-- **`filter on` is saved** like any other change (`OK - filter on`), so the filter stays on across reboots until
-  you type `filter off`. `filter off` keeps the rules. `erase` returns the filter to off.
-- **On with no rules**, the repeater relays everything, but it decrypts every group message on the channels it
-  stores, `Public` included, and estimates airtime for the counters (see
+- **While off**, it decrypts nothing, checks no rule, applies no advert limit, and counts nothing. The repeater
+  relays as without the filter.
+- **Rules, channels, and the advert window** set while off are saved, but do nothing until `filter on`.
+- **`filter on` is saved** and survives reboots. `filter off` keeps the rules; `erase` returns the filter to off.
+- **On with no rules**, everything is relayed, but every stored channel is decrypted, `Public` included (see
   [What the filter costs](#what-the-filter-costs)).
 
-The safe order is: add counting rules (`action=forward`), type `filter on`, watch the counters, and only then
-add drop rules. The [Quick start](#quick-start) does exactly that.
+The safe order: counting rules (`action=forward`), `filter on`, watch the counters, then drop rules. The
+[Quick start](#quick-start) does this.
+
+**After upgrading from f1** (`1.18.2-zephcore-f1`), the filter may be on although nobody typed `filter on`: f1
+started on and saved it. Send `filter`, and type `filter off` if you did not mean it.
+
+**ZephCore's own filter is separate.** ZephCore 1.18.3 adds a hidden filter, unlocked with `idkfa`. Its reply,
+`OK - filter on`, does not switch this filter on. Here every `filter` command reaches this filter, so ZephCore's
+cannot be configured and drops nothing. If you used it on plain ZephCore 1.18.3, its rules stay active; `idkfa
+off` switches them off.
 
 ## What it does
 
@@ -757,19 +750,18 @@ This only keeps the relay path open; nothing in the filter authenticates anyone.
 | Command | 184 characters after `filter ` (less over the mesh, see [above](#managing-the-repeater-remotely)) |
 | Reply | 156 characters |
 
-**Your build's capacity** is in the `filter` status line. On a fresh small-RAM board it reads:
+**Your build's capacity** is in the `filter` status line. A fresh small-RAM board shows:
 
 ```text
 off; rules 0/8; chans 1/8; ratelimit advert 0h; cache 0/64; limiter 0; aborted 0
 ```
 
-"64 KB of RAM or less" is read from the board's devicetree when the firmware is built. To change a capacity, set
-the option at build time, e.g. `-DCONFIG_ZEPHCORE_FILTER_MAX_RULES=16`; each rule costs about 220 bytes of RAM,
-each channel 50 bytes and each remembered node 8 bytes.
+Boards with 64 KB of RAM or less are detected from the devicetree when the firmware is built. To change a
+capacity, set it when building, for example `-DCONFIG_ZEPHCORE_FILTER_MAX_RULES=16`. Each rule costs about 220
+bytes of RAM, each channel 50, and each remembered node 8.
 
-If you flash a build with a smaller capacity over a saved configuration that holds more, the first rules and
-channels that fit are loaded, a rule left naming only channels that did not fit matches nothing, and the rest is
-gone from the file at the next save.
+Flashing a smaller build over a larger configuration loads the rules and channels that fit. The rest is lost at
+the next save, and a rule left with none of its channels matches nothing.
 
 Pattern lengths count the **whole** pattern, every `|` and anchor included: `sender=` fits about four short exact
 names (`^Alice$|^Bob$|^Carol$|^Dan$` is 27 of 31 characters) and `text=` about eight. Need more? Add a second
@@ -782,53 +774,44 @@ policy** that reduces noise, not authentication.
 
 ## Saving, power cuts and factory reset
 
-The configuration (the on/off switch, rules, channels and the advert window) is one file, `/lfs/repeater/filter`
-on the repeater's internal flash. Counters, throttle state and the advert memory are never saved.
+The configuration (on/off, rules, channels, and the advert window) is one file, `/lfs/repeater/filter_cfg`.
+Counters, throttle state, and the advert memory are not saved.
 
-- **When it is written.** About **3 seconds** after the last change; a burst of commands costs one write.
-  Commands that only show something, `filter stats reset` and `filter ratelimit clear` write nothing. A fresh
-  node writes its starting configuration (filter off, `Public` stored) about 3 seconds after boot.
-- **Power cuts.** The file is replaced atomically (written to a temporary file, synced, renamed over the old
-  one), so a power cut during a save leaves the previous version. A power cut can lose the changes of the last 3
-  seconds or so; everything saved before is safe. The `reboot` command waits 2 seconds before it restarts, so
-  it loses only changes made in the second before it was sent: wait a moment after your last change, and do not
-  end a pasted script with `reboot`.
-- **A failed save** (full or failing flash) is **not retried**, and on a release build nothing reports it: there
-  is no log and no command that shows an unsaved configuration. The change
-  stays in RAM and is lost at the next reboot unless a later change saves. To try again without changing
-  anything, set the advert window to its current value (`filter ratelimit advert <hours>`), which counts as a
-  change.
-- **A damaged file.** If the header cannot be read or carries an unknown version, the repeater starts with an
-  empty filter: off, no rules, no channels (not even `Public`), advert window 0. If a rule record is damaged, the
-  rules before it load and keep their indexes, that rule and every later one are dropped, and the channels still
-  load. A file cut short keeps the whole rules before the cut, and no channels if the cut is among the rules. A
-  file that loads, whole or in part, keeps the on/off setting it was saved with. The file is left as it is until
-  your next change rewrites it; add the missing rules again with `filter add`.
-- **Factory reset.** `erase` (USB only, see [CLI_commands.md](../../../docs/CLI_commands.md)) wipes the
-  repeater's file system, filter file included, and reboots. The repeater then starts like a fresh node: filter
-  off, no rules, `Public` stored. Type `filter on` again to use the filter.
+- **When.** About 3 seconds after the last change; a burst of commands is one write. A fresh node writes its
+  starting configuration about 3 seconds after boot. `filter stats reset`, `filter ratelimit clear`, and commands
+  that only show something write nothing.
+- **Power cuts.** The file is replaced atomically, so a cut during a save leaves the previous version. A cut can
+  lose the last 3 seconds of changes. `reboot` waits 2 seconds, so it loses only changes made in the second
+  before: do not end a pasted script with `reboot`.
+- **Failed saves** (full or failing flash) are neither retried nor reported. The change stays in RAM until the next
+  reboot. To retry without changing anything, set the advert window to its current value
+  (`filter ratelimit advert <hours>`).
+- **Damaged file.** A bad header or unknown version gives an empty filter: off, no rules, no channels, window 0.
+  A damaged rule record keeps the rules before it, drops it and those after, and keeps the channels. A file cut
+  short keeps the whole rules before the cut, and no channels if the cut is among the rules. A file that loads
+  keeps its on/off state. The file stays as it is until your next change; add the missing rules again.
+- **Factory reset.** `erase` (USB only) wipes the file system and reboots. The repeater starts fresh: off, no
+  rules, `Public` stored.
+- **Upgrading** keeps your configuration. Up to `1.18.2-zephcore-f2` the file was `/lfs/repeater/filter`; the
+  first boot of a later version copies it to the new name. (ZephCore 1.18.3 uses the old name for its own filter.)
+- **Downgrading** to f1 or f2 shows the configuration as it was at the upgrade. Changes made there are ignored by
+  a later upgrade.
 
-The file uses the same binary format as jhuebert's firmware (version 7): a short header, one fixed-size record
-per rule, each with its own checksum so that a damaged rule is detected, and one record per channel. Older format
-versions are not read. The byte layout is in `FilterCodec.h` and `FilterCodec.cpp`; [DESIGN.md](../DESIGN.md)
-explains why it matches the original.
+The format is jhuebert's version 7: a header, one checksummed record per rule, and one record per channel. Older
+versions are not read. The layout is in `FilterCodec.h` and `FilterCodec.cpp`.
 
 ## What the filter costs
 
-- **Memory.** A default build adds about 13 KB of RAM (mostly the rule, channel and advert tables) and about
-  18 KB of flash, whether the filter is on or off. The smaller tables of a small-RAM board take about 3 KB.
-- **Decryption.** With the filter on, the repeater decrypts every group message whose channel key it stores,
-  including `Public`, even when no rule needs it. While the filter is off it decrypts nothing and checks no
-  rule. Channels stay stored after the rules that named them are deleted. Delete the channels no rule needs
-  (`filter chan del Public`), or turn the filter off.
+- **Memory.** About 13 KB of RAM and 18 KB of flash in a default build, on or off; about 3 KB of RAM on small-RAM
+  boards.
+- **Decryption.** While on, the repeater decrypts every group message on a stored channel, `Public` included, even
+  with no rules. Channels stay stored after their rules are deleted: delete those no rule needs (`filter chan del
+  Public`). While off, nothing is decrypted.
 - **Patterns.** Each `sender=`/`text=` check has a step budget, so a bad pattern cannot hang the repeater, but a
-  pathological one can stall it briefly every time it is checked against a message: an estimated tenth of a
-  second per check on an nRF52-class chip for the worst patterns, against microseconds for ordinary ones (an
-  estimate, not a measurement). A check that runs out of budget does not match, so a later rule decides the
-  packet, and it counts in `aborted`: a growing `aborted` means some patterns stopped being checked, not that the
-  filter is off. **Never start a pattern with `.*` or chain several `.*`:** an unanchored pattern already
-  matches anywhere, so `.*BEACON` means the same as `BEACON` and costs far more (`.*x` runs out of budget on a
-  100-character message that has no `x`). Anchor with `^` when you can: `^RX.*OK`, not `.*RX.*OK`.
+  pathological one can stall it for about a tenth of a second per check on an nRF52 (an estimate, not a
+  measurement). A check that runs out of budget does not match, so a later rule decides, and it counts in
+  `aborted`. Do not start a pattern with `.*`: `.*BEACON` matches the same as `BEACON` but costs far more. Anchor
+  with `^` where you can: `^RX.*OK`, not `.*RX.*OK`.
 
 ## Writing sender/text patterns
 
@@ -1015,44 +998,36 @@ filter stats
 
 ## If you have used jhuebert's firmware
 
-Commands, replies and rule behaviour are meant to be the same, so a rule set that works on jhuebert's firmware
-works here unchanged once the filter is switched on. Only the filter is ported, not the other features of his
-fork. What you could notice:
+Commands, replies, and rules work the same, so a rule set from his firmware works here once the filter is on. Only
+the filter is ported. Differences you could notice:
 
-- **The filter starts off.** On jhuebert's firmware a node with no saved filter configuration, such as a new
-  install, has the filter on: with no rules it relays everything, but it decrypts `Public` channel messages and
-  counts airtime. Here it starts off and does nothing until you type `filter on`. A configuration saved with
-  the filter on stays on.
-- **Ranges that broke saving now save.** On jhuebert's firmware, `filter add` accepts a range that is exclusive
-  at both ends with a negative low end and a high end of zero or more (such as `snr=(-1,1)`), or with its low end
-  above its high end (such as `hops=(3,2)`); from then on the configuration never saves again, and a reboot
-  loses every change made after that rule was added. Here such rules save and load normally.
-- **Storage.** One file, `/lfs/repeater/filter`, replaced atomically, instead of `/filter_cfg` with a scratch
-  file and a backup copy. A failed save is not retried (see
-  [Saving, power cuts and factory reset](#saving-power-cuts-and-factory-reset)).
-- **Capacity depends on the build** (see [Limits and capacity](#limits-and-capacity)). A saved configuration
-  holding more than the build can take loads what fits, where jhuebert's firmware rejects the whole file.
-- **Only the current format (version 7) is read**; his older versions 3 to 6 are not migrated.
+- **The filter starts off**, where his starts on. A saved configuration keeps its state.
+- **Ranges that broke saving work.** On his firmware some ranges `filter add` accepts, such as `snr=(-1,1)` or
+  `hops=(3,2)`, stop the configuration from ever saving again. Here they save normally.
+- **Storage:** one file, `/lfs/repeater/filter_cfg`, replaced atomically, instead of `/filter_cfg` with a scratch
+  file and a backup. Failed saves are not retried.
+- **Capacity depends on the build.** A configuration larger than the build loads what fits; his firmware rejects
+  it whole.
+- **Only format version 7 is read**; his older versions are not migrated.
+
+The full list is in [PARITY.md](../PARITY.md).
 
 ## Differences from jhuebert's guide
 
-This page follows the structure of jhuebert's `FILTER.md` at commit `602d3f4b`. What changed, and why:
+This page follows jhuebert's `FILTER.md` at commit `602d3f4b`. Changes:
 
-- **Removed, not ported:** the prebuilt-firmware notice, the chat bot, fleet replies, the battery gate.
-- **Removed, history that never applied to ZephCore:** the `logonly` rename, the October 2026 format changes,
-  the old two-pass evaluation, migration of config versions 3 to 6, downgrading.
-- **Removed, unverified:** the `meshcore_py` example; the remote section describes the firmware side instead.
-- **Rewritten:** saving (atomic replace, no staged save), limits (from Kconfig and the headers), the config
-  format (one paragraph), and the "Cutting advert noise" and "Turning a rule off" setups (now one-line pointers).
-- **Added:** building, capacity per board, cost, failed saves and damaged files, factory reset, the
-  per-alternative pattern limit, and the differences from jhuebert's firmware.
-- **Changed because the filter starts off here:** a section on switching the filter on, `filter on` as a
-  required step of the quick start (jhuebert's has it as an optional one) and the troubleshooting check, a fresh node's status line shown as `off;`, and a
-  troubleshooting row for a filter that is off. jhuebert's guide describes a node that starts with the filter
-  on.
-- **Examples:** command blocks carry no `# comments` (pasted, a comment becomes part of the command and is
-  refused), and replies are quoted as the repeater prints them.
-- **Corrections** (original first, then what is true):
+- **Removed:** features not ported (prebuilt firmware, chat bot, fleet replies, battery gate), history that never
+  applied here (the `logonly` rename, the October 2026 format changes, two-pass evaluation, old config versions),
+  and the unverified `meshcore_py` example.
+- **Rewritten:** saving, limits, the config format, and two setups ("Cutting advert noise" and "Turning a rule
+  off"), now pointers.
+- **Added:** building, switching the filter on, capacity per board, cost, failed saves, damaged files, factory
+  reset, upgrades, the per-alternative pattern limit, and the differences from his firmware.
+- **Changed because the filter starts off:** `filter on` is a required quick-start step (optional in his), a
+  fresh node's status line shows `off;`, and troubleshooting has a row for a filter that is off.
+- **Examples:** command blocks have no `# comments` (pasted, they are refused), and replies are quoted as the
+  repeater prints them.
+- **Corrections** (his text, then the fact):
   - `^Alice$|^Bob$|^Carol$|^Dan$` is "28 of 31 characters": it is 27.
   - "What doesn't work" says `^(Alice|Bob)$` matches names ending with `Bot)`: it is `Bob)`.
   - Troubleshooting suggests `filter status`: no such command; the status is plain `filter`.
