@@ -4,8 +4,9 @@
 This fork's releases are built by upstream's release pipeline with these changes:
 it runs only when started by hand, it has its own name, it marks the release as a
 pre-release (which in upstream's pipeline also skips publishing the catalog
-branch), and it builds and publishes repeater firmware only. Everything else is
-upstream's text.
+branch), and it builds and publishes repeater firmware only. One job is added
+after upstream's: it puts a downloads table in the release body. Everything
+else is upstream's text.
 
 Run it after every merge of upstream. With --check it changes nothing and fails
 if the committed file is out of date.
@@ -43,6 +44,36 @@ DROP_JOBS = [
     ("  build-esp32-companions:\n", "  create-release:\n"),
 ]
 
+# Jobs added after upstream's last job.
+EXTRA_JOBS = """
+  # Replaces the <!-- downloads --> line of the release body with a table of the published files.
+  release-downloads:
+    needs: create-release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '${{ env.python_version }}'
+
+    - run: pip install -r requirements.txt
+
+    - name: add the downloads table to the release body
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        TAG: ${{ needs.create-release.outputs.release_tag }}
+      run: |
+        gh release view "$TAG" --json assets > "$RUNNER_TEMP/assets.json"
+        python zephcore/filter/tools/release_downloads.py --assets-json "$RUNNER_TEMP/assets.json" \\
+          --notes "releasenotes/RELEASE_NOTES_$TAG.md" --tag "$TAG" --repo "$GITHUB_REPOSITORY" \\
+          > "$RUNNER_TEMP/body.md"
+        gh release edit "$TAG" --notes-file "$RUNNER_TEMP/body.md"
+"""
+
 
 def generate():
     text = open(SOURCE, encoding="utf-8").read()
@@ -56,7 +87,10 @@ def generate():
             sys.exit("release_workflow.py: expected exactly one %r in build.yml, found %d; "
                      "upstream changed it, update CHANGES" % (old, text.count(old)))
         text = text.replace(old, new)
-    return HEADER + text
+    if [line for line in text.splitlines() if line[:1] not in ("", " ", "#")][-1] != "jobs:":
+        sys.exit("release_workflow.py: jobs: is no longer the last top-level key of build.yml; "
+                 "upstream changed it, update EXTRA_JOBS")
+    return HEADER + text + EXTRA_JOBS
 
 
 def main(argv):

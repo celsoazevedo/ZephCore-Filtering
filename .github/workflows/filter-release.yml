@@ -406,3 +406,30 @@ jobs:
         git add -A
         git commit -q -m "firmware-dist: $tag"
         git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" firmware-dist
+
+  # Replaces the <!-- downloads --> line of the release body with a table of the published files.
+  release-downloads:
+    needs: create-release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '${{ env.python_version }}'
+
+    - run: pip install -r requirements.txt
+
+    - name: add the downloads table to the release body
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        TAG: ${{ needs.create-release.outputs.release_tag }}
+      run: |
+        gh release view "$TAG" --json assets > "$RUNNER_TEMP/assets.json"
+        python zephcore/filter/tools/release_downloads.py --assets-json "$RUNNER_TEMP/assets.json" \
+          --notes "releasenotes/RELEASE_NOTES_$TAG.md" --tag "$TAG" --repo "$GITHUB_REPOSITORY" \
+          > "$RUNNER_TEMP/body.md"
+        gh release edit "$TAG" --notes-file "$RUNNER_TEMP/body.md"

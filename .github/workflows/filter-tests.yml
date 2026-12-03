@@ -32,6 +32,8 @@ jobs:
         run: python3 tests/run.py run --sanitize
       - name: Release workflow is in step with upstream's build.yml
         run: python3 zephcore/filter/tools/release_workflow.py --check
+      - name: Release downloads table
+        run: python3 zephcore/filter/tools/test_release_downloads.py
       - name: Keep the results
         if: failure()
         uses: actions/upload-artifact@v4

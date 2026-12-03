@@ -179,7 +179,7 @@ fork's default branch: upstream plus the filter. Upstream is brought in by mergi
 first revision on ZephCore 1.18.2. A new ZephCore base resets N to 1; a change on the same base increments it.
 It is the one `set(ZEPHCORE_FIRMWARE_VERSION ...)` line in `zephcore/CMakeLists.txt`, which the release workflow
 also reads, so keep its form. The whole string must stay within 19 characters (the companion copies it into a
-20-byte field), which leaves `-f1` to `-f9`. Each version gets a `releasenotes/RELEASE_NOTES_<version>.md` and
+20-byte field), which leaves `-f1` to `-f9`. Each version gets a `releasenotes/RELEASE_NOTES_<version>.md`, written from `tools/RELEASE_NOTES_TEMPLATE.md`, and
 an entry in [CHANGELOG.md](CHANGELOG.md).
 
 **A new ZephCore release.**
@@ -204,7 +204,8 @@ diverged, update `PARITY.md` and `docs/FILTER.md`, and increment the version.
 **A release.** Releases are built on GitHub by `.github/workflows/filter-release.yml`, which is upstream's
 release pipeline started by hand (`gh workflow run filter-release.yml --ref filter`, or the Actions tab), cut
 down to repeater firmware: it builds every published board in the repeater role only, names the GitHub release
-after the version string, and attaches the release notes. It marks the release as a pre-release, which in
+after the version string, and attaches the release notes. A last job (`tools/release_downloads.py`) replaces
+the notes' `<!-- downloads -->` line with a table of each device's install and update files. It marks the release as a pre-release, which in
 upstream's pipeline also means no `firmware-dist` catalogue branch is published. Running it again for the same
 version replaces that release. Upstream's own `build.yml` is disabled in the fork's settings so updating
 `master` does not publish upstream's firmware from here.
