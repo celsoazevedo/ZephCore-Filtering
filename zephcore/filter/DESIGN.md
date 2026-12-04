@@ -17,7 +17,7 @@ It is a native rewrite of the filter in [jhuebert/MeshCore](https://github.com/j
 3. **Contained.** Everything lives in `zephcore/filter/`. Outside it there are only the hook lines listed in §4.
 4. **Inert when left out.** With `CONFIG_ZEPHCORE_PACKET_FILTER=n` the build is the upstream build apart from
    the version string: every hook is inside `#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)`.
-5. **ZephCore invariants hold** (`AGENTS.md`): no heap, main thread only, no polling, bounded work per packet,
+5. **ZephCore invariants hold** (`AGENTS.md`): no heap in the filter, main thread only, no polling, bounded work per packet,
    and no retries or read-back checks added to make a symptom go away.
 6. **Off until an operator switches it on.** A node with no loadable filter configuration starts with the
    filter off, unlike the reference, and `filter on` is saved like any other setting
@@ -84,10 +84,11 @@ Decisions that shape the code:
   in its header. While off, the filter offers no channel keys and evaluates, counts, or remembers nothing
   ([PARITY.md](PARITY.md) #13).
 - **Migration.** Up to `1.18.2-zephcore-f2` the file was `<repeater base>/filter`, which ZephCore 1.18.3's
-  `FwdFilter` now uses. At boot, before the console runs, a node with no `filter_cfg` whose old file starts with
-  our version byte (`0x07`) loads it and writes `filter_cfg` at once. The old file is left for downgrades. An old
-  file that is upstream's or unrecognized means a fresh node; an unreadable one, or a read error part-way
-  through it, means empty and off, nothing written, retried at the next boot. A failed write of `filter_cfg`
+  `FwdFilter` now uses. At boot, before the console runs, a node whose `filter_cfg` is absent (`fs_stat` gives
+  `-ENOENT`) and whose old file starts with our version byte (`0x07`) loads the old file and writes `filter_cfg`
+  at once. The old file is left, so a downgrade sees the settings as at the upgrade, until `idkfa` replaces it.
+  An old file that is upstream's or unrecognized means a fresh node. Any other `fs_stat` error, an unreadable old
+  file, or a read error part-way through it means empty and off, nothing written, retried at the next boot. A failed write of `filter_cfg`
   leaves the state edited, so the deferred save tries once more. `tests/device/nativesim/upgrade.py` proves it
   on firmware.
 - **Wake-up.** The save deadline is folded into `RepeaterMesh::msUntilNextMaintenance()`, like the deferred ACL
@@ -97,7 +98,9 @@ Decisions that shape the code:
   the whole rule list once and stashes the verdict, and `allowPacketForward` consumes it. The stash is cleared
   before each received packet.
 - **Memory.** All state is inside the `PacketFilter` object, sized by Kconfig. Defaults: 32 rules, 32 channels,
-  and 512 advert origins (about 13 KB); 8 / 8 / 64 on a SoC with 64 KB of RAM or less (about 3 KB).
+  and 512 advert origins (about 13 KB); 8 / 8 / 32 on a SoC with 64 KB of RAM or less (about 2.8 KB). The filter allocates nothing, but
+  ZephCore's decryption, which content rules use, takes 280 bytes of heap per packet; on small-RAM boards the
+  advert memory is kept small to leave that room.
 
 ## 4. Hook surface
 

@@ -63,8 +63,7 @@ started on and saved it. Send `filter`, and type `filter off` if you did not mea
 
 **ZephCore's own filter is separate.** ZephCore 1.18.3 adds a hidden filter, unlocked with `idkfa`. Its reply,
 `OK - filter on`, does not switch this filter on. Here every `filter` command reaches this filter, so ZephCore's
-cannot be configured and drops nothing. If you used it on plain ZephCore 1.18.3, its rules stay active; `idkfa
-off` switches them off.
+cannot be configured. Rules you gave it on plain ZephCore 1.18.3 stay active; `idkfa off` switches them off.
 
 ## What it does
 
@@ -291,7 +290,7 @@ forgets the history (`OK - advert cache cleared`); the third shows the window an
 - The window edge is minute-granular: an advert can be relayed again up to a minute before the full N hours.
 - Rules run first. A drop rule that matches an advert decides it; a `forward` rule does not exempt an advert
   from the limit.
-- The repeater remembers 512 nodes on most builds, 64 on small-RAM boards. When that is full, the node that was
+- The repeater remembers 512 nodes on most builds, 32 on small-RAM boards. When that is full, the node that was
   added first is forgotten, even if it was refreshed recently, and its next advert is relayed. The memory is RAM
   only: after a reboot every node's next advert is relayed.
 - While the window is 0, the `filter` status line shows `cache 0/N`; `filter ratelimit` shows the real count.
@@ -738,7 +737,7 @@ This only keeps the relay path open; nothing in the filter authenticates anyone.
 |---|---|
 | Rules | 32 (8 on boards with 64 KB of RAM or less); `CONFIG_ZEPHCORE_FILTER_MAX_RULES`, 2 to 32 |
 | Channels in the store | 32 (8 on boards with 64 KB of RAM or less); `CONFIG_ZEPHCORE_FILTER_MAX_CHANNELS`, 2 to 32 |
-| Nodes the advert limit remembers | 512 (64 on boards with 64 KB of RAM or less); `CONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE`, 1 to 4096 |
+| Nodes the advert limit remembers | 512 (32 on boards with 64 KB of RAM or less); `CONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE`, 1 to 4096 |
 | Channel name | 15 characters (bytes) |
 | Sender / text pattern | 31 / 63 characters |
 | One alternative of a pattern | 29 symbols (see [Pattern limits](#pattern-limits)) |
@@ -753,7 +752,7 @@ This only keeps the relay path open; nothing in the filter authenticates anyone.
 **Your build's capacity** is in the `filter` status line. A fresh small-RAM board shows:
 
 ```text
-off; rules 0/8; chans 1/8; ratelimit advert 0h; cache 0/64; limiter 0; aborted 0
+off; rules 0/8; chans 1/8; ratelimit advert 0h; cache 0/32; limiter 0; aborted 0
 ```
 
 Boards with 64 KB of RAM or less are detected from the devicetree when the firmware is built. To change a
@@ -795,14 +794,15 @@ Counters, throttle state, and the advert memory are not saved.
 - **Upgrading** keeps your configuration. Up to `1.18.2-zephcore-f2` the file was `/lfs/repeater/filter`; the
   first boot of a later version copies it to the new name. (ZephCore 1.18.3 uses the old name for its own filter.)
 - **Downgrading** to f1 or f2 shows the configuration as it was at the upgrade. Changes made there are ignored by
-  a later upgrade.
+  a later upgrade. `idkfa` replaces the old file with ZephCore's, so after it a downgrade starts with an empty
+  filter. Plain ZephCore 1.18.3 ignores this filter's files; coming back finds them as you left them.
 
 The format is jhuebert's version 7: a header, one checksummed record per rule, and one record per channel. Older
 versions are not read. The layout is in `FilterCodec.h` and `FilterCodec.cpp`.
 
 ## What the filter costs
 
-- **Memory.** About 13 KB of RAM and 18 KB of flash in a default build, on or off; about 3 KB of RAM on small-RAM
+- **Memory.** About 13 KB of RAM and 18 KB of flash in a default build, on or off; about 2.8 KB of RAM on small-RAM
   boards.
 - **Decryption.** While on, the repeater decrypts every group message on a stored channel, `Public` included, even
   with no rules. Channels stay stored after their rules are deleted: delete those no rule needs (`filter chan del

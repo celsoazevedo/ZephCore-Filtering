@@ -10,8 +10,11 @@ filter. It reports itself as `1.18.3-zephcore-f1`: f for filter, 1 for this fork
 ## What changed since 1.18.2-zephcore-f2
 
 - Based on ZephCore 1.18.3.
-- Filter settings move to their own file; updating keeps them. ZephCore 1.18.3's own hidden filter (`idkfa`) does
-  not affect this one.
+- Filter settings move to their own file; updating keeps them. Going back to f2 shows them as they were at the
+  update, or an empty filter if `idkfa` was used.
+- `filter` always means this filter, even after ZephCore 1.18.3's hidden `idkfa`. Rules given to ZephCore's filter
+  on plain 1.18.3 stay active; `idkfa off` switches them off.
+- Boards with 64 KB of RAM or less remember 32 nodes for the advert limit, down from 64.
 
 ## Downloads
 

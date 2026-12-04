@@ -20,9 +20,9 @@ Guide: [docs/FILTER.md](docs/FILTER.md).
 |---|---|
 | Host tests: macOS (clang), Linux (GCC, arm64 and x86-64), plain and with ASan and UBSan | Pass |
 | Comparison with jhuebert's code, input for input | No unexplained difference |
-| Fuzzing, static analysis, power-cut torture, and a simulated mesh | Pass |
+| Fuzzing, power-cut torture, and a simulated mesh | Pass |
 | Firmware as a Linux process: console, saves, upgrades, `erase`, relaying, and remote admin | Pass |
-| Firmware builds | nRF52, nRF54L, ESP32 (classic, S3, C3, C6), EFR32MG24, STM32WL, and Linux |
+| Firmware builds (by hand and for releases, not in CI) | nRF52, nRF54L, ESP32 (classic, S3, C3, C6), EFR32MG24, STM32WL, and Linux |
 | Real hardware | A RAK3401 1W runs the latest release; the device checks have not been run on it |
 
 Run the host tests:

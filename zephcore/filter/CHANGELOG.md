@@ -15,11 +15,15 @@ revision on that base (see [DESIGN.md](DESIGN.md) §7).
 - Based on ZephCore 1.18.3.
 - ZephCore 1.18.3 adds its own hidden filter (`FwdFilter`, unlocked with `idkfa`), which uses the same command
   word and file name. Here:
-  - `filter` always reaches this filter, even after `idkfa`. ZephCore's filter cannot be configured, so it drops
-    nothing. Its `idkfa` reply, `OK - filter on`, does not switch this filter on.
+  - `filter` always reaches this filter, even after `idkfa`, so ZephCore's filter cannot be configured. Rules
+    given to it on plain ZephCore 1.18.3 stay active; `idkfa off` switches them off. Its `idkfa` reply,
+    `OK - filter on`, does not switch this filter on.
   - Settings move to `filter_cfg`. The first boot after upgrading from f1 or f2 copies them across, so rules,
-    channels, the advert window, and the on/off state are kept. The old file stays, so a downgrade to f2 still
-    finds them.
+    channels, the advert window, and the on/off state are kept. The old file stays: a downgrade to f2 shows the
+    settings as they were at the upgrade, and a later upgrade ignores changes made on f2. `idkfa` replaces the
+    old file, so after it a downgrade starts with an empty filter.
+- On boards with 64 KB of RAM or less, the advert limit remembers 32 nodes, down from 64. This leaves room for
+  ZephCore's decryption, which content rules use.
 
 ## 1.18.2-zephcore-f2 (released 2026-12-01, pre-release)
 

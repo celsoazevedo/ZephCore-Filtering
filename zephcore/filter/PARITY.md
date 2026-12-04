@@ -13,7 +13,7 @@ difference is a bug. The tests refer to these numbers, so keep them.
 3. **Old formats.** His: reads versions 3 to 6. Here: version 7 only. Why: no ZephCore node wrote older ones.
 4. **Clock.** His: a 32-bit `millis()` folded into 64 bits. Here: Zephyr's 64-bit uptime.
 5. **Capacity.** His: 32 rules, 32 channels, and 512 advert origins everywhere. Here: the same, through Kconfig,
-   but 8, 8, and 64 on boards with 64 KB of RAM or less. Why: otherwise those boards do not fit.
+   but 8, 8, and 32 on boards with 64 KB of RAM or less. Why: otherwise those boards run out of RAM.
 6. **Interval bug.** His: some intervals `filter add` accepts (`snr=(-1,1)`, `hops=(3,2)`) make every later
    save fail. Here: they save and load; an inverted interval never matches. Why: a bug in his validator.
 7. **Oversized file.** His: a file with more rules or channels than the build holds is rejected. Here: with up to
