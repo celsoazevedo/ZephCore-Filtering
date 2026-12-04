@@ -347,3 +347,29 @@ TEST(mesh_migrate_write_fails, "FILT-MESH-023", "A failed write of filter_cfg at
 		CHECK(again.save_attempts == 2 && n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
 	}
 }
+
+TEST(mesh_migrate_stat_error, "FILT-MESH-024", "A stat error other than -ENOENT on filter_cfg or on the old file: empty and off, nothing written, both files kept for the next boot")
+{
+	const Bytes old = twoRules(true, 48);
+	for (int which = 0; which < 3; which++) {
+		/* 0: filter_cfg absent, its stat fails; 1: the old file's stat fails; 2: filter_cfg present, its stat fails */
+		FilterFileStore store = oldNode(old);
+		if (which == 2) {
+			store.exists = true;
+			store.bytes = old;
+		}
+		(which == 1 ? store.legacy_stat_fails : store.stat_fails) = true;
+		{
+			Boot n(store);
+			CHECK(!store.loaded && store.save_attempts == 0);
+			CHECK(store.exists == (which == 2) && store.legacy_bytes == old);
+			CHECK(!n.mesh._packet_filter.isEnabled() && n.mesh._packet_filter.numRules() == 0 &&
+			      n.mesh._packet_filter.numChannels() == 0);
+			CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
+		}
+		store.stat_fails = store.legacy_stat_fails = false;
+		Boot n(store);
+		CHECK(store.loaded && store.migrated == (which != 2) && store.bytes == old && store.legacy_bytes == old);
+		checkTwoRules(n, "on", 48);
+	}
+}

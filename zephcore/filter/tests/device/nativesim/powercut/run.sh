@@ -5,7 +5,7 @@
 #   bash zephcore/filter/tests/device/nativesim/powercut/run.sh [--cuts N] [--workers W] [--seed S] [STEP ...]
 #
 # N (default 5000) is the number of cuts during ordinary saves at the default capacity. The other torture
-# steps scale from it: small N/5 (8/8/64), slow N/5 (flash timing simulated), cycles N/5 (littlefs
+# steps scale from it: small N/5 (8/8/32), slow N/5 (flash timing simulated), cycles N/5 (littlefs
 # relocations every few dozen saves), others N/10, migrate N/30 + N/30 with slow flash, erase N/50 + N/50
 # with slow flash. The precise steps cut at every flash write and erase of one recorded operation and do not
 # scale; precise-aged does so on the images the save and cycles steps left behind (hundreds of saves old), and
@@ -37,7 +37,7 @@ if [ "${SKIP_BUILD:-0}" != 1 ]; then
 fi
 EXE=zephyr/zephcore_native_linux.exe
 FN=$OUT/filter_native-build/filter_native
-FN8=$OUT/filter_native-8x8x64/filter_native
+FN8=$OUT/filter_native-8x8x32/filter_native
 RES=$OUT/results
 mkdir -p "$RES" "$WORK"
 PC=(python3 "$HERE/powercut.py")

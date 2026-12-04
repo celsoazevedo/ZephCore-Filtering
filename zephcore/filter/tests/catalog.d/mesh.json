@@ -115,6 +115,11 @@
       "id": "FILT-MESH-023",
       "name": "A failed write of filter_cfg at boot leaves the state edited: the save 3 s later writes it, even after upstream has written over the old file",
       "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-024",
+      "name": "A stat error other than -ENOENT on filter_cfg or on the old file: empty and off, nothing written, both files kept for the next boot",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
     }
   ]
 }

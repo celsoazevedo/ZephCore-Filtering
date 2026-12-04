@@ -4,7 +4,7 @@
 #
 #   zephcore/filter/tests/fuzz/run.sh [SECONDS] [CAPACITY] [HARNESS...]
 #
-# SECONDS per harness (default 600). CAPACITY: empty or "default", "small" (8,8,64) or RULES,CHANNELS,ORIGINS.
+# SECONDS per harness (default 600). CAPACITY: empty or "default", "small" (8,8,32) or RULES,CHANNELS,ORIGINS.
 # Linux with clang, CMake and Ninja. Work goes to build-filter-tests/fuzz-<capacity>/: the build, corpus/<h>/
 # (seeded from corpus/ in this directory and make_seeds.py), <h>.log, and crash-*/leak-*/timeout-* files.
 # FUZZ_REFERENCE_SRC=<reference checkout> adds the PatternMatch differential to fuzz_pattern.
@@ -19,7 +19,7 @@ HARNESSES=${*:-cli load packet pattern mesh}
 
 case "$CAP" in
 	default|"") CAP=default; CAPDEF="" ;;
-	small) CAPDEF=8,8,64 ;;
+	small) CAPDEF=8,8,32 ;;
 	*) CAPDEF=$CAP ;;
 esac
 TAG=$(echo "$CAP" | tr , x)
@@ -32,6 +32,7 @@ cmake --build "$WORK/build" >/dev/null
 
 python3 "$HERE/make_seeds.py" "$WORK/seeds"
 export ASAN_OPTIONS=${ASAN_OPTIONS:-quarantine_size_mb=64:detect_leaks=1}
+running=""
 for h in $HARNESSES; do
 	mkdir -p "$WORK/corpus/$h" "$WORK/artifacts/$h"
 	dict=""
@@ -42,11 +43,14 @@ for h in $HARNESSES; do
 	"$WORK/build/fuzz_$h" "$WORK/corpus/$h" $seeds $dict -max_len=8192 -timeout=10 -rss_limit_mb=2048 \
 		-max_total_time="$SECONDS_EACH" -print_final_stats=1 -artifact_prefix="$WORK/artifacts/$h/" \
 		>"$WORK/$h.log" 2>&1 &
+	running="$running $h:$!"
 done
-wait || true
 status=0
-for h in $HARNESSES; do
-	echo "== $h: $(grep -E '^#[0-9]+.*(DONE|pulse|NEW|REDUCE)' "$WORK/$h.log" | tail -1)"
+for job in $running; do
+	h=${job%%:*}
+	if wait "${job#*:}"; then rc=0; else rc=$?; fi
+	echo "== $h: exit $rc: $(grep -E '^#[0-9]+.*(DONE|pulse|NEW|REDUCE)' "$WORK/$h.log" | tail -1)"
+	[ "$rc" -eq 0 ] || status=1
 	for a in "$WORK/artifacts/$h"/*; do
 		[ -e "$a" ] || continue
 		echo "   artifact: $a"

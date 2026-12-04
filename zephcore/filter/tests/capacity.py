@@ -3,9 +3,9 @@
 small-RAM defaults and the ranges of zephcore/filter/Kconfig."""
 
 DEFAULT = (32, 32, 512)
-PRESETS = {"default": DEFAULT, "small": (8, 8, 64)}
+PRESETS = {"default": DEFAULT, "small": (8, 8, 32)}
 RANGES = ((2, 32), (2, 32), (1, 4096))
-HELP = "default (32,32,512), small (8,8,64) or RULES,CHANNELS,ORIGINS (2..32, 2..32, 1..4096)"
+HELP = "default (32,32,512), small (8,8,32) or RULES,CHANNELS,ORIGINS (2..32, 2..32, 1..4096)"
 
 
 def parse(text):

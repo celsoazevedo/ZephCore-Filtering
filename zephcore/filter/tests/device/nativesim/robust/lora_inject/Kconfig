@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: MIT
-config LORA_INJECT
-	bool "Test-only LoRa device fed from a host file (native_sim)"
-	default y
-	depends on DT_HAS_ZEPHCORE_TEST_LORA_INJECT_ENABLED && ARCH_POSIX && LORA
-	help
-	  Received packets are read from the file given with
-	  --lora-inject-rx, transmitted packets are appended to the file
-	  given with --lora-inject-tx. For the packet filter's device checks.

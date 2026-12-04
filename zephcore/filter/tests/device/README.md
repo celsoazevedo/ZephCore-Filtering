@@ -76,12 +76,12 @@ about 15 minutes, longer on a slow USB-serial bridge. While it runs it:
 
 The checks follow the capacity the board reports in `filter`: the capacity test fills exactly that many
 rules and channels, and only recorded sessions made at that capacity are replayed (18 sessions exist for
-32/32/512 and 5 for 8/8/64; the rest are counted as "recorded at another capacity", not as failures). The
+32/32/512 and 5 for 8/8/32; the rest are counted as "recorded at another capacity", not as failures). The
 generated sequences need `filter_native` built at the same capacity, otherwise they are skipped:
 
 ```sh
 python3 zephcore/filter/tests/differential/build.py                    # 32/32/512
-python3 zephcore/filter/tests/differential/build.py --capacity small   # 8/8/64
+python3 zephcore/filter/tests/differential/build.py --capacity small   # 8/8/32
 ```
 
 (CMake, Ninja, and a C++ compiler; `check.py` finds both builds by itself.)
@@ -165,7 +165,7 @@ send `filter on` before items 1 to 5 and `filter off` after them to return to th
 build with `boards/common/packet_logging.conf` added, and `filter_native` on the computer:
 
 ```sh
-python3 zephcore/filter/tests/differential/build.py         # add --capacity small for an 8/8/64 board
+python3 zephcore/filter/tests/differential/build.py         # add --capacity small for an 8/8/32 board
 python3 zephcore/filter/tests/device/shadow.py --port /dev/ttyACM0 --minutes 30
 ```
 
@@ -225,7 +225,7 @@ the host with full paths, so `.gitattributes` still checks the loramac-node patc
 mv /tmp/up/zephcore /work/ws/zephcore-up'`.
 
 The repeater is checked at the default capacity and, as `rep-inject-small`, at the small-RAM one (8 rules,
-8 channels, and 64 advert origins, set with `-DCONFIG_ZEPHCORE_FILTER_MAX_*`), each against a `filter_native`
+8 channels, and 32 advert origins, set with `-DCONFIG_ZEPHCORE_FILTER_MAX_*`), each against a `filter_native`
 built at the same capacity.
 
 How the firmware runs without hardware:

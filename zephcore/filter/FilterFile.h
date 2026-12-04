@@ -8,7 +8,9 @@
 
 #include "PacketFilter.h"
 
-/* Boot load. With <base>/filter_cfg: load() it, or resetEmpty() when it cannot be opened. Without it, the
+/* Boot load. A file counts as absent only when fs_stat() says so (-ENOENT); any other stat error gives
+ * resetEmpty() and nothing is written, so the next boot tries again.
+ * With <base>/filter_cfg: load() it, or resetEmpty() when it cannot be opened. Without it, the
  * file of versions f1 and f2, <base>/filter, if it is this filter's (first byte FILTER_FILE_VERSION): load()
  * it and write <base>/filter_cfg at once, leaving the old file as it is. Upstream's FwdFilter saves to that
  * old name, so the copy must exist before any command runs; if that write fails, the state counts as an

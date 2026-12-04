@@ -4,7 +4,8 @@
  * (tests/fuzz/README.md).
  *
  * Every expected reply is the oracle's (tests/oracle: the reference, jhuebert/MeshCore repeater-filter
- * @ 602d3f4b) for the same commands on a first boot, at 32/32/512 and at 8/8/64.
+ * @ 602d3f4b) for the same commands on a first boot, at 32/32/512 and at 8/8/64. None depends on the
+ * advert-cache size, so they hold at the small preset, 8/8/32.
  */
 
 #include "test.h"

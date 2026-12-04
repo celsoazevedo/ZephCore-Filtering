@@ -7,6 +7,8 @@
  *   --lora-inject-rx=<path>  read as it grows; each line "rx <hex> <snr dB> <rssi dBm>"
  *   --lora-inject-tx=<path>  appended: "tx <uptime ms> <hex>" per transmit,
  *                            "rx <uptime ms> <hex> ok|deaf" per injected packet (deaf: receiver not armed)
+ *   --lora-inject-poll-ms=<n>  simulated ms between reads of the rx file (default 10; the command-line
+ *                              parser presets an option it did not see to UINT32_MAX)
  */
 
 #define DT_DRV_COMPAT zephcore_test_lora_inject
@@ -32,6 +34,7 @@
 
 static char *rx_path;
 static char *tx_path;
+static uint32_t poll_ms = INJECT_POLL_MS;
 
 struct inject_data {
 	const struct device *dev;
@@ -197,7 +200,7 @@ static void inject_thread(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 	for (;;) {
-		k_msleep(INJECT_POLL_MS);
+		k_msleep(poll_ms == UINT32_MAX ? INJECT_POLL_MS : MAX(1U, poll_ms));
 		if (d->rx_fd < 0 && rx_path) {
 			d->rx_fd = nsi_host_open(rx_path, HOST_O_RDONLY);
 		}
@@ -253,6 +256,8 @@ static void inject_add_options(void)
 		 .descript = "File of received packets to inject (lines: rx <hex> <snr> <rssi>)"},
 		{.option = "lora-inject-tx", .name = "path", .type = 's', .dest = (void *)&tx_path,
 		 .descript = "Existing file to append transmitted and injected packets to"},
+		{.option = "lora-inject-poll-ms", .name = "ms", .type = 'u', .dest = (void *)&poll_ms,
+		 .descript = "Simulated ms between reads of the rx file (default 10)"},
 		ARG_TABLE_ENDMARKER,
 	};
 

@@ -6,6 +6,7 @@
 
 #include "FilterFile.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <zephyr/fs/fs.h>
 #include <zephyr/logging/log.h>
@@ -63,15 +64,22 @@ static void filterPath(char *path, size_t cap, const char *base_path, const char
 	snprintf(path, cap, "%s/%s", base_path, name);
 }
 
-/* load() from an open file, logging what was lost. False when an fs_read() failed. */
+/* fs_stat() of path: 0, -ENOENT when absent, or another error. Not inlined, so one fs_dirent is on the stack
+ * at a time. */
+static __noinline int statFile(const char *path)
+{
+	struct fs_dirent ent;
+
+	return fs_stat(path, &ent);
+}
+
+/* load() from an open file, logging what was lost. False when an fs_read() failed, for the caller to log. */
 static bool loadFrom(PacketFilter &filter, struct fs_file_t *file, const char *path)
 {
 	FsReader in(file);
 	FilterLoadResult res = filter.load(in);
 
-	if (in.failed()) {
-		LOG_ERR("read %s failed", path);
-	}
+	if (in.failed()) return false;
 	switch (res) {
 	case FilterLoadResult::Loaded:
 		break;
@@ -86,7 +94,7 @@ static bool loadFrom(PacketFilter &filter, struct fs_file_t *file, const char *p
 		LOG_WRN("%s header damaged, filter empty", path);
 		break;
 	}
-	return !in.failed();
+	return true;
 }
 
 /* The old file, if it is this filter's: loaded, then written to the new name. False when there is none
@@ -96,11 +104,17 @@ static bool migrateLegacy(PacketFilter &filter, const char *base_path)
 	char path[48];
 	filterPath(path, sizeof(path), base_path, FILTER_LEGACY_FILE_NAME);
 
-	if (!zephcore_fs_exists(path)) return false;
+	int rc = statFile(path);
+	if (rc == -ENOENT) return false;
+	if (rc < 0) {
+		LOG_ERR("stat %s failed: %d, filter empty", path, rc);
+		filter.resetEmpty();
+		return true;
+	}
 
 	struct fs_file_t file;
 	fs_file_t_init(&file);
-	int rc = fs_open(&file, path, FS_O_READ);
+	rc = fs_open(&file, path, FS_O_READ);
 	if (rc < 0) {
 		LOG_ERR("open %s failed: %d, filter empty", path, rc);
 		filter.resetEmpty();
@@ -136,23 +150,32 @@ void filterFileLoad(PacketFilter &filter, const char *base_path)
 	char path[48];
 	filterPath(path, sizeof(path), base_path, FILTER_FILE_NAME);
 
-	/* Probe first: fs_open() of a missing path is logged at ERR by the FS layer. */
-	if (!zephcore_fs_exists(path)) {
+	/* Probe first: fs_open() of a missing path is logged at ERR by the FS layer. Only a file known to be
+	 * absent moves the old one; any other error leaves both alone for the next boot. */
+	int rc = statFile(path);
+	if (rc == -ENOENT) {
 		if (migrateLegacy(filter, base_path)) return;
 		LOG_DBG("No filter file at %s, starting fresh", path);
 		filter.resetFresh();
 		return;
 	}
+	if (rc < 0) {
+		LOG_ERR("stat %s failed: %d, filter empty", path, rc);
+		filter.resetEmpty();
+		return;
+	}
 
 	struct fs_file_t file;
 	fs_file_t_init(&file);
-	int rc = fs_open(&file, path, FS_O_READ);
+	rc = fs_open(&file, path, FS_O_READ);
 	if (rc < 0) {
 		LOG_ERR("open %s failed: %d, filter empty", path, rc);
 		filter.resetEmpty();
 		return;
 	}
-	loadFrom(filter, &file, path);
+	if (!loadFrom(filter, &file, path)) {
+		LOG_ERR("read %s failed: kept %d rules, %d channels", path, filter.numRules(), filter.numChannels());
+	}
 	fs_close(&file);
 }
 

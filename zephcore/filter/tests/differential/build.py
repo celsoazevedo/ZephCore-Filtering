@@ -8,8 +8,8 @@ Prints the path of the filter_native executable. The default build directory is
 build-filter-tests/native/ at the repository root (native-san/ with --sanitize,
 which adds AddressSanitizer and UndefinedBehaviorSanitizer). --capacity builds
 with other filter capacities, as Kconfig sets them: default (32,32,512), small
-(8,8,64) or RULES,CHANNELS,ORIGINS within the Kconfig ranges (2..32, 2..32,
-1..4096); a non-default build goes to a directory named with it (native-8x8x64/).
+(8,8,32) or RULES,CHANNELS,ORIGINS within the Kconfig ranges (2..32, 2..32,
+1..4096); a non-default build goes to a directory named with it (native-8x8x32/).
 """
 
 import argparse

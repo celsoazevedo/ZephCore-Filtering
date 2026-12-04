@@ -29,7 +29,7 @@ Needs git, CMake 3.16 or newer, a C++17 compiler, and Python 3; Ninja is used wh
 ```sh
 python3 zephcore/filter/tests/oracle/build.py              # prints .../build-filter-tests/oracle/filter_oracle
 python3 zephcore/filter/tests/oracle/build.py --sanitize   # ASan + UBSan, in build-filter-tests/oracle-san/
-python3 zephcore/filter/tests/oracle/build.py --capacity small   # 8 rules, 8 channels, 64 advert origins
+python3 zephcore/filter/tests/oracle/build.py --capacity small   # 8 rules, 8 channels, 32 advert origins
 python3 zephcore/filter/tests/oracle/selfcheck.py          # builds, then runs the cases
 python3 zephcore/filter/tests/oracle/selfcheck.py --exe <path>
 ```
@@ -37,7 +37,7 @@ python3 zephcore/filter/tests/oracle/selfcheck.py --exe <path>
 `--capacity` (`default`, `small`, or `RULES,CHANNELS,ORIGINS` within the ranges of `zephcore/filter/Kconfig`,
 2..32, 2..32, 1..4096) builds the reference with other capacities, as its own build flags set them
 (`-DFILTER_MAX_RULES`, `-DFILTER_MAX_CHANNELS`, `-DFILTER_ADVERT_CACHE_SIZE`, read by `PacketFilterConfig.h`),
-into a directory named with them (`oracle-8x8x64/`). At start-up the oracle writes
+into a directory named with them (`oracle-8x8x32/`). At start-up the oracle writes
 `capacity rules=R channels=C origins=O` on stderr.
 
 `build.py` calls `fetch.py`, which uses `FILTER_ORACLE_SRC` when it is set (an existing checkout, used as it is

@@ -16,7 +16,7 @@ DEV=$(cd "$NS/.." && pwd)
 RES=$OUT/results-san
 EXE=zephyr/zephcore_native_linux.exe
 FN=$OUT/filter_native-build/filter_native
-FN8=$OUT/filter_native-8x8x64/filter_native
+FN8=$OUT/filter_native-8x8x32/filter_native
 mkdir -p "$RES"
 . "$HERE/sanenv.sh"
 

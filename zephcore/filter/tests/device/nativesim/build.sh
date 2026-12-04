@@ -8,7 +8,7 @@
 # Variants (output in $OUT/<variant>/zephyr/zephcore_native_linux.exe):
 #   rep            repeater, Femtofox preset: the stock native build, no radio present
 #   rep-inject     repeater, test-only lora_inject radio (inject.conf + ./lora_inject module)
-#   rep-inject-small  rep-inject at the small-RAM capacities (8 rules, 8 channels, 64 advert origins)
+#   rep-inject-small  rep-inject at the small-RAM capacities (8 rules, 8 channels, 32 advert origins)
 #   rep-inject-log rep-inject + boards/common/packet_logging.conf + printk_pty.conf (shadow.py's self-test)
 #   rep-nofilter   repeater with -DCONFIG_ZEPHCORE_PACKET_FILTER=n
 #   room, comp     room server and companion of this tree
@@ -62,9 +62,9 @@ for v in "${variants[@]}"; do
 		python3 "$WS/zephcore/filter/tests/differential/build.py" --build-dir "$OUT/filter_native-build" \
 			> "$OUT/filter_native.log" 2>&1 || { echo "filter_native build failed"; rc=1; }
 		python3 "$WS/zephcore/filter/tests/differential/build.py" --capacity small \
-			--build-dir "$OUT/filter_native-8x8x64" > "$OUT/filter_native-8x8x64.log" 2>&1 \
-			|| { echo "filter_native (8x8x64) build failed"; rc=1; }
-		echo "=== tools: $OUT/lfsimg $OUT/filter_native-build/filter_native $OUT/filter_native-8x8x64/filter_native"
+			--build-dir "$OUT/filter_native-8x8x32" > "$OUT/filter_native-8x8x32.log" 2>&1 \
+			|| { echo "filter_native (8x8x32) build failed"; rc=1; }
+		echo "=== tools: $OUT/lfsimg $OUT/filter_native-build/filter_native $OUT/filter_native-8x8x32/filter_native"
 		;;
 	rep) wb rep zephcore -DEXTRA_CONF_FILE="$FEMTO;$REP" || rc=1 ;;
 	rep-inject)
@@ -77,7 +77,7 @@ for v in "${variants[@]}"; do
 	rep-inject-small)
 		wb rep-inject-small zephcore -DEXTRA_CONF_FILE="$HERE/inject.conf;$REP" \
 			-DZEPHYR_EXTRA_MODULES="$HERE/lora_inject" -DCONFIG_ZEPHCORE_FILTER_MAX_RULES=8 \
-			-DCONFIG_ZEPHCORE_FILTER_MAX_CHANNELS=8 -DCONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE=64 || rc=1 ;;
+			-DCONFIG_ZEPHCORE_FILTER_MAX_CHANNELS=8 -DCONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE=32 || rc=1 ;;
 	rep-nofilter) wb rep-nofilter zephcore -DEXTRA_CONF_FILE="$FEMTO;$REP" -DCONFIG_ZEPHCORE_PACKET_FILTER=n || rc=1 ;;
 	room) wb room zephcore -DEXTRA_CONF_FILE="$FEMTO;boards/common/room_server.conf" || rc=1 ;;
 	comp) wb comp zephcore -DEXTRA_CONF_FILE="$FEMTO" || rc=1 ;;

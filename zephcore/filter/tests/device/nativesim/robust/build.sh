@@ -7,9 +7,9 @@
 # Variants (output in $OUT/<variant>/zephyr/zephcore_native_linux.exe):
 #   tools       lfsimg and filter_native (both capacities), by ../build.sh into $OUT
 #   asan        ../build.sh's rep-inject with ASan + UBSan (sanitize.conf), halting on the first report
-#   asan-small  asan at the small-RAM capacities (8 rules, 8 channels, 64 advert origins)
+#   asan-small  asan at the small-RAM capacities (8 rules, 8 channels, 32 advert origins)
 #   asan-log    asan + packet logging + printk on the console (../build.sh's rep-inject-log)
-#   fast        rep-inject with robust/lora_inject (settable receive poll period), for long runs
+#   fast        rep-inject run with a longer receive poll period (--lora-inject-poll-ms), for long runs
 #   fast-asan   fast with ASan + UBSan
 #   fast-small  fast at the small-RAM capacities
 #
@@ -24,7 +24,7 @@ REP=boards/common/repeater.conf
 SAN="$HERE/sanitize.conf"
 SANFLAGS="-DEXTRA_CPPFLAGS=-fno-sanitize-recover=undefined -fno-omit-frame-pointer"
 SMALL=(-DCONFIG_ZEPHCORE_FILTER_MAX_RULES=8 -DCONFIG_ZEPHCORE_FILTER_MAX_CHANNELS=8
-	-DCONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE=64)
+	-DCONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE=32)
 mkdir -p "$OUT"
 cd "$WS" || exit 1
 
@@ -54,10 +54,10 @@ for v in "${variants[@]}"; do
 	asan-log) wb asan-log \
 		-DEXTRA_CONF_FILE="$NS/inject.conf;$REP;boards/common/packet_logging.conf;$NS/printk_pty.conf;$SAN" \
 		-DZEPHYR_EXTRA_MODULES="$NS/lora_inject" "$SANFLAGS" || rc=1 ;;
-	fast) wb fast -DEXTRA_CONF_FILE="$NS/inject.conf;$REP" -DZEPHYR_EXTRA_MODULES="$HERE/lora_inject" || rc=1 ;;
-	fast-small) wb fast-small -DEXTRA_CONF_FILE="$NS/inject.conf;$REP" -DZEPHYR_EXTRA_MODULES="$HERE/lora_inject" \
+	fast) wb fast -DEXTRA_CONF_FILE="$NS/inject.conf;$REP" -DZEPHYR_EXTRA_MODULES="$NS/lora_inject" || rc=1 ;;
+	fast-small) wb fast-small -DEXTRA_CONF_FILE="$NS/inject.conf;$REP" -DZEPHYR_EXTRA_MODULES="$NS/lora_inject" \
 		"${SMALL[@]}" || rc=1 ;;
-	fast-asan) wb fast-asan -DEXTRA_CONF_FILE="$NS/inject.conf;$REP;$SAN" -DZEPHYR_EXTRA_MODULES="$HERE/lora_inject" \
+	fast-asan) wb fast-asan -DEXTRA_CONF_FILE="$NS/inject.conf;$REP;$SAN" -DZEPHYR_EXTRA_MODULES="$NS/lora_inject" \
 		"$SANFLAGS" || rc=1 ;;
 	*) echo "unknown variant $v"; rc=2 ;;
 	esac

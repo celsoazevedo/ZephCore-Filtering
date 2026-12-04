@@ -16,7 +16,7 @@ repeater attaches it, fed the same protocol sessions as the reference filter on 
 | `mutate.py` | self-test: builds the driver from a copy of `zephcore/filter` with one defect and checks the fuzzer finds it |
 | `sessions/*.session` | curated sessions walking the reference's user guide, with the oracle's responses; the files are the record (a new one is written by hand, `>` lines and comments, and `fuzz.py record FILE` adds the responses) |
 | `sessions/found/*.session` | sessions kept from fuzzing, listed below |
-| `sessions/cap-8x8x64/*.session` | sessions recorded from the reference built with 8 rules, 8 channels, and 64 advert origins |
+| `sessions/cap-8x8x32/*.session` | sessions recorded from the reference built with 8 rules, 8 channels, and 32 advert origins |
 
 `../unit/vectors_sessions_tests.cpp` (area `vectors`) replays every recorded session in-process with the
 normal unit tests: no network, no reference checkout.
@@ -27,7 +27,7 @@ session file names them on a `#! capacity R C O` line. A `vectors` case replays 
 the same capacities (`run.py run --capacity ...`); in any other build it checks that the file parses and
 writes a `note:` on stderr saying why replay does not apply. Every catalogued case therefore runs, and does
 something true, at every capacity: the sessions in `sessions/` and `sessions/found/` replay at 32/32/512,
-and those in `sessions/cap-8x8x64/` at 8/8/64 (FILT-VECTORS-017).
+and those in `sessions/cap-8x8x32/` at 8/8/32 (FILT-VECTORS-017).
 
 ## Commands
 
@@ -42,7 +42,7 @@ python3 zephcore/filter/tests/oracle/build.py [--sanitize] [--capacity SIZE]    
 python3 zephcore/filter/tests/differential/fuzz.py run --seconds 600              # all cores
 python3 zephcore/filter/tests/differential/fuzz.py run --sessions 5000 --seed 7
 python3 zephcore/filter/tests/differential/fuzz.py --sanitize run --seconds 300   # ASan+UBSan builds of both
-python3 zephcore/filter/tests/differential/fuzz.py --capacity small run --seconds 300   # both at 8/8/64
+python3 zephcore/filter/tests/differential/fuzz.py --capacity small run --seconds 300   # both at 8/8/32
 python3 zephcore/filter/tests/differential/fuzz.py one 1234 --trace               # one session, shrunk on a mismatch
 python3 zephcore/filter/tests/differential/fuzz.py keep 1234 --name what-it-shows # keep it under sessions/found/
 python3 zephcore/filter/tests/differential/fuzz.py replay --all [--with-oracle]   # replay against the native driver
@@ -53,7 +53,7 @@ python3 zephcore/filter/tests/differential/fuzz.py selfcheck                    
 python3 zephcore/filter/tests/differential/mutate.py                             # the fuzzer's self-test
 ```
 
-`--capacity` is `default` (32,32,512), `small` (8,8,64), or `RULES,CHANNELS,ORIGINS` within the Kconfig
+`--capacity` is `default` (32,32,512), `small` (8,8,32), or `RULES,CHANNELS,ORIGINS` within the Kconfig
 ranges (2..32, 2..32, 1..4096); it builds both drivers alike (the reference through its `-DFILTER_MAX_*`
 flags, ours through the `CONFIG_ZEPHCORE_FILTER_*` values Kconfig sets) into directories named with it, and
 the generator sizes bursts and files to it. Each driver reports its capacities on stderr and every session
@@ -101,7 +101,7 @@ dumps it adds.
 Kept from fuzzing, in `sessions/found/`, each for something no curated session records:
 
 - `advert-burst-636.session`: 530 origins overflow the 512-entry advert cache, the only recording of
-  eviction at the default capacity (`cap-8x8x64/advert-burst-230.session` is the 64-entry one).
+  eviction at the default capacity (`cap-8x8x32/advert-burst-230.session` is the 32-entry one).
 - `probes-3797.session`: the CORE#1 probe (a short direct TRACE) amid random traffic, with PARITY #3, #4,
   and #9.
 - `probes-5338.session`: the PARITY #10 probe (a non-finite `snr=`) amid random traffic, with #3, #4, and #9.

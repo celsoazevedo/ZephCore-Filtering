@@ -15,10 +15,10 @@ bash $R/build.sh                       # tools and every variant below (about 1 
 bash $R/sancheck.sh                    # ../run.sh's firmware steps on the ASan + UBSan builds (about 45 minutes)
 bash $R/hostile.sh all 25              # console, packets, storage, powercut: 25 minutes each, in parallel
 bash $R/hostile.sh packets 25 2        # one angle; the third argument is the seed
-VARIANT=asan-small FN=$OUT/filter_native-8x8x64/filter_native TAG=-small bash $R/hostile.sh packets 25
+VARIANT=asan-small FN=$OUT/filter_native-8x8x32/filter_native TAG=-small bash $R/hostile.sh packets 25
 bash $R/longrun.sh full                # 62 days of uptime, crossing 2^32 ms (about 3 hours)
 bash $R/longrun.sh wrap-asan           # 4 days around 2^32 ms under ASan + UBSan (about 35 minutes)
-bash $R/longrun.sh churn               # 10 days, 300 advertising nodes, 64-entry advert cache (about 35 minutes)
+bash $R/longrun.sh churn               # 10 days, 300 advertising nodes, 32-entry advert cache (about 35 minutes)
 CPU=12 TAG=-pinned bash $R/longrun.sh full   # the same, pinned to host CPU 12: about 20 minutes
 ```
 
@@ -42,8 +42,8 @@ what each angle does and checks.
   at about 430 times real time and the ASan build at about 150 times. Pinned to one host CPU (`CPU=N`,
   `longrun.py --cpu`) they reach about 6000 and 330 times: native_sim runs one thread at a time, and
   unpinned every hand-over between its threads crosses cores. What remains is mostly the PTY UART
-  driver's 10 ms receive poll. At those speeds the tool sends fewer packets per simulated hour. `lora_inject/` here is `../lora_inject` with one more option, `--lora-inject-poll-ms`,
-  so the stand-in radio's own poll costs little. `--start-ms` sets the kernel's tick counter with gdb
+  driver's 10 ms receive poll. At those speeds the tool sends fewer packets per simulated hour. The `fast` builds pass
+  `--lora-inject-poll-ms` to `../lora_inject`, so the stand-in radio's own poll costs little. `--start-ms` sets the kernel's tick counter with gdb
   before the console attaches, so a boot can start just before 2^32 ms. Counters are checked against a
   model computed from the uptime the radio logs for every reception, including the advert cache's ring
   eviction.

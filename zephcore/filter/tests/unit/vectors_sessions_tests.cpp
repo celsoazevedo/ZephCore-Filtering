@@ -43,7 +43,7 @@ struct Capacity {
 
 const Capacity BUILD = { FILTER_MAX_RULES, FILTER_MAX_CHANNELS, FILTER_ADVERT_CACHE_SIZE };
 const Capacity DEFAULT_CAPACITY = { 32, 32, 512 };
-const Capacity SMALL_CAPACITY = { 8, 8, 64 };
+const Capacity SMALL_CAPACITY = { 8, 8, 32 };
 
 struct Step {
 	int line = 0;
@@ -305,7 +305,7 @@ TEST(vectors_replayer_rejects, "FILT-VECTORS-016", "The replayer fails on a wron
 	/* a '!' line is compared exactly, and replaces the recorded response */
 	CHECK(replaySteps("t", parseSession("t", cap + "> cli on\n< ok X\n! PARITY#1 ok OK - filter on\n").steps).empty());
 	CHECK(!replaySteps("t", parseSession("t", cap + "> cli on\n< ok OK - filter on\n! PARITY#1 ok Y\n").steps).empty());
-	CHECK(parseSession("t", "#! capacity 8 8 64\n> cli on\n< ok\n").capacity == SMALL_CAPACITY);
+	CHECK(parseSession("t", "#! capacity 8 8 32\n> cli on\n< ok\n").capacity == SMALL_CAPACITY);
 	for (const char *bad : { "#! capacity 2 2 1\n> cli on\n< ok\n! PARITY ok\n", "#! capacity 2 2 1\n> cli on\n",
 				 "> cli on\n< ok\n", "#! capacity 8 8\n> cli on\n< ok\n",
 				 "#! capacity 2 2 1\n#! capacity 2 2 1\n> cli on\n< ok\n" }) {
@@ -319,9 +319,9 @@ TEST(vectors_replayer_rejects, "FILT-VECTORS-016", "The replayer fails on a wron
 	}
 }
 
-TEST(vectors_small_capacity, "FILT-VECTORS-017", "Every session recorded at 8/8/64 in sessions/cap-8x8x64/ replays in a build of that capacity")
+TEST(vectors_small_capacity, "FILT-VECTORS-017", "Every session recorded at 8/8/32 in sessions/cap-8x8x32/ replays in a build of that capacity")
 {
-	const std::vector<std::string> files = sessionFiles(sessionsDir() + "/cap-8x8x64");
+	const std::vector<std::string> files = sessionFiles(sessionsDir() + "/cap-8x8x32");
 	CHECK(!files.empty());
 	for (const std::string &f : files) replayFile(f, SMALL_CAPACITY);
 }

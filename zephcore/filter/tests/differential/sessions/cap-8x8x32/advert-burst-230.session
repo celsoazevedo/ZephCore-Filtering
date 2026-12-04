@@ -1,8 +1,9 @@
 # Kept by `fuzz.py keep 230 --length 120 --capacity small` (the file is the record: a later generator may not reproduce it
 # from the seed). The dumps the fuzzer inserts are written out as commands.
-# 82 adverts from distinct origins overflow the 64-entry limiter cache, then the first 30 come again.
+# Kept at 8/8/64, re-recorded at 8/8/32 (`fuzz.py record`) when the small-RAM default became 32 origins.
+# 82 adverts from distinct origins overflow the 32-entry limiter cache, then the first 30 come again.
 # `cli on` follows each boot that leaves the filter off here and on in the reference (PARITY.md #13).
-#! capacity 8 8 64
+#! capacity 8 8 32
 > cli on
 < ok OK - filter on
 > region TestNorth
@@ -238,11 +239,11 @@
 > rx hex=11021020348f07e03ad685db55597ffc66e4f3147533c378eb7bd3b671ba539676fff44de56533a32d100d190df3227d5bbd92a113d040e41ac05224d46e852556867bcdbccd667a5937903933ad185e938afe72b9b4b3d5be6926eea1d6ea0fb4f0787a3effdd9f snr=0 region=* air=487 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli ratelimit
-< ok ratelimit advert 0h; cache 0/64
+< ok ratelimit advert 0h; cache 0/32
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=47743 rules=0 chans=2 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=Z secret=13904a3781e3652822eaf846f66d36ed00000000000000000000000000000000 slen=16 hash=11
 > cli 
-< ok on; rules 0/8; chans 2/8; ratelimit advert 0h; cache 0/64; limiter 0; aborted 0
+< ok on; rules 0/8; chans 2/8; ratelimit advert 0h; cache 0/32; limiter 0; aborted 0
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=47743 rules=0 chans=2 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=Z secret=13904a3781e3652822eaf846f66d36ed00000000000000000000000000000000 slen=16 hash=11
 > cli on

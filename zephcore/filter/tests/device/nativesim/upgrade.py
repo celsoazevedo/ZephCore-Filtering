@@ -444,9 +444,9 @@ def scenario_power_cut(args, log, res):
 	if not gdb:
 		res.info("gdb cuts", "gdb not found: cuts inside the write not run")
 
-	def gdb_run(cmds):
-		"""The new firmware under gdb, from migrateLegacy() on: cmds, then kill."""
-		argv = [gdb, "-q", "-batch", "-ex", "set pagination off", "-ex", "set confirm off", "-ex", "break migrateLegacy",
+	def gdb_run(cmds, first="migrateLegacy"):
+		"""The new firmware under gdb, from `first` on: cmds, then kill."""
+		argv = [gdb, "-q", "-batch", "-ex", "set pagination off", "-ex", "set confirm off", "-ex", "break " + first,
 			"-ex", "run"]
 		for c in cmds:
 			argv += ["-ex", c]
@@ -460,6 +460,20 @@ def scenario_power_cut(args, log, res):
 		return out
 
 	if gdb:
+		# fs_stat() of filter_cfg fails with -EIO: not taken for an absent file, so nothing moves or is written
+		shutil.copy(seed, b.t.flash)
+		out = gdb_run(["break fs_stat", "continue", "bt 3", "return -5", "delete", "break RepeaterMesh::loop",
+			       "continue"], first="filterFileLoad")
+		res.check("stat error: fs_stat of filter_cfg failed", "filter_cfg" in out and "RepeaterMesh::loop" in out,
+			  out[-400:])
+		cfg, old = b.file(CFG), b.file(OLD)
+		res.check("stat error: nothing written, old file whole", cfg is None and old == old_bytes,
+			  "cfg %s, old %s" % (hexs(cfg)[:16], hexs(old)[:16]))
+		b.boot("new")
+		same_view(res, "stat error: the next boot moves everything", b.snapshot(), before)
+		b.stop()
+		res.expect("stat error: then filter_cfg holds the old bytes", hexs(b.file(CFG)), hexs(old_bytes))
+
 		# an fs_read() of the old file fails part-way (rule 1's record): not taken for a short file
 		shutil.copy(seed, b.t.flash)
 		out = gdb_run(["break fs_read", "ignore $bpnum 4", "continue", "bt 3", "return (ssize_t)-5", "delete",
@@ -492,6 +506,72 @@ def scenario_power_cut(args, log, res):
 	res.check("the temp file is gone", b.file(CFG + ".tmp") is None)
 
 
+def scenario_downgrade_after_idkfa(args, log, res):
+	"""f2 settings moved by the new firmware, then `idkfa`, then back to f2."""
+	res.group = "idkfa-f2"
+	b = Bench(args, log, res, "idkfa-f2")
+	b.boot("f2")
+	b.configure(True)
+	before = b.snapshot()
+	b.stop()
+	old_bytes = b.file(OLD)
+	b.boot("new")
+	res.expect("`idkfa` on the new firmware", b.cmd("idkfa"), "OK - filter on")
+	b.stop()
+	blob = b.file(OLD)
+	res.check("upstream's blob replaced the old file", (blob or b"")[:3] == b"F\x01\x01", hexs(blob))
+	res.expect("filter_cfg holds the f2 bytes", hexs(b.file(CFG)), hexs(old_bytes))
+
+	b.boot("f2")
+	snap = b.snapshot()
+	p = devlib.parse_status(snap["status"])
+	want = "off; rules 0/{r}; chans 0/{c}; ratelimit advert 0h; cache 0/{n}; limiter 0; aborted 0"
+	res.expect("f2 starts empty and off (upstream's blob is an unknown version to it)", snap["status"],
+		   want.format(r=p["max_rules"], c=p["max_chans"], n=p["max_cache"]) if p else None)
+	res.info("f2 sees", "rules %r, channels %r" % (snap["rules"], snap["chans"]))
+	time.sleep(devlib.SAVE_DELAY_S + 0.8)
+	b.stop()
+	res.expect("f2 wrote nothing", (hexs(b.file(OLD)), hexs(b.file(CFG))), (hexs(blob), hexs(old_bytes)))
+	b.boot("new")
+	same_view(res, "back on the new firmware: the settings from filter_cfg", b.snapshot(), before)
+	b.stop()
+
+
+def scenario_new_to_upstream(args, log, res):
+	"""The new firmware with settings, then plain upstream 1.18.3: what its FwdFilter loader makes of our files."""
+	for start in ("new", "f2"):
+		res.group = "to-upstream-%s" % start
+		b = Bench(args, log, res, "to-upstream-%s" % start)
+		b.boot(start)
+		b.configure(True)
+		if start == "f2":
+			b.boot("new")   # the move: filter_cfg written, the old file kept
+		before = b.snapshot()
+		b.stop()
+		cfg, old = b.file(CFG), b.file(OLD)
+		res.info("files before upstream", " ".join(b.t.ls().split()))
+
+		b.boot("upstream")
+		for c in ("filter", "filter list", "filter rpt", "idkfa off"):
+			res.info("upstream answers %r" % c, repr(b.cmd(c)))
+		time.sleep(devlib.SAVE_DELAY_S + 0.8)
+		b.stop()
+		res.expect("upstream left filter_cfg alone", hexs(b.file(CFG)), hexs(cfg))
+		res.expect("upstream left the old name as it was", hexs(b.file(OLD)), hexs(old))
+
+		b.boot("upstream")
+		res.expect("upstream `idkfa`", b.cmd("idkfa"), "OK - filter on")
+		res.info("upstream answers 'filter' after idkfa", repr(b.cmd("filter")))
+		b.stop()
+		blob = b.file(OLD)
+		res.check("upstream saved its blob at the old name", (blob or b"")[:3] == b"F\x01\x01", hexs(blob))
+		res.expect("filter_cfg still the same bytes", hexs(b.file(CFG)), hexs(cfg))
+
+		b.boot("new")
+		same_view(res, "back on the new firmware: settings intact", b.snapshot(), before)
+		b.stop()
+
+
 SCENARIOS = {
 	"f2-on": lambda a, l, r: scenario_f2(a, l, r, True),
 	"f2-off": lambda a, l, r: scenario_f2(a, l, r, False),
@@ -499,6 +579,8 @@ SCENARIOS = {
 	"upstream": scenario_upstream,
 	"idkfa": scenario_idkfa,
 	"power-cut": scenario_power_cut,
+	"idkfa-f2": scenario_downgrade_after_idkfa,
+	"to-upstream": scenario_new_to_upstream,
 }
 
 

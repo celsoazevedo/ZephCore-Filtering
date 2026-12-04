@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -57,12 +58,14 @@ inline const char *packetFilterRegion(const FilterMeshRegion *r)
 struct FilterFileStore {
 	bool exists = false;
 	std::vector<uint8_t> bytes;
+	bool stat_fails = false;      /* fs_stat() fails with an error other than -ENOENT */
 	bool open_fails = false;      /* fs_open() of the existing file fails */
 	bool write_fails = false;     /* zephcore_fs_atomic_write() fails: writer, sync or rename */
 	bool format_fails = false;    /* RepeaterDataStore::formatFileSystem() fails */
 
 	bool legacy_exists = false;
 	std::vector<uint8_t> legacy_bytes;
+	bool legacy_stat_fails = false;   /* fs_stat() of the old file fails with an error other than -ENOENT */
 	bool legacy_open_fails = false;   /* fs_open() of the old file fails */
 	bool legacy_read_fails = false;   /* its first fs_read(), or the fs_seek() back, fails */
 	size_t legacy_read_fails_at = SIZE_MAX;   /* an fs_read() reaching this offset of the old file fails */
@@ -145,7 +148,12 @@ inline bool loadFrom(PacketFilter &filter, const std::vector<uint8_t> &file, Fil
 /* FilterFile.cpp migrateLegacy(). */
 inline bool migrateLegacy(PacketFilter &filter, FilterFileStore &store)
 {
-	if (!store.legacy_exists) return false;          /* !zephcore_fs_exists(path) */
+	const int rc = store.legacy_stat_fails ? -EIO : (store.legacy_exists ? 0 : -ENOENT);   /* fs_stat() */
+	if (rc == -ENOENT) return false;
+	if (rc < 0) {
+		filter.resetEmpty();
+		return true;
+	}
 	if (store.legacy_open_fails) {                   /* fs_open(&file, path, FS_O_READ) < 0 */
 		filter.resetEmpty();
 		return true;
@@ -179,16 +187,21 @@ inline void filterFileLoad(PacketFilter &filter, FilterFileStore &store)
 {
 	store.loaded = false;
 	store.migrated = false;
-	if (!store.exists) {                 /* !zephcore_fs_exists(path) */
+	const int rc = store.stat_fails ? -EIO : (store.exists ? 0 : -ENOENT);   /* fs_stat(path, &ent) */
+	if (rc == -ENOENT) {
 		if (migrateLegacy(filter, store)) return;
 		filter.resetFresh();
+		return;
+	}
+	if (rc < 0) {
+		filter.resetEmpty();
 		return;
 	}
 	if (store.open_fails) {              /* fs_open(&file, path, FS_O_READ) < 0 */
 		filter.resetEmpty();
 		return;
 	}
-	loadFrom(filter, store.bytes, store);
+	loadFrom(filter, store.bytes, store);   /* a read failure is only logged */
 }
 
 /* FilterFile.cpp filterFileSave(): zephcore_fs_atomic_write() of save()'s bytes to <base>/filter_cfg, which

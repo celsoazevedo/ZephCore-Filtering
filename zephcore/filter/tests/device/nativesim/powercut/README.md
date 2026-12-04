@@ -30,7 +30,7 @@ changes every random choice. `SKIP_BUILD=1` reuses the builds. Results: `$OUT/re
 | Step | Build | What it cuts |
 |---|---|---|
 | save | rep | ordinary saves near capacity (32/32/512): random edit bursts, cut 2.9 to 3.3 s after the last edit (the save is due at 3 s) or at any moment from the first command to 4 s after the last |
-| small | rep-small | the same at 8/8/64 |
+| small | rep-small | the same at 8/8/32 |
 | slow | rep-slow | the same with the flash simulator's timing on (an erase takes 40 ms, a write 0.3 ms), so a save lasts about 120 ms and timed cuts land inside it |
 | cycles | rep-cycles | the same with littlefs `block-cycles = 2`, so metadata pairs relocate every few dozen saves |
 | others | rep | filter edits mixed with `setperm` (the ACL write falls due with the filter save), `set name`, and `idkfa` (upstream's FwdFilter, saving to the filter's old file name) typed just before the save; the node name is checked as well |

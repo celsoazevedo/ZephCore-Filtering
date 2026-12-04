@@ -83,7 +83,7 @@
     },
     {
       "id": "FILT-VECTORS-017",
-      "name": "Every session recorded at 8/8/64 in sessions/cap-8x8x64/ replays in a build of that capacity",
+      "name": "Every session recorded at 8/8/32 in sessions/cap-8x8x32/ replays in a build of that capacity",
       "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
     },
     {

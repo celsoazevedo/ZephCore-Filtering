@@ -5,7 +5,7 @@
 #   longrun.sh full        62 days on the plain `fast` build: 52 days without a reboot (crossing 2^32 ms),
 #                          then a reboot every 2.5 days (about 3 hours of wall time, 20 minutes pinned)
 #   longrun.sh wrap-asan   4 days on `fast-asan`, starting 2 days before 2^32 ms (about 35 minutes, 20 pinned)
-#   longrun.sh churn       10 days on `fast-small` with 300 advertising nodes for a 64-entry advert cache,
+#   longrun.sh churn       10 days on `fast-small` with 300 advertising nodes for a 32-entry advert cache,
 #                          a reboot every 2.5 days (about 35 minutes, 3 pinned)
 #
 # CPU=N pins the firmware to host CPU N (much faster, see longrun.py --cpu); TAG=x names the result
@@ -35,8 +35,8 @@ wrap-asan)
 		--san-dir "$RES/san-$N" > "$RES/$N.out" 2>&1 ;;
 churn)
 	python3 "$HERE/longrun.py" --exe "$OUT/fast-small/zephyr/zephcore_native_linux.exe" "${COMMON[@]}" \
-		--filter-native "$OUT/filter_native-8x8x64/filter_native" --days 10 --continuous-days 2.5 \
-		--reboot-days 2.5 --check-hours 6 --origins 300 --cache 64 --traffic-mean-s 15 > "$RES/$N.out" 2>&1 ;;
+		--filter-native "$OUT/filter_native-8x8x32/filter_native" --days 10 --continuous-days 2.5 \
+		--reboot-days 2.5 --check-hours 6 --origins 300 --cache 32 --traffic-mean-s 15 > "$RES/$N.out" 2>&1 ;;
 *) echo "usage: longrun.sh full|wrap-asan|churn"; exit 2 ;;
 esac
 rc=$?

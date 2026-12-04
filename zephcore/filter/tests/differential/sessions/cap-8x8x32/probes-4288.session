@@ -1,8 +1,9 @@
 # Kept by `fuzz.py keep 4288 --length 120 --capacity small` (the file is the record: a later generator may not reproduce it
 # from the seed). The dumps the fuzzer inserts are written out as commands.
-# Random traffic at 8/8/64 around probes of PARITY #3, #7, #9, #10 and CORE#1.
+# Kept at 8/8/64, re-recorded at 8/8/32 (`fuzz.py record`) when the small-RAM default became 32 origins.
+# Random traffic at 8/8/32 around probes of PARITY #3, #7, #9, #10 and CORE#1.
 # `cli on` follows each boot that leaves the filter off here and on in the reference (PARITY.md #13).
-#! capacity 8 8 64
+#! capacity 8 8 32
 > cli on
 < ok OK - filter on
 > region #

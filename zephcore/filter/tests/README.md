@@ -18,7 +18,7 @@ python3 zephcore/filter/tests/run.py run                       # every area
 python3 zephcore/filter/tests/run.py run --area core           # one area (repeatable)
 python3 zephcore/filter/tests/run.py run --case FILT-CORE-001  # one case
 python3 zephcore/filter/tests/run.py run --sanitize            # ASan + UBSan
-python3 zephcore/filter/tests/run.py run --capacity small      # 8 rules, 8 channels, 64 advert origins
+python3 zephcore/filter/tests/run.py run --capacity small      # 8 rules, 8 channels, 32 advert origins
 python3 zephcore/filter/tests/run.py run --capacity 8,4,16     # any RULES,CHANNELS,ORIGINS
 python3 zephcore/filter/tests/run.py run --allow-missing       # a NOT-BUILT area is not a failure
 python3 zephcore/filter/tests/run.py list                      # catalogued cases, no build
@@ -30,10 +30,10 @@ are safe: configure and build hold a lock, and cases run from a copy of the exec
 
 `--capacity` builds the suite with other filter capacities, as Kconfig sets them
 (`CONFIG_ZEPHCORE_FILTER_MAX_RULES`, `..._MAX_CHANNELS`, `..._ADVERT_CACHE_SIZE`, read by
-`FilterConfig.h`): `default` (32, 32, 512), `small` (8, 8, 64, the firmware default on a SoC with
+`FilterConfig.h`): `default` (32, 32, 512), `small` (8, 8, 32, the firmware default on a SoC with
 64 KB of RAM or less), or `RULES,CHANNELS,ORIGINS` within the Kconfig ranges (2..32, 2..32,
-1..4096; the smallest is `2,2,1`). Each capacity has its own build directory (`plain-8x8x64/`,
-`asan-8x8x64/`, ...) and combines with `--sanitize`. A test must be correct at every capacity: it
+1..4096; the smallest is `2,2,1`). Each capacity has its own build directory (`plain-8x8x32/`,
+`asan-8x8x32/`, ...) and combines with `--sanitize`. A test must be correct at every capacity: it
 derives its sizes from `FILTER_MAX_*`, and a part that needs more rules or channels than the build
 holds checks instead that the next one is refused (`fits()` in `support/capacity_fit.h`) and writes
 a `note:` line on stderr. The runner prints every note under its case's `PASS` line and counts the

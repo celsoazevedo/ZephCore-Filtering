@@ -1,8 +1,9 @@
 # Kept by `fuzz.py keep 497 --length 120 --capacity small` (the file is the record: a later generator may not reproduce it
 # from the seed). The dumps the fuzzer inserts are written out as commands.
-# Random traffic at 8/8/64 around probes of PARITY #4, #7, #9 and #10.
+# Kept at 8/8/64, re-recorded at 8/8/32 (`fuzz.py record`) when the small-RAM default became 32 origins.
+# Random traffic at 8/8/32 around probes of PARITY #4, #7, #9 and #10.
 # `cli on` follows each boot that leaves the filter off here and on in the reference (PARITY.md #13).
-#! capacity 8 8 64
+#! capacity 8 8 32
 > cli on
 < ok OK - filter on
 > region Ab
@@ -212,11 +213,11 @@
 > rx hex=110210200e83955ad0a212318863c41e165e233fe94cf9ab1a6516acc5ce2e6ff3490afdba7de9afd2ea276a79df99fe68e25ae34cdd6432dc2b4b26e08041c9d0f1acb2150b4db768c3b32298bef6489a686c29f77daed645b90eb9787fd7965d7e65e0cefb74d0 snr=0 region=* air=181 stock=1
 < ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > cli ratelimit
-< ok ratelimit advert 343h; cache 5/64
+< ok ratelimit advert 343h; cache 5/32
 > dump
 < ok enabled=1 rl=343 lim=5 cache=5 abort=0 saved=2593 eval=5243 rules=0 chans=2 chan=0 name=Ops secret=898640a96345c5edf3c7d9c69aa2131700000000000000000000000000000000 slen=16 hash=d9 chan=1 name=#defer secret=d574acbf260d09788950e224db44190500000000000000000000000000000000 slen=16 hash=90
 > cli 
-< ok on; rules 0/8; chans 2/8; ratelimit advert 343h; cache 5/64; limiter 5; aborted 0
+< ok on; rules 0/8; chans 2/8; ratelimit advert 343h; cache 5/32; limiter 5; aborted 0
 > dump
 < ok enabled=1 rl=343 lim=5 cache=5 abort=0 saved=2593 eval=5243 rules=0 chans=2 chan=0 name=Ops secret=898640a96345c5edf3c7d9c69aa2131700000000000000000000000000000000 slen=16 hash=d9 chan=1 name=#defer secret=d574acbf260d09788950e224db44190500000000000000000000000000000000 slen=16 hash=90
 > cli list a

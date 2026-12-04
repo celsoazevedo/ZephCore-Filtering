@@ -9,9 +9,9 @@ is build-filter-tests/oracle/ at the repository root (oracle-san/ with
 --sanitize, which adds AddressSanitizer and UndefinedBehaviorSanitizer).
 --capacity builds the reference with other capacities (its PacketFilterConfig.h
 flags FILTER_MAX_RULES, FILTER_MAX_CHANNELS, FILTER_ADVERT_CACHE_SIZE): default
-(32,32,512), small (8,8,64) or RULES,CHANNELS,ORIGINS within the ranges of
+(32,32,512), small (8,8,32) or RULES,CHANNELS,ORIGINS within the ranges of
 zephcore/filter/Kconfig (2..32, 2..32, 1..4096); a non-default build goes to a
-directory named with it (oracle-8x8x64/). --dest and --url are passed to
+directory named with it (oracle-8x8x32/). --dest and --url are passed to
 fetch.py; FILTER_ORACLE_SRC is honoured the same way.
 """
 

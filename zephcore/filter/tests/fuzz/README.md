@@ -43,7 +43,7 @@ container. From the repository root:
 
 ```sh
 zephcore/filter/tests/fuzz/run.sh 3600                 # every target for an hour, in parallel, default capacity
-zephcore/filter/tests/fuzz/run.sh 1200 small           # 8 rules, 8 channels, 64 advert origins
+zephcore/filter/tests/fuzz/run.sh 1200 small           # 8 rules, 8 channels, 32 advert origins
 zephcore/filter/tests/fuzz/run.sh 600 default cli load # some targets only
 FUZZ_REFERENCE_SRC=build-filter-tests/oracle-src zephcore/filter/tests/fuzz/run.sh 600 default pattern
 ```
@@ -74,7 +74,7 @@ Options: `-DFUZZ_CAPACITY=R,C,O`, `-DFUZZ_SANITIZE=OFF`, `-DFUZZ_COVERAGE=ON` (L
 for measuring what a corpus reaches), and `-DFUZZ_REFERENCE_SRC=<reference checkout>`.
 
 **How long.** The last run (below) gave every target an hour at the default capacity and 20 minutes at
-8,8,64; do the same for a change to the filter, and a few minutes as a smoke test. `fuzz_cli` and
+8,8,64 (the small preset then; it is now 8,8,32); do the same for a change to the filter, and a few minutes as a smoke test. `fuzz_cli` and
 `fuzz_packet` run about 100 to 300 inputs a second, because every step saves and reloads the whole state;
 the others run hundreds to tens of thousands.
 

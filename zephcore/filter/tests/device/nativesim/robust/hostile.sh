@@ -6,7 +6,7 @@
 #
 # Needs robust/build.sh tools asan. Results in $OUT/hostile/<angle><TAG>/ (summary.json, <angle>.log), the
 # console output in $OUT/hostile/<angle><TAG>.out. Exit 0 when no angle found anything.
-# VARIANT=asan-small FN=$OUT/filter_native-8x8x64/filter_native TAG=-small runs the small-RAM build.
+# VARIANT=asan-small FN=$OUT/filter_native-8x8x32/filter_native TAG=-small runs the small-RAM build.
 set -u
 OUT=${OUT:-/work/build/robust}
 HERE=$(cd "$(dirname "$0")" && pwd)
