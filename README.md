@@ -23,8 +23,8 @@ For the filter, see the [guide](zephcore/filter/docs/FILTER.md), the
 
 ## Notes
 
-- [Releases](https://github.com/celsoazevedo/ZephCore-Filtering/releases) hold repeater firmware only. For other
-  roles, use [ZephCore's releases](https://github.com/liquidraver/ZephCore/releases).
+- Our [releases](https://github.com/celsoazevedo/ZephCore-Filtering/releases) only include repeater firmware. For
+  other roles, use [ZephCore's releases](https://github.com/liquidraver/ZephCore/releases) without filtering.
 - Do not use the ZephCore web flasher or the Mesh America configurator: they install ZephCore without the filter.
 - Updates keep your filter settings.
 - Versions read `1.18.3-zephcore-f1`: the ZephCore base, then this fork's revision.
