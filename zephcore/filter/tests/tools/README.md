@@ -14,7 +14,7 @@ python3 zephcore/filter/tests/tools/mutate.py --functions 'checkPacket|decideMat
 python3 zephcore/filter/tests/tools/mutate.py --list                   # print the mutants, run nothing
 python3 zephcore/filter/tests/tools/mutate.py --only-survivors build-filter-tests/mutation/results.jsonl \
         --sanitize --work build-filter-tests/mutation-asan            # survivors again under ASan + UBSan
-python3 zephcore/filter/tests/tools/mutate.py --capacity small         # at 8 rules / 8 channels / 64 origins
+python3 zephcore/filter/tests/tools/mutate.py --capacity small         # at 8 rules / 8 channels / 32 origins
 ```
 
 `--capacity` takes what `run.py` takes: `default`, `small`, or `RULES,CHANNELS,ORIGINS` (2..32, 2..32,
