@@ -48,7 +48,10 @@ add_executable(zephcore_unit
   unit/gps_cli_text_tests.cpp
   unit/gps_guard_tests.cpp
   unit/kiss_modem_tests.cpp
+  unit/companion_serial_tests.cpp
+  unit/route_hold_tests.cpp
   unit/chat_contacts_tests.cpp
+  unit/client_acl_tests.cpp
   unit/env_sensor_tests.cpp
   support/hash_capture.cpp
   support/identity_utils_boundary.cpp
@@ -71,6 +74,8 @@ add_executable(zephcore_unit
   ${PRODUCTION}/helpers/ui/telemetry_text.cpp
   ${PRODUCTION}/helpers/gps_cli_text.cpp
   ${PRODUCTION}/helpers/gps_guard.cpp
+  ${PRODUCTION}/helpers/ClientACL.cpp
+  ${PRODUCTION}/helpers/compat/ZephyrFS.cpp
   ${PRODUCTION}/app/KissModem.cpp
   ${PRODUCTION}/adapters/sensors/ZephyrEnvSensors.cpp
 )

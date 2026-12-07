@@ -37,6 +37,9 @@ extern "C" void power_diag_line(int n, char *out, size_t cap);  /* TEMPORARY: he
 #if IS_ENABLED(CONFIG_ZEPHCORE_WIFI_OTA)
 #include "wifi_ota.h"
 #endif
+#if defined(CONFIG_SOC_SERIES_NRF52)
+#include <nrfx.h>
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
 #include "ble_ota.h"
 #endif
@@ -397,8 +400,17 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 			snprintf(reply, CLI_REPLY_SIZE, "Error starting BLE OTA: %d", ota_ret);
 		}
 #elif defined(CONFIG_SOC_SERIES_NRF52)
-		/* nRF52: Reboot into Adafruit BLE OTA DFU mode */
-		strcpy(reply, "OK - rebooting to BLE OTA DFU");
+		/* nRF52: GPREGRET 0xA8 enters the Adafruit bootloader's BLE OTA DFU, or the
+		 * GFSK radio DFU of the GDFU bootloader (https://github.com/jbrazio/gdfu-bootloader).
+		 * GDFU gets the target ID it beacons, FICR DEVICEADDR[0], as the reply. */
+		char bl_ver[32];
+		if (_board->getBootloaderVersion(bl_ver, sizeof(bl_ver)) &&
+		    strncmp(bl_ver, "gdfu-", 5) == 0) {
+			sprintf(reply, "OK: 0x%08lx",
+				 (unsigned long)NRF_FICR->DEVICEADDR[0]);
+		} else {
+			strcpy(reply, "OK - rebooting to BLE OTA DFU");
+		}
 		scheduleReboot(REBOOT_OTA);
 #else
 		/* No OTA path in this build: never reboot. */
@@ -524,9 +536,16 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		if (command[9] == 0) {
 			strcpy(reply, "Error: empty admin password");	/* would disable admin login by password */
 		} else {
-			StrHelper::strzcpy(_prefs->password, &command[9], sizeof(_prefs->password));
-			savePrefs();
-			snprintf(reply, CLI_REPLY_SIZE, "password now: %s", _prefs->password);
+			char pw[sizeof(_prefs->password)];
+			StrHelper::strzcpy(pw, &command[9], sizeof(pw));
+			if (strcmp(pw, _prefs->guest_password) == 0 ||
+			    (_prefs->ro_password[0] && strcmp(pw, _prefs->ro_password) == 0)) {
+				strcpy(reply, "Error, must differ from guest and ro passwords");
+			} else {
+				strcpy(_prefs->password, pw);
+				savePrefs();
+				snprintf(reply, CLI_REPLY_SIZE, "password now: %s", _prefs->password);
+			}
 		}
 	} else if (memcmp(command, "clear stats", 11) == 0) {
 		_callbacks->clearStats();
@@ -1218,6 +1237,8 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		}
 	} else if (memcmp(config, "guest.password", 14) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %s", _prefs->guest_password);
+	} else if (memcmp(config, "ro.password", 11) == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %s", _prefs->ro_password);
 	} else if (sender_timestamp == 0 && memcmp(config, "prv.key", 7) == 0) {
 		uint8_t prv_key[PRV_KEY_SIZE];
 		int len = _callbacks->getSelfId().writeTo(prv_key, PRV_KEY_SIZE);
@@ -1712,9 +1733,25 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 		savePrefs();
 		strcpy(reply, "OK");
 	} else if (memcmp(config, "guest.password ", 15) == 0) {
-		StrHelper::strzcpy(_prefs->guest_password, &config[15], sizeof(_prefs->guest_password));
-		savePrefs();
-		strcpy(reply, "OK");
+		char pw[sizeof(_prefs->guest_password)];
+		StrHelper::strzcpy(pw, &config[15], sizeof(pw));
+		if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->ro_password) == 0)) {
+			strcpy(reply, "Error, must differ from admin and ro passwords");
+		} else {
+			strcpy(_prefs->guest_password, pw);
+			savePrefs();
+			strcpy(reply, "OK");
+		}
+	} else if (memcmp(config, "ro.password", 11) == 0 && (config[11] == 0 || config[11] == ' ')) {
+		char pw[sizeof(_prefs->ro_password)];
+		StrHelper::strzcpy(pw, config[11] ? &config[12] : "", sizeof(pw));	/* no value clears it */
+		if (pw[0] && (strcmp(pw, _prefs->password) == 0 || strcmp(pw, _prefs->guest_password) == 0)) {
+			strcpy(reply, "Error, must differ from admin and guest passwords");
+		} else {
+			strcpy(_prefs->ro_password, pw);
+			savePrefs();
+			strcpy(reply, "OK");
+		}
 	} else if (memcmp(config, "prv.key ", 8) == 0) {
 		uint8_t prv_key[PRV_KEY_SIZE];
 		bool success = mesh::Utils::fromHex(prv_key, PRV_KEY_SIZE, &config[8]);

@@ -230,14 +230,14 @@ Path_len byte:
 | GRP_DATA | 0x06 | Group channel data |
 | ANON_REQ | 0x07 | Anonymous request (includes full pubkey) |
 | PATH | 0x08 | Path return (source route exchange) |
-| TRACE | 0x09 | Trace route |
+| TRACE | 0x09 | Trace route; not forwarded by a node its hash list names more than 4 times (`TRACE_MAX_VISITS`) |
 | MULTIPART | 0x0A | Multi-ACK container |
 | CONTROL | 0x0B | Control data (zero-hop) |
 | RAW_CUSTOM | 0x0F | Raw custom data |
 
 ### 4.4 Routing
 
-**Flood routing**: Packet has no destination path. Each relay node appends its identity hash to `path[]` and retransmits. Priority decreases with hop count. `allowPacketForward()` is the gatekeeper.
+**Flood routing**: Packet has no destination path. Each relay node appends its identity hash to `path[]` and retransmits. Priority decreases with hop count, except for a flooded ACK or path return, which is queued at priority 0 like direct traffic, so a backlog after a busy channel sends it first. `allowPacketForward()` is the gatekeeper.
 
 **Direct routing**: Packet carries a source-routed `path[]`. Each relay node checks if the first path hash matches its own identity, removes itself, and forwards. Path is built from previous flood packets' accumulated hashes. Every forwarded direct packet, ACKs included (upstream 1.18.0), waits `getDirectRetransmitDelay()`; extra multi-ACKs and the final ACK are 300 ms apart.
 
@@ -482,9 +482,10 @@ In explicit-header mode the chip checks the payload CRC only when the received h
 
 One register or command read per received LoRa frame. GFSK and a CRC-off configuration are unchanged. Evidence and limits: `devdocs/lld/03-radio-contract.md` §15.
 
-### 5.2.4 Heltec SX126x receive workaround
+### 5.2.4 SX1262 AGC lockup fix (register 0x08B5)
 
-With `CONFIG_ZEPHCORE_SX126X_HELTEC_REG_PATCH`, the driver sets register `0x08B5` bit 0 while awake under its
+With `CONFIG_ZEPHCORE_SX126X_HELTEC_REG_PATCH` (default y wherever the devicetree has a `semtech,sx1262`, as
+upstream's `SX126X_REGISTER_PATCH` since 1.19; a board may set it to n), the driver sets register `0x08B5` bit 0 while awake under its
 configuration lock, before configuration ends in warm sleep. The register joins RX gain and TX modulation in
 the retention list and is reapplied after AGC recalibration. There is no post-RX adapter write. Configuration
 and initialization propagate SPI/retention errors; the void AGC path logs them and completes its normal cleanup.
@@ -688,9 +689,12 @@ mesh::Mesh
 
 Handles the binary BLE protocol with ~50 command opcodes. Key features:
 - **Offline queue**: circular buffer with peek/confirm pattern (survives BLE drops); `CONFIG_ZEPHCORE_OFFLINE_QUEUE_SIZE`, default 256 frames (lowered on RAM-bound boards)
-- **ACK tracking**: 8-slot table, computes expected ACK = SHA256(secret + hash)[0:4]
+- **ACK tracking**: 16-slot table (`CONFIG_ZEPHCORE_ACK_TABLE_SIZE`), computes expected ACK = SHA256(secret + hash)[0:4]; a late ACK is still pushed to the app
+- **Routes that delivered** (`helpers/RouteHold.h`, RAM only, 8 contacts): a route over which a direct text was ACKed is kept when a path return brings another; the path return's ACK or response is still taken. The hold ends after two direct texts in a row get no ACK within the time given to the app, when the app resets the path, or when the contact repeats a text we ACKed
+- **Flood wait**: the `est_timeout` given to the app for a flooded text, request or login is `500 + 24 x airtime` ms (upstream 16), so the app does not send its next flood before the first can be answered; direct waits are upstream's
+- **Lost ACK**: the first repeat of a text already received (same sender and timestamp, `TextRepeats`, 8 texts) is ACKed by flood instead of over the route; a flooded text is answered with a flooded path return as before
 - **Contact iteration**: Streaming protocol with `lastmod` filtering for incremental sync. The dump advances only
-  while a client is connected and every connected transport has room; it is cancelled when the last client leaves
+  while a client is connected and the client that asked for it has room; it is cancelled when the last client leaves
 - **Lazy write batching**: dirty contacts and channels are written 5 s after the last change, so a burst (a contacts import) is written once; a contact change that only refreshes liveness waits up to an hour (`LAZY_WRITE_LIVENESS_MS`)
 - **Protocol versioning**: V2/V3 frame format negotiation with phone app
 - **Ed25519 signing**: 3-phase flow (start→data→finish) for signing up to 8KB
@@ -816,7 +820,7 @@ default) is migrated to 3200 once (`zc.aoff_set`).
 ### 6.3 RepeaterMesh
 
 Autonomous operation features:
-- **Authentication**: Password-based login; replay protection by each client's newest accepted timestamp (`ClientInfo::last_timestamp`, RAM only: logins and CLI must be newer; requests have their own mark, `last_req_timestamp`, which every login resets to its timestamp; a blank-password re-login of a known client moves only that one). At boot every client starts at the node's clock less 10 s (`REPLAY_BOOT_SLACK`), so frames recorded before a reboot do not run again, as long as the clock survives the reboot (RTC chip, or a warm reboot). A CLI text or room post is taken only if it is printable text (UTF-8, tab, LF, CR) followed by nothing but zero padding, or, for a plain text, by its attempt number and the `0x5A` padding hint of zcpfs builds (`StrHelper::isTextThenPadding`); anything else is dropped before the timestamp check. A text that is one of the node's own last 16 CLI replies is dropped too (`ReplyEchoGuard`). A login's password follows the same rule, a blank-password login at or below the client's mark gets no reply, and a login only ever raises a client's role (repeater and room server). A room keep-alive is 9 bytes then zero padding. A path return is taken only with extra type RESPONSE, ACK or the 0xFF filler (`Mesh::onRecvPacket`, every role). Chat nodes apply the same rule to every received text (`BaseChatMesh::onPeerDataRecv`)
+- **Authentication**: Password-based login; replay protection by each client's newest accepted timestamp (`ClientInfo::last_timestamp`, RAM only: logins and CLI must be newer; requests have their own mark, `last_req_timestamp`, and must be newer than it too (repeater and room server); every login resets to its timestamp; a blank-password re-login of a known client moves only that one). At boot every client starts at the node's clock less 10 s (`REPLAY_BOOT_SLACK`), so frames recorded before a reboot do not run again, as long as the clock survives the reboot (RTC chip, or a warm reboot). A CLI text or room post is taken only if it is valid UTF-8 (lead bytes and continuation bytes as upstream's `isValidUtf8TextAndPadding`) with no control character but tab, LF, CR, followed by nothing but zero padding, or, for a plain text, by its attempt number and the `0x5A` padding hint of zcpfs builds (`StrHelper::isTextThenPadding`); anything else is dropped before the timestamp check and sets `ERR_EVENT_DIAG1` (0x100) in the stats error flags, as upstream. A text that is one of the node's own last 16 CLI replies is dropped too (`ReplyEchoGuard`). A login's password follows the same rule, a blank-password login at or below the client's mark gets no reply, and a login never lowers a saved client's role (repeater and room server). **ACL slots:** a repeater's guest and read-only (`ro.password`) logins are shared-password logins (`ClientInfo::shared_login`, RAM only, never saved); a full table gives a new client the least active unsaved slot (permissions 0 or shared), else, for a password login only, the least active non-admin; a table of admins refuses the login (`ClientACL::putClient` returns NULL, upstream 1.19). A room keep-alive is 9 bytes then zero padding. A path return is taken only with extra type RESPONSE, ACK or the 0xFF filler (`Mesh::onRecvPacket`, every role). Chat nodes apply the same rule to every received text (`BaseChatMesh::onPeerDataRecv`)
 - **Permission levels**: GUEST(0), READ_ONLY(1), READ_WRITE(2), ADMIN(3)
 - **Region filtering**: `RegionMap` with transport key matching per flood packet. Un-scoped floods (`mesh::isUnscopedFlood()`: plain floods, and transport floods with code 0 as upstream 1.18.0) go to the wildcard `*`, whose deny-flood flag and `flood.max.unscoped` apply to both, as upstream since `bd882a2a` (LLD 02 sections 16-17)
 - **Rate limiting**: 4 requests per 120s (discovery), 4 per 180s (anonymous), 4 failed logins per 180s: after the fourth no password is checked, the right one included, until the window ends (`RateLimiter::blocked()`). An empty stored admin password matches no login
@@ -986,7 +990,7 @@ Per acquire window: the time from its start to its first good fix (4+ satellites
 
 **GPS guard (`CONFIG_ZEPHCORE_GPS_GUARD`, off by default, upstream's `GPS_GUARD`)**
 
-`helpers/gps_guard.{h,cpp}` (`GpsGuard`, host-tested) checks every real fix in `gnss_data_cb` under `gps_mutex`: fewer than 4 satellites, HDOP above 4.0, outside the Kconfig region box, outside `gps fence` metres of the reference position (servers: the configured `lat`/`lon`; companions: none) or a jump faster than 250 km/h from the last trusted fix rejects it and restarts the five-fix count; five consecutive fixes within 100 m make it trusted. Only a trusted fix becomes `current_pos` and completes validation, so an untrusted one sets neither the position nor the clock. In `gps_process_event()` the GPS time is checked against the RTC (`gps_set_clock_source()`) before `gps_fix_cb` gets it: a current trusted fix, not before the build day minus one, at most 10 min from a plausible clock, after the first accepted sync only 5 s + 100 ppm of the time since. A rejected time is passed as 0 (position only) and clears `gps_has_time_sync()`, so the app or the mesh may set the clock. The same offset for an hour raises an alert (`gps guard`, a log warning); `gps guard accept` takes the GPS time. Any non-GPS clock set (`time_sync_report()`) drops the drift anchor. prefs.json `gps.guard` / `gps.fence`, upstream's keys, written only by guard builds.
+`helpers/gps_guard.{h,cpp}` (`GpsGuard`, host-tested) checks every real fix in `gnss_data_cb` under `gps_mutex`: a latitude beyond 90 or longitude beyond 180 degrees (Zephyr's NMEA parser does not range-check degrees), fewer than 4 satellites, HDOP above 4.0, outside the Kconfig region box, outside `gps fence` metres of the reference position (servers: the configured `lat`/`lon`; companions: none) or a jump faster than 250 km/h from the last trusted fix rejects it and restarts the five-fix count; five consecutive fixes within 100 m make it trusted. Only a trusted fix becomes `current_pos` and completes validation, so an untrusted one sets neither the position nor the clock. In `gps_process_event()` the GPS time is checked against the RTC (`gps_set_clock_source()`) before `gps_fix_cb` gets it: a current trusted fix, not before the build day minus one, at most 10 min from a plausible clock, after the first accepted sync only 5 s + 100 ppm of the time since. A rejected time is passed as 0 (position only) and clears `gps_has_time_sync()`, so the app or the mesh may set the clock. The same offset for an hour raises an alert (`gps guard`, a log warning); `gps guard accept` takes the GPS time. Any non-GPS clock set (`time_sync_report()`) drops the drift anchor. prefs.json `gps.guard` / `gps.fence`, upstream's keys, written only by guard builds.
 
 **Timeout split**
 
@@ -1081,8 +1085,10 @@ starts at `CONFIG_ZEPHCORE_LED_DEFAULT_BRIGHTNESS` (100; `sensecap_solar` 10).
 
 Companion transports, as upstream's `companion_radio`: each is a `BaseSerialInterface`
 (`adapters/transport/CompanionInterfaces.h`) registered in one `MultiSerialInterface`, so
-BLE, USB/UART and TCP can all be connected at once; every connected client gets every
-frame (a reply to one app also reaches the other).
+BLE, USB/UART and TCP can all be connected at once. `app/CompanionSerial.h` sends a reply to the client whose
+command it answers: that client gets it in order and never loses it (held while its transport is full, and no
+command is read meanwhile); every other connected client gets a copy only if it has room, so a client that stops
+reading holds up nobody. Pushes go to every client, lossy.
 
 - **`adapters/ble/ZephyrBLE.cpp`** (+ `ble_gatt_layout.cpp`, `ble_dfu.cpp`): BLE NUS. Blocks ESP32 light sleep from
   connect until the link is encrypted (pairing does not survive sleep); an encrypted link and advertising do not
@@ -1478,7 +1484,7 @@ Dispatcher::checkRecv() → Mesh::onRecvPacket()
     → routeRecvPacket() → allowPacketForward()
       → RepeaterMesh checks: disable_fwd? flood_max? region filter? loop? list filter? twin guard? request limit?
         → if allowed: append self hash to path, ACTION_RETRANSMIT_DELAYED
-          → re-queued outbound with priority = hop count
+          → re-queued outbound with priority = hop count (a flooded ACK or path return: 0)
 ```
 
 ### 14.4 Noise Floor Calibration Cycle
