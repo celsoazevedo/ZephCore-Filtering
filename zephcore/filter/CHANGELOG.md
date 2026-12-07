@@ -13,7 +13,7 @@ revision on that base (see [DESIGN.md](DESIGN.md) §7).
 | Reference | jhuebert/MeshCore `repeater-filter` at `602d3f4bc4c0c040597f4aacc155d098bc07299d` |
 
 - Based on ZephCore 1.19.0. No change to the filter; with it switched off at build time, the firmware is
-  identical to upstream's.
+  identical to upstream's apart from the version string.
 - ZephCore 1.19.0's new read-only login, like a guest login, cannot use `filter`: CLI commands over the mesh
   stay admin-only.
 - Tests: upgrades from and downgrades to 1.18.3-zephcore-f1, read-only and guest logins, and ZephCore's new
