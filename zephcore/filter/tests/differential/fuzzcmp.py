@@ -845,9 +845,13 @@ class Comparator:
                 self.probe_args["rx_excused"] = True
                 return True
             # the first dump after the rx: only what the hook moved there may differ, if it ran on one side only
+            # (never for CORE#4, where both cores run it)
             if (verb == "dump" and self.probe_step["rx"] == 1 and
                     self.probe_step["dump"] == self.probe_args["dumps_at_rx"] + 1):
                 if ref != ours:
+                    if p == "core4":
+                        self.fail(i, cmd, ref, ours, "CORE#4 probe: the dump differs; both cores ran the hook",
+                                  "core4:dump")
                     if not self.probe_args["rx_excused"]:
                         self.fail(i, cmd, ref, ours, "%s probe: the dump differs, the rx did not" % tag, p + ":dump")
                     if without_hook_counters(ref) != without_hook_counters(ours):
