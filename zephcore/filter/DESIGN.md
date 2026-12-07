@@ -209,6 +209,7 @@ release pipeline started by hand (`gh workflow run filter-release.yml --ref filt
 down to repeater firmware: it builds every published board in the repeater role only, names the GitHub release
 after the version string, and attaches the release notes. A last job (`tools/release_downloads.py`) replaces
 the notes' `<!-- downloads -->` line with a table of each device's install and update files. It marks the release as a pre-release, which in
-upstream's pipeline also means no `firmware-dist` catalogue branch is published. Running it again for the same
+upstream's pipeline also means no `firmware-dist` catalogue branch is published. After checking the files and the
+downloads table, `gh release edit <tag> --prerelease=false --latest` makes it a normal release. Running it again for the same
 version replaces that release. Upstream's own `build.yml` is disabled in the fork's settings so updating
 `master` does not publish upstream's firmware from here.

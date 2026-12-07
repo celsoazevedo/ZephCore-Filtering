@@ -27,8 +27,8 @@ For the filter, see the [guide](zephcore/filter/docs/FILTER.md), the
   other roles, use [ZephCore's releases](https://github.com/liquidraver/ZephCore/releases) without filtering.
 - Do not use the ZephCore web flasher or the Mesh America configurator: they install ZephCore without the filter.
 - Updates keep your filter settings.
-- Versions read `1.18.3-zephcore-f1`: the ZephCore base, then this fork's revision.
-- ZephCore 1.18.3 has a hidden filter of its own (`idkfa`). Here, `filter` always means this one.
+- Versions read `1.19.0-zephcore-f1`: the ZephCore base, then this fork's revision.
+- Since 1.18.3, ZephCore has a hidden filter of its own (`idkfa`). Here, `filter` always means this one.
 - The filter costs about 13 KB of RAM and 18 KB of flash.
 - To build it, follow ZephCore's [build guide](https://github.com/liquidraver/ZephCore/blob/master/docs/BUILDING.md)
   in this repository.

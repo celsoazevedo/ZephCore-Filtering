@@ -5,7 +5,21 @@ Changes to the packet filter port. ZephCore's own release notes are in `releasen
 Each entry is a firmware version of this fork: the ZephCore version it is based on, then `-f` and this fork's
 revision on that base (see [DESIGN.md](DESIGN.md) §7).
 
-## 1.18.3-zephcore-f1 (unreleased)
+## 1.19.0-zephcore-f1 (unreleased)
+
+| | |
+|---|---|
+| ZephCore base | `1.19.0-zephcore`, `master` at `0076c92` |
+| Reference | jhuebert/MeshCore `repeater-filter` at `602d3f4bc4c0c040597f4aacc155d098bc07299d` |
+
+- Based on ZephCore 1.19.0. No change to the filter; with it switched off at build time, the firmware is
+  identical to upstream's.
+- ZephCore 1.19.0's new read-only login, like a guest login, cannot use `filter`: CLI commands over the mesh
+  stay admin-only.
+- Tests: upgrades from and downgrades to 1.18.3-zephcore-f1, read-only and guest logins, and ZephCore's new
+  TRACE visit limit (CORE#4 in the differential tests).
+
+## 1.18.3-zephcore-f1 (released 2026-12-04)
 
 | | |
 |---|---|

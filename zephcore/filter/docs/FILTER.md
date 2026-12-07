@@ -63,7 +63,7 @@ started on and saved it. Send `filter`, and type `filter off` if you did not mea
 
 **ZephCore's own filter is separate.** ZephCore 1.18.3 adds a hidden filter, unlocked with `idkfa`. Its reply,
 `OK - filter on`, does not switch this filter on. Here every `filter` command reaches this filter, so ZephCore's
-cannot be configured. Rules you gave it on plain ZephCore 1.18.3 stay active; `idkfa off` switches them off.
+cannot be configured. Rules you gave it on plain ZephCore stay active; `idkfa off` switches them off.
 
 ## What it does
 
@@ -713,6 +713,7 @@ Everything above works over the mesh, through the remote administration MeshCore
 that has the repeater as a contact, log in with the admin password, then send `filter ...` commands to the
 repeater as CLI commands. The repeater runs them as if typed on serial and sends the reply back as a text
 message; replies are identical either way. For a repeater out of reach, this is the normal way to manage it.
+Guest and read-only logins cannot run CLI commands, so they cannot use `filter`.
 
 A remote command must fit in one text message. A ZephCore companion cuts a message longer than 160 characters to
 160 before sending it, and the repeater runs what arrives: keep remote commands shorter (`filter ` included) and
@@ -795,7 +796,7 @@ Counters, throttle state, and the advert memory are not saved.
   first boot of a later version copies it to the new name. (ZephCore 1.18.3 uses the old name for its own filter.)
 - **Downgrading** to f1 or f2 shows the configuration as it was at the upgrade. Changes made there are ignored by
   a later upgrade. `idkfa` replaces the old file with ZephCore's, so after it a downgrade starts with an empty
-  filter. Plain ZephCore 1.18.3 ignores this filter's files; coming back finds them as you left them.
+  filter. Plain ZephCore (1.18.3 or later) ignores this filter's files; coming back finds them as you left them.
 
 The format is jhuebert's version 7: a header, one checksummed record per rule, and one record per channel. Older
 versions are not read. The layout is in `FilterCodec.h` and `FilterCodec.cpp`.
