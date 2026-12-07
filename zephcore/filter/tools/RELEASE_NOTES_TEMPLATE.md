@@ -3,7 +3,7 @@ This is [ZephCore <BASE>](https://github.com/liquidraver/ZephCore/releases/tag/<
 > [!WARNING]
 > - This port is 100% developed with AI, with minimal testing on real hardware. Use at your own risk.
 > - Report problems with the filter here, not to ZephCore.
-> - Updating from an earlier ZephCore or filter release, OTA included, should work. Going back to ZephCore may need a clean install (untested).
+> - Updating from an earlier ZephCore or filter release, OTA included, should work. Going back to ZephCore works in our automated tests, but has not been tried on real hardware.
 
 ## What changed since <PREVIOUS-FULL-VERSION>
 
