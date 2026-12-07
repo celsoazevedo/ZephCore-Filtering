@@ -39,6 +39,9 @@ Rules (each names its source):
                 (Identity::isSmallOrder) is not decrypted on ZephCore and reaches the forward hook; the
                 reference decrypts it under the all-zero secret and consumes it. Only when the rx
                 differs, the first dump after it may, and only in what that hook run moved.
+  CORE#4        Probe `core4`: a direct TRACE whose hash list names this node more than four times is
+                not forwarded on ZephCore (Mesh.cpp traceVisitsOk(), after the forward hook); the reference
+                forwards it. Both run the hook: the rx differs in `relay` alone, and no dump differs.
   PARITY#13     A boot with no usable config file (none, or a header that is damaged or of an unknown
                 version) leaves the filter off here and on in the reference. Parity13 predicts each
                 side's on/off state from its own file, and every dump or status line compared must
@@ -459,6 +462,19 @@ def anon_req_small_order(route, ptype, payload, node_key):
     return small_order(payload[1:33])
 
 
+def trace_too_many_visits(route, ptype, pl, payload, node_key):
+    """A direct TRACE that both cores hand to the forward hook and ZephCore then refuses (CORE#4): its next
+    entry is whole and names this node, and its hash list names this node more than four times."""
+    if route not in (2, 3) or ptype != 9 or pl >= 64 or len(payload) < 9:
+        return False
+    k = 1 << (payload[8] & 3)
+    hashes = payload[9:]
+    off = pl * k
+    if off + k > len(hashes) or hashes[off:off + k] != node_key[:k]:
+        return False
+    return sum(hashes[i:i + k] == node_key[:k] for i in range(0, len(hashes) - k + 1, k)) > 4
+
+
 class Comparator:
     def __init__(self):
         self.excused = collections.Counter()   # rule tag -> differences excused
@@ -725,8 +741,9 @@ class Comparator:
     # ---------------------------------------------------------------- probes
 
     def core_rx_differs(self, p, cmd, ref, ours):
-        """True when an rx differs exactly as the mesh core difference of probe p predicts: the hook ran on
-        one side only, for a packet that meets the difference's condition."""
+        """True when an rx differs exactly as the mesh core difference of probe p predicts, for a packet that
+        meets the difference's condition: the hook ran on one side only (CORE#1 to #3), or the core forwards
+        on one side only (CORE#4)."""
         ran = {"ref": rx_fields(ref).get("hook", "-") != "-", "ours": rx_fields(ours).get("hook", "-") != "-"}
         if p == "core1":
             w = parse_rx_wire(cmd)
@@ -746,6 +763,10 @@ class Comparator:
             if cut is None or cut[1] is None:
                 return False
             return cut[1] == self.node_key[:len(cut[1])] and ours == NO_HOOK and ran["ref"]
+        if p == "core4":
+            a, b = rx_fields(ref), rx_fields(ours)
+            return (trace_too_many_visits(route, ptype, pl, payload, self.node_key) and a.get("relay") == "1" and
+                    b.get("relay") == "0" and dict(a, relay="0") == b)
         return anon_req_small_order(route, ptype, payload, self.node_key) and ref == NO_HOOK and ran["ours"]
 
     def feed_probe(self, i, cmd, verb, ref, ours):
@@ -811,7 +832,7 @@ class Comparator:
                     self.excuse(i, "PARITY#10")
                 return True
             return False
-        if p in ("core1", "core2", "core3"):
+        if p in ("core1", "core2", "core3", "core4"):
             tag = "CORE#" + p[4]
             if verb == "rx":
                 self.probe_args["dumps_at_rx"] = self.probe_step["dump"]

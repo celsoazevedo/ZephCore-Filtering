@@ -200,14 +200,15 @@ bash zephcore/filter/tests/device/nativesim/run.sh           # SKIP_BUILD=1 to r
 bash zephcore/filter/tests/device/nativesim/run.sh upgrade   # only the upgrade and downgrade step
 ```
 
-The upgrade step (`nativesim/upgrade.py`) boots one flash image with f1, f2, or upstream 1.18.3, then
-with this firmware, and back. It compares the console's view of the filter (status, every rule in full,
+The upgrade step (`nativesim/upgrade.py`) boots one flash image with f1, f2, 1.18.3-zephcore-f1, or plain
+upstream, then with this firmware, and back. It compares the console's view of the filter (status, every rule in full,
 and every channel) and the saved bytes at each step: the move from `<base>/filter` to `<base>/filter_cfg`,
 the old file left alone, downgrades, upstream's `idkfa` saving over the old name, upstream's own filter
-rules on a board that ran plain 1.18.3, and power cuts during the move (cuts on the wall clock, and under
-gdb at four points inside the atomic write). It needs three more builds: `up-inject` (from the unmodified
-tree below), `old-f1`, and `old-f2`. Those two need a second west workspace at their Zephyr pin, with
-their trees exported from the host:
+rules on a board that ran plain upstream, and power cuts during the move (cuts on the wall clock, and under
+gdb at four points inside the atomic write). It needs four more builds: `up-inject` (from the unmodified
+tree below), `old-f183`, `old-f1`, and `old-f2`. `old-f183` builds in the main workspace from the 1.18.3-f1
+tree (`git archive 2b8d2c4 zephcore`, unpacked and renamed to `/work/ws/zephcore-f183`). The other two need
+a second west workspace at their Zephyr pin, with their trees exported from the host:
 
 ```sh
 git archive ca5b4de zephcore | docker exec -i <container> sh -c 'mkdir -p /work/ws182 && tar x -C /work/ws182'

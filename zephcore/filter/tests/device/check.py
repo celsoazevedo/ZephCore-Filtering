@@ -17,7 +17,8 @@ Groups (--only, comma-separated; default: every group the target supports):
   erase      factory reset (back to the filter off), and an edit followed quickly by `erase`
   damaged    damaged filter files at boot (native only: the flash image is edited offline)
   rx         injected packets through the receive hooks (native build with the lora_inject radio)
-  remote     admin login and `filter` commands as CLI messages over injected packets (same build)
+  remote     admin login and `filter` commands as CLI messages over injected packets (same build); a
+             read-only and a guest login get no reply to them and change nothing
 
 On a serial port the tool refuses to start unless the filter is in a fresh node's state (filter off,
 no rules, only Public, defaults), or --discard-filter-config is given; it switches the filter on for the
@@ -1323,6 +1324,37 @@ def check_remote(ctx):
     got = remote("filter clear")
     res.expect("remote clear", got, b"OK - rules cleared (chans kept)")
     res.expect("cleared on the console", ctx.cmd("filter list").s, "no rules")
+
+    # read-only and guest logins reach no CLI, so no `filter` command
+    res.expect("set ro.password", ctx.cmd("set ro.password rosecret").s, "OK")
+    guest_pw = (ctx.cmd("get guest.password").s or "> ")[2:].encode("latin-1")   # empty: an empty login is a guest
+    taken = {rep_pub[0], pub[0]}
+    for role, pw in (("read-only", b"rosecret"), ("guest", guest_pw)):
+        for i in range(2, 256):
+            k2 = nacl.signing.SigningKey(bytes([i]) * 32)
+            pub2 = bytes(k2.verify_key)
+            if pub2[0] not in taken:
+                break
+        taken.add(pub2[0])
+        sec2 = nb.crypto_scalarmult(nb.crypto_sign_ed25519_sk_to_curve25519(bytes(k2) + pub2),
+                                    nb.crypto_sign_ed25519_pk_to_curve25519(rep_pub))
+        ts[0] += 5
+        mark = ctx.t.out_mark()
+        login = oc.packet(1, 7, bytes([rep_pub[0]]) + pub2 + oc.group_payload(sec2, struct.pack("<I", ts[0]) + pw)[1:])
+        n0 = radio.inject_ok(login)
+        resp = wait_tx(n0, lambda p: p[3][:2] == bytes([pub2[0], rep_pub[0]]))
+        res.check("%s login over the mesh" % role, ctx.t.wait_out("Login success", mark, 3) and resp is not None,
+                  "response %r" % (resp,))
+        before = (ctx.cmd("filter").s, ctx.cmd("filter list").s)
+        for cmd in ("filter on", "filter add type=advert", "filter"):
+            ts[0] += 5
+            body = struct.pack("<I", ts[0]) + bytes([1 << 2]) + cmd.encode("latin-1")
+            n0 = radio.inject_ok(oc.packet(1, 2, bytes([rep_pub[0], pub2[0]]) + oc.group_payload(sec2, body)[1:]))
+            p = wait_tx(n0, lambda p: (p[0] >> 2) & 15 == 2 and p[3][:2] == bytes([pub2[0], rep_pub[0]]), wait=4.0)
+            res.check("%s %r gets no reply" % (role, cmd), p is None, "a reply was sent")
+        res.expect("%s: the filter unchanged on the console" % role, (ctx.cmd("filter").s, ctx.cmd("filter list").s),
+                   before)
+    ctx.cmd("set ro.password")
 
 
 # ---------------------------------------------------------------- main

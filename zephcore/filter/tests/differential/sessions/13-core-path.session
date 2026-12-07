@@ -157,3 +157,15 @@
 ! CORE#2 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > wipe
 < ok
+> cli on
+< ok OK - filter on
+> cli add type=trace action=forward
+< ok OK - rule 0 added
+# CORE#4: a direct TRACE naming this node (ee) five times. Both cores run the hook and count the rule;
+# ZephCore then does not forward it, the reference does.
+#! core4 len=2
+> rx hex=2600000000000000000000eeeeeeeeee snr=0 region=none air=10 stock=1
+< ok relay=1 hook=1 check=forward content=- cand=- dec=-
+! CORE#4 ok relay=0 hook=1 check=forward content=- cand=- dec=-
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=10 rules=1 chans=1 rule=0 en=1 act=forward type=0200 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=1 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11

@@ -4,11 +4,11 @@
 <base>/filter (versions f1 and f2) to <base>/filter_cfg, and upstream's FwdFilter, which now writes
 <base>/filter, never touches them.
 
-    upgrade.py --new EXE --f1 EXE --f2 EXE --upstream EXE --lfsimg TOOL [--workdir DIR] [--log FILE]
-               [--json FILE] [--only NAME ...]
+    upgrade.py --new EXE --f1 EXE --f2 EXE --f183 EXE --upstream EXE --lfsimg TOOL [--workdir DIR]
+               [--log FILE] [--json FILE] [--only NAME ...]
 
 Every EXE is a native_sim repeater with the lora_inject radio (build.sh rep-inject, old-f1, old-f2,
-up-inject). One flash image goes from one firmware to the next, as when a board is flashed. Each step
+old-f183, up-inject); --f183 is 1.18.3-zephcore-f1, the first version with filter_cfg. One flash image goes from one firmware to the next, as when a board is flashed. Each step
 compares the console's view of the filter (status, every rule in full, every channel) and the saved bytes,
 read from the image with lfsimg while the firmware is stopped.
 """
@@ -257,7 +257,7 @@ def scenario_f1(args, log, res):
 
 
 def scenario_upstream(args, log, res):
-	"""Plain upstream 1.18.3 with its FwdFilter used, then this firmware."""
+	"""Plain upstream with its FwdFilter used, then this firmware."""
 	res.group = "upstream"
 	b = Bench(args, log, res, "upstream")
 	b.boot("upstream")
@@ -538,7 +538,7 @@ def scenario_downgrade_after_idkfa(args, log, res):
 
 
 def scenario_new_to_upstream(args, log, res):
-	"""The new firmware with settings, then plain upstream 1.18.3: what its FwdFilter loader makes of our files."""
+	"""The new firmware with settings, then plain upstream: what its FwdFilter loader makes of our files."""
 	for start in ("new", "f2"):
 		res.group = "to-upstream-%s" % start
 		b = Bench(args, log, res, "to-upstream-%s" % start)
@@ -572,6 +572,59 @@ def scenario_new_to_upstream(args, log, res):
 		b.stop()
 
 
+def scenario_f183(args, log, res):
+	"""1.18.3-zephcore-f1, which already keeps filter_cfg, to the new firmware and back."""
+	res.group = "f183"
+	b = Bench(args, log, res, "f183")
+	b.boot("f183")
+	b.configure(True)
+	before = b.snapshot()
+	b.stop()
+	cfg = b.file(CFG)
+	res.check("1.18.3-f1 saved filter_cfg only", cfg is not None and b.file(OLD) is None,
+		  "cfg %s, old %s" % (hexs(cfg)[:16], hexs(b.file(OLD))[:16]))
+
+	b.boot("new")
+	res.check("no move on the new firmware", not b.log_has("Moved filter config"))
+	same_view(res, "same status, rules and channels after the upgrade", b.snapshot(), before)
+	b.stop()
+	res.expect("filter_cfg unchanged", hexs(b.file(CFG)), hexs(cfg))
+
+	b.boot("f183")
+	same_view(res, "downgrade to 1.18.3-f1: the same settings", b.snapshot(), before)
+	b.stop()
+	res.expect("downgrade wrote nothing", hexs(b.file(CFG)), hexs(cfg))
+
+	# both read and write the same file: an edit on either is seen by the other
+	b.boot("new")
+	mark = b.t.out_mark()
+	res.expect("edit on the new firmware", b.cmd("filter ratelimit advert 2"), "OK - advert ratelimit 2h")
+	res.check("edit saved", b.wait_saved(mark))
+	edited = b.snapshot()
+	b.stop()
+	b.boot("f183")
+	same_view(res, "1.18.3-f1 sees the edit", b.snapshot(), edited)
+	b.stop()
+
+	# a node that moved from f2 under 1.18.3-f1 (both files), then the new firmware
+	res.group = "f2-f183"
+	m = Bench(args, log, res, "f2-f183")
+	m.boot("f2")
+	m.configure(True)
+	before = m.snapshot()
+	m.stop()
+	old_bytes = m.file(OLD)
+	m.boot("f183")
+	res.check("1.18.3-f1 moves the f2 file", m.log_has("Moved filter config"))
+	m.stop()
+	res.expect("filter_cfg holds the f2 bytes", hexs(m.file(CFG)), hexs(old_bytes))
+	m.boot("new")
+	res.check("no second move on the new firmware", not m.log_has("Moved filter config"))
+	same_view(res, "f2 settings intact on the new firmware", m.snapshot(), before)
+	m.stop()
+	res.expect("both files unchanged", (hexs(m.file(CFG)), hexs(m.file(OLD))), (hexs(old_bytes), hexs(old_bytes)))
+
+
 SCENARIOS = {
 	"f2-on": lambda a, l, r: scenario_f2(a, l, r, True),
 	"f2-off": lambda a, l, r: scenario_f2(a, l, r, False),
@@ -581,12 +634,13 @@ SCENARIOS = {
 	"power-cut": scenario_power_cut,
 	"idkfa-f2": scenario_downgrade_after_idkfa,
 	"to-upstream": scenario_new_to_upstream,
+	"f183": scenario_f183,
 }
 
 
 def main():
 	ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-	for name in ("new", "f1", "f2", "upstream"):
+	for name in ("new", "f1", "f2", "f183", "upstream"):
 		ap.add_argument("--" + name, required=True, help="native_sim repeater with lora_inject")
 	ap.add_argument("--lfsimg", required=True)
 	ap.add_argument("--workdir", default="/tmp/filter-upgrade")

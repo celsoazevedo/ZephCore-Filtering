@@ -15,6 +15,7 @@
 #   room-up, comp-up  the same roles from an unmodified zephcore/ in $PRISTINE (skipped when absent)
 #   up-inject      rep-inject from the unmodified tree: upstream's repeater, for upgrade.py
 #   old-f1, old-f2 rep-inject of versions f1 and f2, for upgrade.py, built in $OLD_WS (skipped when absent)
+#   old-f183       rep-inject of 1.18.3-zephcore-f1 from $F183_TREE, for upgrade.py (skipped when absent)
 #
 # Environment: WS (west workspace, default /work/ws), OUT (default /work/build/filter-device),
 # PRISTINE (an unmodified zephcore/ app directory beside $WS/zephyr, default $WS/zephcore-up; from the
@@ -29,6 +30,7 @@ PRISTINE=${PRISTINE:-$WS/zephcore-up}
 OLD_WS=${OLD_WS:-/work/ws182}
 F1_TREE=${F1_TREE:-$OLD_WS/zephcore-f1}
 F2_TREE=${F2_TREE:-$OLD_WS/zephcore}
+F183_TREE=${F183_TREE:-$WS/zephcore-f183}
 HERE=$(cd "$(dirname "$0")" && pwd)
 BOARD=native_sim/native/64
 FEMTO=boards/linux_native/femtofox.conf
@@ -38,7 +40,7 @@ cd "$WS" || exit 1
 
 variants=("$@")
 [ ${#variants[@]} -eq 0 ] && variants=(tools rep rep-inject rep-inject-small rep-inject-log rep-nofilter room comp \
-	room-up comp-up up-inject old-f1 old-f2)
+	room-up comp-up up-inject old-f1 old-f2 old-f183)
 
 wb() {
 	local name=$1 app=$2
@@ -110,6 +112,13 @@ for v in "${variants[@]}"; do
 		(cd "$OLD_WS" && wb $v "$tree" -DEXTRA_CONF_FILE="$tree/filter/tests/device/nativesim/inject.conf;$REP" \
 			-DZEPHYR_EXTRA_MODULES="$tree/filter/tests/device/nativesim/lora_inject") || rc=1
 		;;
+	old-f183)
+		if [ ! -f "$F183_TREE/CMakeLists.txt" ]; then
+			echo "=== $v skipped: no tree in $F183_TREE"
+			continue
+		fi
+		wb $v "$F183_TREE" -DEXTRA_CONF_FILE="$F183_TREE/filter/tests/device/nativesim/inject.conf;$REP" \
+			-DZEPHYR_EXTRA_MODULES="$F183_TREE/filter/tests/device/nativesim/lora_inject" || rc=1 ;;
 	*) echo "unknown variant $v"; rc=2 ;;
 	esac
 done

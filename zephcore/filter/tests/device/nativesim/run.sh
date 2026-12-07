@@ -21,7 +21,7 @@ mkdir -p "$RES"
 MODE=${1:-all}
 case $MODE in
 all) variants=() ;;
-upgrade) variants=(tools rep-inject up-inject old-f1 old-f2) ;;
+upgrade) variants=(tools rep-inject up-inject old-f1 old-f2 old-f183) ;;
 *) echo "usage: run.sh [upgrade]"; exit 2 ;;
 esac
 if [ "${SKIP_BUILD:-0}" != 1 ]; then
@@ -51,23 +51,24 @@ skip() {
 	summary+=("SKIP $1: $2")
 }
 
-# upgrade.py: f1, f2 and upstream 1.18.3 images, then this one, on the same flash image
+# upgrade.py: f1, f2, 1.18.3-f1 and plain upstream images, then this one, on the same flash image
 upgrade_step() {
 	local missing=""
-	for v in rep-inject up-inject old-f1 old-f2; do
+	for v in rep-inject up-inject old-f1 old-f2 old-f183; do
 		[ -x "$OUT/$v/$EXE" ] || missing="$missing $v"
 	done
 	if [ -n "$missing" ]; then
-		skip upgrade "no build of$missing (build.sh needs \$PRISTINE for up-inject and \$OLD_WS for old-f1, old-f2)"
+		skip upgrade "no build of$missing (build.sh needs \$PRISTINE for up-inject, \$OLD_WS for old-f1 and \
+old-f2, and \$F183_TREE for old-f183)"
 		return
 	fi
 	step upgrade python3 "$HERE/upgrade.py" --new "$OUT/rep-inject/$EXE" --upstream "$OUT/up-inject/$EXE" \
-		--f1 "$OUT/old-f1/$EXE" --f2 "$OUT/old-f2/$EXE" --lfsimg "$OUT/lfsimg" --workdir "$RES/work-upgrade" \
-		--log "$RES/upgrade.log" --json "$RES/upgrade.json"
+		--f1 "$OUT/old-f1/$EXE" --f2 "$OUT/old-f2/$EXE" --f183 "$OUT/old-f183/$EXE" --lfsimg "$OUT/lfsimg" \
+		--workdir "$RES/work-upgrade" --log "$RES/upgrade.log" --json "$RES/upgrade.json"
 }
 
-# The stock native build has no radio in a container without SPI and GPIO devices. Upstream 1.18.3's native
-# SX126x driver then segfaults at the first transmit, about 10 s after boot (the deferred advert), so the
+# The stock native build has no radio in a container without SPI and GPIO devices. Upstream's native SX126x
+# driver (since 1.18.3) then segfaults at the first transmit, about 10 s after boot (the deferred advert), so the
 # console checks cannot run on it. Recognised from its boot log.
 stock_has_radio() {
 	local d
@@ -99,8 +100,8 @@ if stock_has_radio; then
 		--workdir "$RES/work-stock" --only dispatch,replies,persist,capacity,erase,damaged \
 		--log "$RES/stock-console.log" --json "$RES/stock-console.json"
 else
-	skip stock-console "the stock build has no radio device here (LoRa device not ready), and upstream \
-1.18.3's native SX126x driver then segfaults at its first transmit (sx126x_ensure_ready -> \
+	skip stock-console "the stock build has no radio device here (LoRa device not ready), and upstream's \
+native SX126x driver (since 1.18.3) then segfaults at its first transmit (sx126x_ensure_ready -> \
 gpio_native_linux.c:283, k_sem_give on a GPIO device whose chip never opened); not a filter fault, \
 the same with the filter off. The console checks run on rep-inject above."
 fi

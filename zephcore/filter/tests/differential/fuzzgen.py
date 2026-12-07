@@ -540,7 +540,7 @@ class Gen:
 
     def gen_probe(self):
         g = self.rng
-        kinds = ["parity4", "parity4", "parity3", "parity9", "parity10", "core1", "core2", "core3", "parity6load",
+        kinds = ["parity4", "parity4", "parity3", "parity9", "parity10", "core1", "core2", "core3", "core4", "parity6load",
                  "parity13"]
         if self.max_rules < 32 or self.max_chans < 32:
             kinds += ["parity7", "parity7"]
@@ -676,6 +676,29 @@ class Gen:
                       "rx hex=%s snr=%d region=%s air=%d stock=%d" % (wire.hex(), g.randint(-128, 127),
                                                                       g.choice(["*", "*", "none"]),
                                                                       g.randint(0, 500), g.randint(0, 1)),
+                      "dump", "wipe", self.onoff())
+        elif k == "core4":
+            # a direct TRACE naming this node as its next hop and more than four times in its hash list
+            s = g.randrange(4)
+            width = 1 << s
+            key = self.m.self_key[:width]
+            m = g.randint(5, min(12, 175 // width))
+            entries = [key] * m
+            for i in g.sample(range(m), g.randint(0, m - 5)):
+                entries[i] = bytes(g.randrange(256) for _ in range(width))
+            hops = g.choice([i for i in range(min(m, 64)) if entries[i] == key])
+            payload = (bytes(g.randrange(256) for _ in range(8)) + bytes([s | (g.randrange(64) << 2)]) +
+                       b"".join(entries))
+            wire = packet(g.choice([R_DIRECT, R_TDIRECT]), T_TRACE, payload,
+                          path=bytes(g.randrange(256) for _ in range(hops)),
+                          codes=(g.randrange(65536), g.randrange(65536)))
+            self.m.boot()
+            self.m.channels = {"Public": PUBLIC_PSK}
+            self.m.nrules = 0
+            self.emit("#! core4 len=4", self.cli(self.pick(["add type=trace action=forward", "add route=flood",
+                                                            "add type=trace", "add hops=[0,*] action=forward"])),
+                      "rx hex=%s snr=%d region=none air=%d stock=%d" % (wire.hex(), g.randint(-128, 127),
+                                                                        g.randint(0, 500), 1 if g.random() < 0.8 else 0),
                       "dump", "wipe", self.onoff())
         else:
             path_len = g.choice([0, 1, 2, 5, 0x41, 0x82, 63])
@@ -1293,18 +1316,22 @@ class Gen:
                     region = esc(self.pick(full), space=True)
         air = self.pick([0, 0, 1, 50, 120, 250, 1000, 2500, g.randint(0, 5000), (1 << 32) - 1, g.randrange(1 << 32)])
         stock = 1 if g.random() < 0.85 else 0
-        wire = self.core2_cut(wire, snr)
+        wire = self.core_cut(wire, snr)
         self.emit("rx hex=%s snr=%d region=%s air=%d stock=%d" % (wire.hex(), snr, region, air, stock))
 
-    def core2_cut(self, wire, snr):
-        """Outside the core2 probe: a direct TRACE whose next hash entry runs past the payload is cut back to
-        the end of its path when the reference would take that entry as this node's (CORE#2), or would read
-        it past the packet slot."""
+    def core_cut(self, wire, snr):
+        """Outside the core2 and core4 probes, a direct TRACE is cut back to the end of its path when its next
+        hash entry runs past the payload and the reference would take that entry as this node's, or would read
+        it past the packet slot (CORE#2), or when its hash list names this node more than four times (CORE#4)."""
         pkt = fuzzcmp.parse_wire(wire)
-        cut = fuzzcmp.trace_entry_cut(*pkt, snr) if pkt is not None else None
-        if cut is None or (cut[1] is not None and cut[1] != self.m.self_key[:len(cut[1])]):
+        if pkt is None:
             return wire
-        return wire[:len(wire) - len(pkt[3]) + 9 + cut[0]]
+        cut = fuzzcmp.trace_entry_cut(*pkt, snr)
+        if cut is not None and (cut[1] is None or cut[1] == self.m.self_key[:len(cut[1])]):
+            return wire[:len(wire) - len(pkt[3]) + 9 + cut[0]]
+        if fuzzcmp.trace_too_many_visits(*pkt, self.m.self_key):
+            return wire[:len(wire) - len(pkt[3]) + 9 + pkt[2] * (1 << (pkt[3][8] & 3))]
+        return wire
 
 
 def generate(seed, length=None, capacity=DEFAULT_CAPACITY):
