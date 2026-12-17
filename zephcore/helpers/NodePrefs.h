@@ -19,6 +19,7 @@
 
 /* TZ_OFFSET_MIN / TZ_OFFSET_MAX and the quarter-hour helpers for tz_offset. */
 #include "tz_offset.h"
+#include <adapters/sensors/radiacode_proto.h>
 
 /* ── Accepted radio parameter ranges ──
  * One definition for everything that accepts or validates a radio preset
@@ -38,7 +39,7 @@
 
 /* The narrowest bandwidth each radio family has, as its whole-kHz name. */
 #if defined(CONFIG_ZEPHCORE_RADIO_SX127X)
-	#define ZC_RADIO_BW_FLOOR_KHZ 62U   /* loramac-node backend: 62.5, 125, 250, 500 */
+	#define ZC_RADIO_BW_FLOOR_KHZ 62U   /* SX127x: 62.5, 125, 250, 500 */
 #elif defined(CONFIG_ZEPHCORE_RADIO_LR2021)
 	#define ZC_RADIO_BW_FLOOR_KHZ 31U   /* LR20xx: 31.25 kHz and up */
 #elif defined(CONFIG_ZEPHCORE_RADIO_LR1110)
@@ -212,6 +213,16 @@ struct NodePrefs {
 	/* `twin.guard` (repeater): 1 = do not forward a damaged copy of a flood
 	 * already forwarded (helpers/TwinGuard.h). Default 1. */
 	uint8_t twin_guard;
+
+	/* `filter on|off` (repeater): 1 = refuse flood requests of dead pairs
+	 * (helpers/FwdFilter.h). The table is kept either way. Default 1. */
+	uint8_t fwd_filter;
+
+	/* `set rad` / `set rad duty` (servers with CONFIG_ZEPHCORE_RADIACODE):
+	 * Radiacode reads on/off (default off) and their period in seconds,
+	 * 0 = on request only (rc_clamp_duty). */
+	uint8_t rad_on;
+	uint32_t rad_duty;
 
 	/* ---- Companion-only fields ---- */
 	uint8_t manual_add_contacts;
@@ -404,6 +415,8 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	 * remove the only ways left to fix the node. */
 	p->ble_disabled        = saneBool<uint8_t>(p->ble_disabled, 0);
 	p->twin_guard          = saneBool<uint8_t>(p->twin_guard, 1);
+	p->fwd_filter          = saneBool<uint8_t>(p->fwd_filter, 1);
+	p->rad_on              = saneBool<uint8_t>(p->rad_on, 0);
 
 	/* Permission and privacy enums: out of range means deny/withhold. */
 	if (p->telemetry_mode_base > TELEM_MODE_ALLOW_ALL) p->telemetry_mode_base = TELEM_MODE_DENY;
@@ -439,6 +452,7 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	if (p->ble_pin > 999999) p->ble_pin = 0;
 	/* 0 is always-on, so a corrupt value clamps to the week, not to 0. */
 	p->gps_interval = clampGpsInterval(p->gps_interval);
+	p->rad_duty = rc_clamp_duty(p->rad_duty);
 	if (p->gps_standby_max > GPS_INTERVAL_MAX_SEC) p->gps_standby_max = GPS_INTERVAL_MAX_SEC;
 	/* 0 = board/Kconfig default on both, else the range the UI offers. */
 	if (p->display_brightness != 0) p->display_brightness = clampPref<uint8_t>(p->display_brightness, 10, 100);
@@ -521,6 +535,9 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->cad_busycap = 15;          // back off detPeak once >15% of quiet-moment probes trip on faint signals
 	prefs->cad_ceiling = CAD_CEILING_DEFAULT_S;  // send without CAD after 15 s of LBT refusals
 	prefs->twin_guard = 1;            // Default ON — damaged copies of forwarded floods are not re-flooded
+	prefs->fwd_filter = 1;            // Default ON — dead request pairs are backed off
+	prefs->rad_on = 0;                // Default OFF — no Radiacode reads until `set rad on`
+	prefs->rad_duty = RC_DUTY_DEFAULT_S;
 	prefs->wake_on_msg = 1;           // Default ON — wake display when message arrives
 	prefs->display_rotate = 0;        // Default OFF — panel in the stock case orientation
 	prefs->input_rotate = 0;          // Default OFF — joystick axes as the board wires them
