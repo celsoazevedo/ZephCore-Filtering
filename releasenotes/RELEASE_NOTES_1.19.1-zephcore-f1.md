@@ -2,7 +2,6 @@
 > - The command is now `jfilter`, not `filter`.
 > - `filter` now controls ZephCore's own filter, which is on by default.
 > - `filter on` and `filter off` reply exactly as ours did, so an old `filter off` looks as if it worked, but it switched ZephCore's filter off, not this one.
-> - Update your scripts and notes.
 > - This filter still runs first, before ZephCore's.
 > - Going back to any earlier release of this fork starts without your filter settings.
 
