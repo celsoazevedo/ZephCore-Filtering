@@ -34,5 +34,7 @@
 "3a20"
 "fs put /lfs/repeater/filter "
 "fs put /lfs/repeater/filter_cfg "
+"fs put /lfs/repeater/jfilter "
 "fs rm /lfs/repeater/filter"
+"fs rm /lfs/repeater/filter_cfg"
 "fs ls"

@@ -128,15 +128,17 @@ Helpers in `support/`:
     it from the packet;
   - the stock forwarding checks are one boolean, before the region check: `disable_fwd`, the flood
     hop limits, loop detection, and the refusals upstream's repeater adds after the region check
-    (its `FwdFilter` lists and request limit, the twin guard, and `roleAllowsForward`). Each only refuses,
-    so their order relative to the region check changes nothing the filter sees; the upstream
-    receive-time hook `filterRecvFloodPacket` (twin bookkeeping, `FwdFilter` lists) is not mirrored;
-  - what `handleCommand` does itself (blank lines, leading spaces, the remote `xx|` header, and the
-    routing of `region load`) is not mirrored;
+    (the twin guard, `roleAllowsForward`, and its own dead-pair filter, `FwdFilter::onRequest`). Each only
+    refuses, so their order relative to the region check changes nothing the filter sees; the upstream
+    receive-time hooks (`filterRecvFloodPacket`, twin bookkeeping, and `FwdFilter::noteReply`) are not
+    mirrored;
+  - what `handleCommand` does itself (blank lines, leading spaces, the remote `xx|` header, the
+    routing of `region load`, and passing `filter` on to upstream's `FwdFilter`) is not mirrored;
   - the reply buffer sizes are literals copied from the firmware;
   - that `loop()` and `msUntilNextMaintenance()` call the save hooks is not exercised;
-  - the file store is in memory: `filter_cfg` and the old `filter` of f1 and f2, each with fault
-    switches for the fs calls the firmware makes (open, read, and atomic write).
+  - the file store is in memory: `jfilter`, `filter_cfg` of 1.18.3-f1 to 1.19.0-f1, and the old `filter` of
+    f1 and f2, each with fault switches for the fs calls the firmware makes (stat, open, read, atomic write,
+    and unlink); its unlink aborts on any name but `filter_cfg`.
 - That the repeater asks the radio for no airtime estimate while the filter is off (`RepeaterFilter.cpp`
   passes 0, and so does `filter_mesh.h`) is not observable: `checkPacket` and `checkContent` return
   before they use the value, so a test passing the real estimate instead gets the same results.

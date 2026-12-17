@@ -96,7 +96,8 @@ restart it at 0, as a power cycle restarts the uptime.
 Any other verb, a wrong field count, a bad number, or a bad escape is `err`.
 
 **`cli`.** The argument is the escaped text the operator types after the word `filter` on the repeater
-console; `cli` alone is the bare `filter` command. The driver decodes it, refuses it if it contains a NUL byte,
+console; `cli` alone is the bare `filter` command. ZephCore's port answers `jfilter` instead; its driver
+translates the word both ways (`../differential/README.md`). The driver decodes it, refuses it if it contains a NUL byte,
 skips leading spaces (as `MyMesh::handleCommand` does after the word), and passes the rest to the CLI
 (`filterCLI`). There is no length limit in the protocol; the reference refuses commands of 185 bytes or more
 itself. The reply is the C string the CLI wrote, escaped; the reply buffer (at least 160 bytes) is zeroed first.

@@ -5,7 +5,7 @@ repeater firmware as a native_sim process (`../`, `../../README.md`). Killing th
 flash is a file mapped by the flash simulator, so every write made before the kill is in the file and nothing
 after it.
 
-**The invariant**, checked after every cut: `<base>/filter_cfg` holds exactly the bytes last saved before the
+**The invariant**, checked after every cut: `<base>/jfilter` holds exactly the bytes last saved before the
 edits or exactly the bytes of the state after them (filter_native, built from the same filter code, computes
 both), the next boot shows that state in full (status, every rule, and every channel), the volume mounts, and
 identity and prefs are still there. Which of the two it was is recorded. Anything else is a violation.
@@ -33,8 +33,8 @@ changes every random choice. `SKIP_BUILD=1` reuses the builds. Results: `$OUT/re
 | small | rep-small | the same at 8/8/32 |
 | slow | rep-slow | the same with the flash simulator's timing on (an erase takes 40 ms, a write 0.3 ms), so a save lasts about 120 ms and timed cuts land inside it |
 | cycles | rep-cycles | the same with littlefs `block-cycles = 2`, so metadata pairs relocate every few dozen saves |
-| others | rep | filter edits mixed with `setperm` (the ACL write falls due with the filter save), `set name`, and `idkfa` (upstream's FwdFilter, saving to the filter's old file name) typed just before the save; the node name is checked as well |
-| migrate | rep, rep-slow | the boot that moves `<base>/filter` to `filter_cfg`: the old file must stay as it was, `filter_cfg` be absent or a copy, and the next boot finish the move |
+| others | rep | filter edits mixed with `setperm` (the ACL write falls due with the filter save), `set name`, and ZephCore's own `filter clear`, `filter off`, or `filter on` (its table, at the filter's old file name, or the prefs) typed just before the save; the node name is checked as well |
+| migrate | rep, rep-slow | the boot that moves `<base>/filter` (f2) or `<base>/filter_cfg` (1.18.3-f1 to 1.19.0-f1) to `jfilter`: `jfilter` must be absent with the source as it was, or a copy; `filter_cfg` is deleted only after that, and the old file is left for ZephCore's own filter, which writes its table over it; the next boot finishes the move |
 | erase | rep, rep-slow | `erase` with and without unsaved edits: afterwards the settings are the old ones or a fresh filter, never the unsaved edits |
 | precise | rep, rep-small, rep-cycles | one save recorded under gdb (`gdbcut.py`); the firmware is then cut at every flash write and erase of it in turn, and images with each op torn are built from the record and booted. Targets: a save near capacity, the first save that compacts the metadata pair, the first that relocates it, the migration, and `erase` |
 | precise-aged | rep, rep-cycles | the same for a save and for `erase`, on the images the save and cycles steps left after hundreds of saves (`--base`) |
@@ -66,7 +66,7 @@ cached in RAM by a real flash part or controller does not exist here either.
 Each is kept under `<workdir>/violations/<worker>-<cycle>/`: `pre.bin` (the flash image before the cycle),
 `post.bin` (after the cut), `cycle.log` (every byte on the console and every firmware log line), and
 `info.json` (seed, commands, and the moment of the cut). `lfsimg post.bin ls` and `lfsimg post.bin get
-/repeater/filter_cfg` read it; booting the firmware with `--flash=post.bin` shows what a user would see.
+/repeater/jfilter` read it; booting the firmware with `--flash=post.bin` shows what a user would see.
 To run the same commands and cut again from `pre.bin`:
 
 ```sh

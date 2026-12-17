@@ -4,7 +4,7 @@ The other filter tests run one node. These run seven: four real repeater firmwar
 firmwares as native_sim Linux processes, joined by a simulated air, plus one Python node that sends
 crafted packets. Each scenario checks that a rule on one repeater stops the packets the guide
 ([../../docs/FILTER.md](../../docs/FILTER.md)) says it stops, and nothing else: by what arrives at the far
-side, and by that repeater's own `filter get` counters.
+side, and by that repeater's own `jfilter get` counters.
 
 ## Running
 
@@ -90,9 +90,9 @@ Before each scenario every repeater's filter is reset to the fresh state (off, n
 | s1 | `type=advert`, `route=direct`, `hops=[1,*]` drop rules on R2, one at a time | That traffic stops at R2 (R3 and CB never hear it), the rest flows; hits equal the matching packets R2 judged |
 | s2 | `chan=#alpha`, `chan=#beta text=^SPAM`, `sender=^Carol$`; R2 stores Public, #alpha, #beta, not #gamma | Only those messages stop; #gamma is never affected, even when its text or sender matches; hits per rule exact |
 | s3 | `action=forward` rules; a forward rule previewing the drop below it, then removed | Nothing stops while forward rules match; they count; `air:0s`; the drop takes over when the preview goes |
-| s4 | `filter ratelimit advert 1`, a forward rule for adverts; 3 adverts from CA, 2 from R1; then `set repeat off` and on | The first advert of each origin passes, the rest stop; `limiter 3`, `cache 2`; the forward rule does not exempt; `filter ratelimit clear` lets the next one through; an advert refused by `set repeat off` does not use up the window |
+| s4 | `jfilter ratelimit advert 1`, a forward rule for adverts; 3 adverts from CA, 2 from R1; then `set repeat off` and on | The first advert of each origin passes, the rest stop; `limiter 3`, `cache 2`; the forward rule does not exempt; `jfilter ratelimit clear` lets the next one through; an advert refused by `set repeat off` does not use up the window |
 | s5 | `route=flood path=^<R4's first 3 bytes>` on R2; X behind R4 | X's floods stop at R2, CA's (first relay R1) flow; the 3-byte entry is compared over the 2-byte IDs on air |
-| s6 | A rule added while off, then `filter on`, `filter off`, `filter on` | Off: flows and counts nothing; on: stops; off: flows again, count unchanged |
+| s6 | A rule added while off, then `jfilter on`, `jfilter off`, `jfilter on` | Off: flows and counts nothing; on: stops; off: flows again, count unchanged |
 | s7 | CA logs in to R2 over the mesh and edits its rules; a drop rule for the admin's own types, then a catch-all, on R2; CA manages R3 through that catch-all, without and with the guide's forward rule on top | Remote edits apply and stop the traffic; R2's own filter never blocks logging in to R2 or its replies; the catch-all silences R3's admin until the forward rule is moved to the top; both rules' hits equal the packets R2 judged |
 | s8 | `chan=#alpha` on R2 with the bypass R1-R4-R3 up | R2 still drops it, but it reaches CB via R4 |
 | s9 | 25% loss on every link and collisions, `chan=#alpha` on R2 | No #alpha message ever passes R2; R2's hits equal the #alpha packets it actually received |

@@ -7,17 +7,20 @@
 
 Groups (--only, comma-separated; default: every group the target supports):
 
-  dispatch   `filter` recognised exactly as RepeaterMesh::handleCommand says; other commands still work
+  dispatch   `jfilter` recognised exactly as RepeaterMesh::handleCommand says, `filter` left to ZephCore's
+             own filter; other commands still work
   replies    recorded reference sessions (tests/differential/sessions) replayed on the console, byte
-             for byte; prefixes that depend only on `filter` and `region` commands
+             for byte; prefixes that depend only on `jfilter` and `region` commands
   generated  cli-only sequences from the fuzzer's generator, expected replies from filter_native
   persist    save delay and power-cut boundary, one write per burst, `reboot` after an edit, first
-             boot (the filter off), `filter on` kept across a restart, saved bytes against filter_native
+             boot (the filter off), `jfilter on` kept across a restart, saved bytes against filter_native
   capacity   32 rules and 32 channels at maximum length, saved and reloaded
   erase      factory reset (back to the filter off), and an edit followed quickly by `erase`
   damaged    damaged filter files at boot (native only: the flash image is edited offline)
   rx         injected packets through the receive hooks (native build with the lora_inject radio)
-  remote     admin login and `filter` commands as CLI messages over injected packets (same build); a
+  coexist    ZephCore's own filter (`filter`) beside this one: separate switches, and the order of the two
+             in the forward path (same build)
+  remote     admin login and `jfilter` commands as CLI messages over injected packets (same build); a
              read-only and a guest login get no reply to them and change nothing
 
 On a serial port the tool refuses to start unless the filter is in a fresh node's state (filter off,
@@ -42,6 +45,9 @@ from devlib import (CheckError, LinkClosed, FilterNative, PUBLIC_PSK_HEX, SAVE_D
                     fresh_diff, is_fresh, parse_status, reset_fresh, session_prefix)
 
 FRESH_STATUS = "off; rules 0/{r}; chans 1/{c}; ratelimit advert 0h; cache 0/{n}; limiter 0; aborted 0"
+# ZephCore's own filter (helpers/FwdFilter.cpp), which answers `filter`
+UP_STATUS_RE = re.compile(r"> (on|off), pairs \d+/\d+, dead \d+, refused req:\d+ anon:\d+, probes \d+, timed out \d+")
+UP_USAGE = "Err - filter [on|off|status|dead|top|clear]"
 
 
 class Results:
@@ -133,10 +139,11 @@ def preflight(ctx):
     con = ctx.con
     ver = ctx.cmd("ver").s
     res.info("firmware", ver or "(no reply)")
-    st = ctx.cmd("filter")
+    st = ctx.cmd("jfilter")
     p = parse_status(st.s)
     if p is None:
-        res.check("filter command present", False, "`filter` answered %r" % st.s)
+        res.check("jfilter command present", False, "`jfilter` answered %r (images before 1.19.1-zephcore-f1 "
+                  "use `filter`)" % st.s)
         return False
     ctx.caps = (p["max_rules"], p["max_chans"], p["max_cache"])
     res.info("capacity", "rules %d, channels %d, advert origins %d" % ctx.caps)
@@ -235,30 +242,43 @@ def check_dispatch(ctx):
     status = FRESH_STATUS.format(r=r, c=c, n=n)
     usage = ("Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats")
     cases = [
-        ("filter", status, "the filter's status line"),
-        ("filter   ", status, "trailing spaces: args empty"),
-        (" filter", status, "leading space stripped by handleCommand"),
-        ("   filter list", "no rules", "leading spaces"),
-        ("filterx", "Unknown command", "not the filter command: the stock CLI"),
-        ("filters list", "Unknown command", "not the filter command"),
-        ("FILTER", "Unknown command", "commands are case-sensitive"),
-        ("Filter list", "Unknown command", "commands are case-sensitive"),
-        ("filter\tlist", "Unknown command", "a tab is not the separator"),
-        ("filter bogus", usage, "the filter's usage line"),
-        ("filter ON", usage, "sub-commands are case-sensitive"),
-        ("ab|filter", "ab|" + status, "remote 'xx|' header reflected, rest dispatched"),
-        ("ab|filter list", "ab|no rules", "remote header"),
-        ("ab|filterx", "ab|Unknown command", "remote header, then the stock CLI"),
+        ("jfilter", status, "the filter's status line"),
+        ("jfilter   ", status, "trailing spaces: args empty"),
+        (" jfilter", status, "leading space stripped by handleCommand"),
+        ("   jfilter list", "no rules", "leading spaces"),
+        ("jfilterx", "Unknown command", "not the filter command: the stock CLI"),
+        ("jfilters list", "Unknown command", "not the filter command"),
+        ("JFILTER", "Unknown command", "commands are case-sensitive"),
+        ("Jfilter list", "Unknown command", "commands are case-sensitive"),
+        ("jfilter\tlist", "Unknown command", "a tab is not the separator"),
+        ("jfilter bogus", usage, "the filter's usage line"),
+        ("jfilter ON", usage, "sub-commands are case-sensitive"),
+        ("jfilter chan add", "Err - usage: jfilter chan add <name> [<psk-hex>]", "a usage reply names jfilter"),
+        ("ab|jfilter", "ab|" + status, "remote 'xx|' header reflected, rest dispatched"),
+        ("ab|jfilter list", "ab|no rules", "remote header"),
+        ("ab|jfilterx", "ab|Unknown command", "remote header, then the stock CLI"),
+        # the reference's word reaches ZephCore's own filter
+        ("filter list", UP_USAGE, "`filter` is ZephCore's filter"),
+        ("filter add type=advert", UP_USAGE, "ZephCore's filter"),
+        ("filter chan list", UP_USAGE, "ZephCore's filter"),
+        ("filter stats", UP_USAGE, "ZephCore's filter"),
+        ("filterx", "Unknown command", "neither filter: the stock CLI"),
+        ("filter\tlist", "Unknown command", "neither filter: a tab is not the separator"),
     ]
     for line, want, why in cases:
         res.expect("%r (%s)" % (line, why), ctx.cmd(line).s, want)
+    for line in ("filter", "filter status", "filter   status ", "ab|filter status"):
+        got = ctx.cmd(line).s or ""
+        res.check("%r: ZephCore's filter status" % line,
+                  UP_STATUS_RE.fullmatch(got[3:] if line.startswith("ab|") else got) is not None, "got %r" % got)
+    res.expect("ZephCore's filter left this one as it was", ctx.cmd("jfilter").s, status)
     got = ctx.cmd("", expect_reply=False).text
     res.check("blank line: no reply", got is None, "got %r" % got)
 
     # `region load`: an unindented name-like line ends the load uncommitted and runs as a command
     before = ctx.cmd("region").s
     ctx.cmd("region load")
-    res.expect("'filter' ends `region load` and runs", ctx.cmd("filter").s, status)
+    res.expect("'jfilter' ends `region load` and runs", ctx.cmd("jfilter").s, status)
     res.expect("region map unchanged after the aborted load", ctx.cmd("region").s, before)
 
     # the rest of the CLI
@@ -277,7 +297,7 @@ def check_dispatch(ctx):
     res.expect("region listing", ctx.cmd("region").s, ctx.region_initial)
     nb = ctx.cmd("neighbors").s
     res.check("neighbors", nb is not None and nb != "Unknown command", "got %r" % nb)
-    res.expect("filter still answers", ctx.cmd("filter").s, status)
+    res.expect("jfilter still answers", ctx.cmd("jfilter").s, status)
 
 
 # ---------------------------------------------------------------- replies
@@ -317,9 +337,9 @@ def replay_steps(ctx, steps, label, fn=None):
                 fn.raw("region " + devlib.esc(st[1]))
             continue
         _, text, want, tag = st
-        line = b"filter" + ((b" " + text) if text else b"")
+        line = devlib.cli_line(text)
         got = ctx.cmd(line).text
-        got = b"" if got is None else got
+        got = b"" if got is None else devlib.as_reference(got)
         if fn:
             fn.cli(text)
         if got == want:
@@ -336,7 +356,7 @@ def replay_steps(ctx, steps, label, fn=None):
 
 
 def repeat_guard(ctx):
-    """Serial: the replayed sessions add arbitrary drop rules (`filter add` alone drops everything), so
+    """Serial: the replayed sessions add arbitrary drop rules (`jfilter add` alone drops everything), so
     the repeater stops relaying while they run (`set repeat off`), and relays again at the end."""
     if ctx.native:
         return True
@@ -470,25 +490,25 @@ def check_generated(ctx):
 # ---------------------------------------------------------------- persistence
 
 EDITS = [
-    "filter on",
-    "filter add type=advert",
-    "filter add chan=#test sender=^bob throttle=60",
-    'filter add type=txt,data route=flood hops=[2,*] len=(10,100) snr=[*,-8.6] text="^RX in place"',
-    "filter add path=^a1>b2c3$ hsize=2,3 prob=25 action=forward",
-    "filter add chanhash=1f region=unscoped",
-    "filter chan add priv 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
-    "filter add chan=priv,Public sender=^Spam|^Bot[0-9]+$",
-    "filter disable 1",
-    "filter move 3 0",
-    "filter ratelimit advert 48",
-    "filter off",
+    "jfilter on",
+    "jfilter add type=advert",
+    "jfilter add chan=#test sender=^bob throttle=60",
+    'jfilter add type=txt,data route=flood hops=[2,*] len=(10,100) snr=[*,-8.6] text="^RX in place"',
+    "jfilter add path=^a1>b2c3$ hsize=2,3 prob=25 action=forward",
+    "jfilter add chanhash=1f region=unscoped",
+    "jfilter chan add priv 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+    "jfilter add chan=priv,Public sender=^Spam|^Bot[0-9]+$",
+    "jfilter disable 1",
+    "jfilter move 3 0",
+    "jfilter ratelimit advert 48",
+    "jfilter off",
 ]
 
 
 def run_fn(ctx, lines):
     fn = ctx.fn()
     for l in lines:
-        fn.cli(l[len("filter "):].encode() if l.startswith("filter ") else b"")
+        fn.cli(l[len("jfilter "):].encode() if l.startswith("jfilter ") else b"")
     fn.raw("flush")
     data = fn.cfg()
     fn.close()
@@ -536,16 +556,16 @@ def persist_native(ctx):
               got is not None and got[:4] == bytes([7, 0, 0, 1]), "file %r" % (got.hex() if got else got))
     ctx.boot()
     r_, c_, n_ = ctx.caps
-    res.expect("first boot status: the filter is off (PARITY #13)", ctx.cmd("filter").s,
+    res.expect("first boot status: the filter is off (PARITY #13)", ctx.cmd("jfilter").s,
                FRESH_STATUS.format(r=r_, c=c_, n=n_))
-    res.expect("first boot channels", ctx.cmd("filter chan list").s, "0:Public:11")
+    res.expect("first boot channels", ctx.cmd("jfilter chan list").s, "0:Public:11")
 
     # delay measured on the firmware's own clock: CLI log line to save log line
     mark = t.out_mark()
-    r = ctx.cmd("filter add type=advert")
+    r = ctx.cmd("jfilter add type=advert")
     ctx.wait_saved()
     lines = t.out_since(mark)
-    t_cmd = next((t.log_uptime_ms(l) for _, l in lines if "CLI cmd" in l and "filter add" in l), None)
+    t_cmd = next((t.log_uptime_ms(l) for _, l in lines if "CLI cmd" in l and "jfilter add" in l), None)
     saves = t.saves_since(mark)
     if t_cmd is None or len(saves) != 1:
         res.check("save follows the edit by 3000 ms", False, "cmd at %r, saves %r" % (t_cmd, saves))
@@ -559,10 +579,10 @@ def persist_native(ctx):
     mark = t.out_mark()
     burst_uptimes = []
     for i in range(5):
-        ctx.cmd("filter add type=txt hops=%d" % i)
+        ctx.cmd("jfilter add type=txt hops=%d" % i)
         time.sleep(0.8)
     lines = t.out_since(mark)
-    burst_uptimes = [t.log_uptime_ms(l) for _, l in lines if "CLI cmd" in l and "filter add" in l]
+    burst_uptimes = [t.log_uptime_ms(l) for _, l in lines if "CLI cmd" in l and "jfilter add" in l]
     time.sleep(SAVE_DELAY_S + 0.6)
     saves = t.saves_since(mark)
     res.check("a burst of 5 edits 0.8 s apart is written once", len(saves) == 1, "saves %r" % saves)
@@ -571,8 +591,8 @@ def persist_native(ctx):
         res.check("burst saved 3000 ms after its latest edit", 3000 <= d <= 3060, "%.0f ms" % d)
 
     # what writes and what does not (the filter is still off, as on a first boot)
-    quiet_cmds = ["filter", "filter list", "filter get 0", "filter stats", "filter stats reset",
-                  "filter ratelimit", "filter ratelimit clear", "filter chan", "filter chan list", "filter off"]
+    quiet_cmds = ["jfilter", "jfilter list", "jfilter get 0", "jfilter stats", "jfilter stats reset",
+                  "jfilter ratelimit", "jfilter ratelimit clear", "jfilter chan", "jfilter chan list", "jfilter off"]
     mark = t.out_mark()
     for c in quiet_cmds:
         ctx.cmd(c)
@@ -580,21 +600,21 @@ def persist_native(ctx):
     res.check("show commands, stats reset, ratelimit clear and a no-op `off` write nothing",
               t.saves_since(mark) == [], "saves %r" % t.saves_since(mark))
     mark = t.out_mark()
-    rr = ctx.cmd("filter on")
+    rr = ctx.cmd("jfilter on")
     time.sleep(SAVE_DELAY_S + 0.6)
-    res.check("`filter on` from the default off is an edit and writes once (PARITY #13)",
+    res.check("`jfilter on` from the default off is an edit and writes once (PARITY #13)",
               rr.s == "OK - filter on" and len(t.saves_since(mark)) == 1,
               "reply %r, saves %r" % (rr.s, t.saves_since(mark)))
     mark = t.out_mark()
-    ctx.cmd("filter on")
+    ctx.cmd("jfilter on")
     time.sleep(SAVE_DELAY_S + 0.6)
     res.check("a no-op `on` writes nothing", t.saves_since(mark) == [], "saves %r" % t.saves_since(mark))
     t.stop()
     ctx.boot()
-    st = parse_status(ctx.cmd("filter").s)
-    res.check("`filter on` survives a power cycle", st is not None and st["on"] is True, repr(st))
-    for c, why in (("filter add foo=bar", "a rejected add"), ("filter ratelimit advert 0", "window set to its value"),
-                   ("filter enable 0", "enabling an enabled rule")):
+    st = parse_status(ctx.cmd("jfilter").s)
+    res.check("`jfilter on` survives a power cycle", st is not None and st["on"] is True, repr(st))
+    for c, why in (("jfilter add foo=bar", "a rejected add"), ("jfilter ratelimit advert 0", "window set to its value"),
+                   ("jfilter enable 0", "enabling an enabled rule")):
         mark = t.out_mark()
         rr = ctx.cmd(c)
         time.sleep(SAVE_DELAY_S + 0.6)
@@ -607,11 +627,11 @@ def persist_native(ctx):
         t.file_rm()
         ctx.boot()
         time.sleep(0.05)
-        t0 = ctx.cmd("filter add type=ack").t_reply
+        t0 = ctx.cmd("jfilter add type=ack").t_reply
         time.sleep(max(0.0, delay - (time.monotonic() - t0)))
         t.stop()
         ctx.boot()
-        lst = ctx.cmd("filter list").s
+        lst = ctx.cmd("jfilter list").s
         return lst == "0: drop type=ack"
 
     lo, hi = 2.0, 4.0
@@ -635,14 +655,14 @@ def persist_native(ctx):
         t.stop()
         t.file_rm()
         ctx.boot()
-        t0 = ctx.cmd("filter add type=path").t_reply
+        t0 = ctx.cmd("jfilter add type=path").t_reply
         time.sleep(max(0.0, wait - (time.monotonic() - t0)))
         mark = t.out_mark()
         rr = ctx.cmd("reboot")
         exited = t.wait_exit(8)
         saved_before = t.saves_since(mark)
         ctx.boot()
-        kept = ctx.cmd("filter list").s == "0: drop type=path"
+        kept = ctx.cmd("jfilter list").s == "0: drop type=path"
         res.check("`reboot` %.1f s after an edit %s it" % (wait, "keeps" if want else "loses"),
                   exited and kept == want and rr.s == "OK - rebooting",
                   "reply %r, exited %r, kept %r, saves before exit %r" % (rr.s, exited, kept, saved_before))
@@ -679,7 +699,7 @@ def persist_full_volume(ctx):
     ctx.fresh_boot()
     n_rules = min(22, ctx.caps[0] - 1)        # leaves room for the edit; never stored inline by littlefs
     for i in range(n_rules):
-        ctx.cmd("filter add type=txt hops=%d hsize=4" % i)
+        ctx.cmd("jfilter add type=txt hops=%d hsize=4" % i)
     ctx.wait_saved()
     t.stop()
     before = t.file_get()
@@ -699,7 +719,7 @@ def persist_full_volume(ctx):
     res.info("full volume", "%d junk files; %s of %s blocks in use" % (n, df["used"], df["total"]))
     mark = t.out_mark()
     ctx.boot()
-    ctx.cmd("filter add type=advert hsize=4")
+    ctx.cmd("jfilter add type=advert hsize=4")
     time.sleep(SAVE_DELAY_S + 1.0)
     errs = [l for _, l in t.out_since(mark) if "<err>" in l and "filter:" in l]
     res.check("a save that does not fit is logged as an error", len(errs) == 1 and not t.saves_since(mark),
@@ -707,16 +727,16 @@ def persist_full_volume(ctx):
     time.sleep(6)
     errs2 = [l for _, l in t.out_since(mark) if "<err>" in l and "filter:" in l]
     res.check("and not retried", len(errs2) == len(errs), "errors %r" % errs2)
-    st = parse_status(ctx.cmd("filter").s)
+    st = parse_status(ctx.cmd("jfilter").s)
     res.check("the edit stays in RAM", st is not None and st["rules"] == n_rules + 1, repr(st))
-    ctx.cmd("filter ratelimit advert 0")
+    ctx.cmd("jfilter ratelimit advert 0")
     time.sleep(SAVE_DELAY_S + 1.0)
     errs3 = [l for _, l in t.out_since(mark) if "<err>" in l and "filter:" in l]
     res.check("a later edit (window set to its value) tries again", len(errs3) == len(errs2) + 1, repr(errs3))
     t.stop()
     res.check("the old file is left whole", t.file_get() == before, "file changed")
     ctx.boot()
-    st = parse_status(ctx.cmd("filter").s)
+    st = parse_status(ctx.cmd("jfilter").s)
     res.check("the unsaved edit is gone after a power cycle", st is not None and st["rules"] == n_rules,
               repr(st))
     t.stop()
@@ -733,10 +753,10 @@ def persist_serial(ctx):
     def edit_then_reboot(wait):
         reset_fresh(ctx.con)
         time.sleep(SAVE_DELAY_S + 0.6)
-        t0 = ctx.cmd("filter add type=ack hsize=4").t_reply
+        t0 = ctx.cmd("jfilter add type=ack hsize=4").t_reply
         time.sleep(max(0.0, wait - (time.monotonic() - t0)))   # measured from the reply, not the drain
         ctx.restart()
-        return ctx.cmd("filter list").s == "0: drop type=ack hsize=4"
+        return ctx.cmd("jfilter list").s == "0: drop type=ack hsize=4"
 
     ctx.dirty = True
     res.check("edit kept by `reboot` typed 3.5 s later", edit_then_reboot(3.5), "edit lost")
@@ -755,18 +775,18 @@ def persist_serial(ctx):
 
     reset_fresh(ctx.con)
     time.sleep(SAVE_DELAY_S + 0.6)
-    r = ctx.cmd("filter on").s
+    r = ctx.cmd("jfilter on").s
     time.sleep(SAVE_DELAY_S + 0.6)
     ctx.restart()
-    st = parse_status(ctx.cmd("filter").s)
-    res.check("`filter on` survives `reboot` typed 3.6 s later (PARITY #13: saved like any setting)",
+    st = parse_status(ctx.cmd("jfilter").s)
+    res.check("`jfilter on` survives `reboot` typed 3.6 s later (PARITY #13: saved like any setting)",
               r == "OK - filter on" and st is not None and st["on"] is True, "reply %r, status %r" % (r, st))
 
     # burst / no-write commands: only observable when the firmware logs to this console
     if logs_on_console:
         mark = len(ctx.con.logs)
         for i in range(5):
-            ctx.cmd("filter add type=txt hsize=4 hops=%d" % i)
+            ctx.cmd("jfilter add type=txt hsize=4 hops=%d" % i)
             time.sleep(0.8)
         time.sleep(SAVE_DELAY_S + 0.6)
         ctx.con.drain()
@@ -787,13 +807,13 @@ def capacity_commands(caps):
         if i % 3 == 0:
             name = "priv chan %02d" % i            # 13 bytes, a space, a 32-byte key
             psk = "%02x" % i * 32
-            cmds.append('filter chan add "%s" %s' % (name, psk))
+            cmds.append('jfilter chan add "%s" %s' % (name, psk))
         elif i % 3 == 1:
             name = "#cap-channel-%02d" % i          # 15 bytes: the name limit
-            cmds.append("filter chan add %s" % name)
+            cmds.append("jfilter chan add %s" % name)
         else:
             name = "16key-chan-%02d" % i
-            cmds.append("filter chan add %s %s" % (name, "%02x" % (i + 100) * 16))
+            cmds.append("jfilter chan add %s %s" % (name, "%02x" % (i + 100) * 16))
         names.append(name)
     for i in range(rules):
         ch = names[i % len(names)] if names else "Public"
@@ -801,10 +821,10 @@ def capacity_commands(caps):
         if i % 2 == 0:
             sender = ("^S%02d" % i + "abcdefghijk$|^Tuvwxyz012345").ljust(31, "Z")[:31]
             text = ("^T%02d" % i + "abcdefghijklmnop|qrstuvwxyz0123456|789ABCDEFGHIJKLMN").ljust(63, "Q")[:63]
-            c = "filter add sender=%s text=%s path=^a1b2c3d4>e5f6a7b8>c9d0e1f2>a3b4c5%02x hsize=4 chan=%s" % (
+            c = "jfilter add sender=%s text=%s path=^a1b2c3d4>e5f6a7b8>c9d0e1f2>a3b4c5%02x hsize=4 chan=%s" % (
                 sender, text, i, chq)
         else:
-            c = ("filter add type=advert,txt,data,msg,ack,req,response,path route=flood hops=(2,%d) "
+            c = ("jfilter add type=advert,txt,data,msg,ack,req,response,path route=flood hops=(2,%d) "
                  "len=[10,184] snr=[-20.25,10.5] hsize=4 chanhash=%02x prob=%d throttle=65535 action=forward"
                  % (i + 3, i, i % 100 + 1))
         cmds.append(c)
@@ -823,22 +843,22 @@ def check_capacity(ctx):
     cmds = capacity_commands(ctx.caps)
     bad = []
     for i, c in enumerate(cmds):
-        assert len(c) - len("filter ") <= 184, c
+        assert len(c) - len("jfilter ") <= 184, c
         r = ctx.cmd(c).s or ""
         if not r.startswith("OK"):
             bad.append((c, r))
         if i == chans - 2:
             # channel store full, rule list not yet
-            res.expect("`filter chan add` on a full store", ctx.cmd("filter chan add #one-more").s,
+            res.expect("`jfilter chan add` on a full store", ctx.cmd("jfilter chan add #one-more").s,
                        "Err - bad psk or store full")
-            res.expect("`filter add chan=#new` on a full store", ctx.cmd("filter add chan=#one-more hsize=4").s,
+            res.expect("`jfilter add chan=#new` on a full store", ctx.cmd("jfilter add chan=#one-more hsize=4").s,
                        "Err - chan store full")
     res.check("%d channel and %d rule commands accepted" % (chans - 1, rules), not bad, repr(bad[:3]))
-    st = parse_status(ctx.cmd("filter").s)
+    st = parse_status(ctx.cmd("jfilter").s)
     res.check("store full", st and st["rules"] == rules and st["chans"] == chans, repr(st))
-    res.expect("one rule more is refused", ctx.cmd("filter add type=advert hsize=4").s, "Err - rule list full")
+    res.expect("one rule more is refused", ctx.cmd("jfilter add type=advert hsize=4").s, "Err - rule list full")
     before = filter_snapshot(ctx.con)
-    gets = [ctx.cmd("filter get %d" % i).s for i in range(rules)]
+    gets = [ctx.cmd("jfilter get %d" % i).s for i in range(rules)]
     ctx.wait_saved()
     if ctx.native:
         ctx.t.stop()
@@ -858,8 +878,8 @@ def check_capacity(ctx):
         ctx.restart()
     after = filter_snapshot(ctx.con)
     res.check("listings identical after restart", after == before, "before %r, after %r" % (before, after))
-    gets2 = [ctx.cmd("filter get %d" % i).s for i in range(rules)]
-    res.check("`filter get` of every rule identical after restart", gets2 == gets,
+    gets2 = [ctx.cmd("jfilter get %d" % i).s for i in range(rules)]
+    res.check("`jfilter get` of every rule identical after restart", gets2 == gets,
               "first difference at %r" % next((i for i in range(rules) if gets[i] != gets2[i]), None))
 
 
@@ -896,10 +916,10 @@ def check_erase(ctx):
         return ok, [], r.s
 
     reset_fresh(ctx.con)
-    ctx.cmd("filter on")
-    ctx.cmd("filter add type=advert hsize=4")
-    ctx.cmd("filter chan add #erase-test")
-    ctx.cmd("filter ratelimit advert 5")
+    ctx.cmd("jfilter on")
+    ctx.cmd("jfilter add type=advert hsize=4")
+    ctx.cmd("jfilter chan add #erase-test")
+    ctx.cmd("jfilter ratelimit advert 5")
     ctx.wait_saved()
     ok, saves, reply = do_erase()
     res.check("erase answers and reboots", ok, "reply %r" % reply)
@@ -914,7 +934,7 @@ def check_erase(ctx):
                   data[:4] == bytes([7, 0, 0, 1]), "file %r" % (data.hex() if data else data))
 
     for delay in (0.2, 1.5):
-        ctx.cmd("filter add type=advert hsize=4")
+        ctx.cmd("jfilter add type=advert hsize=4")
         time.sleep(delay)
         ok, saves, reply = do_erase()
         snap = filter_snapshot(ctx.con)
@@ -934,9 +954,9 @@ def check_damaged(ctx):
         res.skip("damaged files", "needs offline access to the flash (native build)")
         return
     t = ctx.t
-    setup = ["filter on", "filter add type=advert", "filter add type=txt hops=[2,*]",
-             "filter add chan=#dmg-a sender=^x", "filter add route=direct action=forward", "filter chan add #dmg-b",
-             "filter ratelimit advert 3"]
+    setup = ["jfilter on", "jfilter add type=advert", "jfilter add type=txt hops=[2,*]",
+             "jfilter add chan=#dmg-a sender=^x", "jfilter add route=direct action=forward", "jfilter chan add #dmg-b",
+             "jfilter ratelimit advert 3"]
     ctx.fresh_boot()
     for c in setup:
         ctx.cmd(c)
@@ -997,7 +1017,7 @@ def check_damaged(ctx):
             want_chans = fn.cli(b"chan list").decode("latin-1")
             fn.close()
             res.expect("%s: rules equal filter_native's" % label, snap["rules"], want_rules)
-            got_chans = ctx.cmd("filter chan list").s
+            got_chans = ctx.cmd("jfilter chan list").s
             res.expect("%s: channels equal filter_native's" % label, got_chans, want_chans)
         time.sleep(SAVE_DELAY_S + 0.6)
         t.stop()
@@ -1091,60 +1111,60 @@ def check_rx(ctx):
 
     # a fresh node: the filter is off (PARITY #13), so Public is stored but nothing is decrypted or counted
     r_, c_, n_ = ctx.caps
-    res.expect("fresh node: the filter is off", ctx.cmd("filter").s, FRESH_STATUS.format(r=r_, c=c_, n=n_))
-    res.expect("off: content rule added", ctx.cmd("filter add chan=Public text=^drop-me").s, "OK - rule 0 added")
+    res.expect("fresh node: the filter is off", ctx.cmd("jfilter").s, FRESH_STATUS.format(r=r_, c=c_, n=n_))
+    res.expect("off: content rule added", ctx.cmd("jfilter add chan=Public text=^drop-me").s, "OK - rule 0 added")
     res.check("off: a Public message matching the rule is relayed",
               radio.send(radio.group_text(psk, "Alice", "drop-me 0")), "not relayed")
-    res.expect("off: nothing counted", ctx.cmd("filter get 0").s, "drop chan=Public text=^drop-me hits=0 air=0s")
-    res.expect("off: no airtime evaluated", ctx.cmd("filter stats").s, "lim:0 abort:0 air:0s:0%; hits: 0:0")
-    res.expect("filter on", ctx.cmd("filter on").s, "OK - filter on")
+    res.expect("off: nothing counted", ctx.cmd("jfilter get 0").s, "drop chan=Public text=^drop-me hits=0 air=0s")
+    res.expect("off: no airtime evaluated", ctx.cmd("jfilter stats").s, "lim:0 abort:0 air:0s:0%; hits: 0:0")
+    res.expect("jfilter on", ctx.cmd("jfilter on").s, "OK - filter on")
     res.check("on: the same kind of message is decrypted and dropped",
               not radio.send(radio.group_text(psk, "Alice", "drop-me 00")), "relayed")
-    g = ctx.cmd("filter get 0").s or ""
+    g = ctx.cmd("jfilter get 0").s or ""
     res.check("on: counted", g.startswith("drop chan=Public text=^drop-me hits=1 air="), "got %r" % g)
-    ctx.cmd("filter clear")
-    ctx.cmd("filter stats reset")
+    ctx.cmd("jfilter clear")
+    ctx.cmd("jfilter stats reset")
 
     res.check("no rules: a flood TXT_MSG is relayed", radio.send(radio.flood_msg()), "not relayed")
-    res.expect("count rule added", ctx.cmd("filter add type=msg action=forward").s, "OK - rule 0 added")
+    res.expect("count rule added", ctx.cmd("jfilter add type=msg action=forward").s, "OK - rule 0 added")
     res.check("counting rule: still relayed", radio.send(radio.flood_msg()), "not relayed")
     res.check("counting rule: still relayed (2)", radio.send(radio.flood_msg()), "not relayed")
-    res.expect("counting rule: hits 2", ctx.cmd("filter get 0").s, "forward type=msg hits=2 air=0s")
+    res.expect("counting rule: hits 2", ctx.cmd("jfilter get 0").s, "forward type=msg hits=2 air=0s")
     res.check("other types not counted", radio.send(radio.flood_msg(ptype=0)), "REQ not relayed")
-    res.expect("counting rule: still hits 2", ctx.cmd("filter get 0").s, "forward type=msg hits=2 air=0s")
-    ctx.cmd("filter clear")
-    res.expect("drop rule added", ctx.cmd("filter add type=msg").s, "OK - rule 0 added")
+    res.expect("counting rule: still hits 2", ctx.cmd("jfilter get 0").s, "forward type=msg hits=2 air=0s")
+    ctx.cmd("jfilter clear")
+    res.expect("drop rule added", ctx.cmd("jfilter add type=msg").s, "OK - rule 0 added")
     res.check("drop rule: TXT_MSG not relayed", not radio.send(radio.flood_msg()), "relayed")
     res.check("drop rule: REQ still relayed", radio.send(radio.flood_msg(ptype=0)), "not relayed")
-    g = ctx.cmd("filter get 0").s or ""
+    g = ctx.cmd("jfilter get 0").s or ""
     res.check("drop rule: hits 1", g.startswith("drop type=msg hits=1 air="), "got %r" % g)
-    st = ctx.cmd("filter stats").s or ""
+    st = ctx.cmd("jfilter stats").s or ""
     res.check("stats show the hit", st.startswith("lim:0 abort:0 air:") and st.endswith("hits: 0:1"), repr(st))
-    res.expect("filter off", ctx.cmd("filter off").s, "OK - filter off")
-    res.check("filter off: TXT_MSG relayed despite the rule", radio.send(radio.flood_msg()), "not relayed")
-    ctx.cmd("filter on")
-    res.check("filter on: dropped again", not radio.send(radio.flood_msg()), "relayed")
-    ctx.cmd("filter clear")
+    res.expect("jfilter off", ctx.cmd("jfilter off").s, "OK - filter off")
+    res.check("jfilter off: TXT_MSG relayed despite the rule", radio.send(radio.flood_msg()), "not relayed")
+    ctx.cmd("jfilter on")
+    res.check("jfilter on: dropped again", not radio.send(radio.flood_msg()), "relayed")
+    ctx.cmd("jfilter clear")
 
     # content rules: Public is stored on a fresh node, so its messages are decrypted once the filter is on
-    res.expect("content rule", ctx.cmd("filter add chan=Public text=^drop-me").s, "OK - rule 0 added")
+    res.expect("content rule", ctx.cmd("jfilter add chan=Public text=^drop-me").s, "OK - rule 0 added")
     res.check("content rule: matching Public message not relayed",
               not radio.send(radio.group_text(psk, "Alice", "drop-me 1")), "relayed")
     res.check("content rule: other Public message relayed",
               radio.send(radio.group_text(psk, "Alice", "keep me")), "not relayed")
-    ctx.cmd("filter add sender=^Bob$ action=forward")
+    ctx.cmd("jfilter add sender=^Bob$ action=forward")
     res.check("sender counting rule: relayed", radio.send(radio.group_text(psk, "Bob", "hello")), "not relayed")
-    g0, g1 = ctx.cmd("filter get 0").s or "", ctx.cmd("filter get 1").s or ""
+    g0, g1 = ctx.cmd("jfilter get 0").s or "", ctx.cmd("jfilter get 1").s or ""
     res.check("content hits", g0.startswith("drop chan=Public text=^drop-me hits=1") and
               g1.startswith("forward sender=^Bob$ hits=1"), "%r / %r" % (g0, g1))
     other = bytes(range(16))
     res.check("a channel the repeater does not store is relayed (no decrypt)",
               radio.send(radio.group_text(other, "Alice", "drop-me 2")), "not relayed")
-    ctx.cmd("filter chan del Public")
+    ctx.cmd("jfilter chan del Public")
     res.check("Public deleted: its messages are no longer decrypted, so relayed",
               radio.send(radio.group_text(psk, "Alice", "drop-me 3")), "not relayed")
-    ctx.cmd("filter clear")
-    ctx.cmd("filter chan add Public %s" % PUBLIC_PSK_HEX)
+    ctx.cmd("jfilter clear")
+    ctx.cmd("jfilter chan add Public %s" % PUBLIC_PSK_HEX)
 
     # regions: the arrival region the repeater derives from a transport code (RepeaterFilter.cpp
     # packetFilterRegion), against region= rules resolved by name prefix
@@ -1164,19 +1184,19 @@ def check_rx(ctx):
 
     res.expect("region put", ctx.cmd("region put FiltTest").s, "OK - (flood allowed)")
     ctx.regions_added.append(b"FiltTest")
-    res.expect("region rule (prefix resolved)", ctx.cmd("filter add region=FiltT action=forward").s,
+    res.expect("region rule (prefix resolved)", ctx.cmd("jfilter add region=FiltT action=forward").s,
                "OK - rule 0 added")
-    res.expect("region rule listed by its full name", ctx.cmd("filter list").s, "0: forward region=FiltTest")
-    ctx.cmd("filter add region=unscoped action=forward")
+    res.expect("region rule listed by its full name", ctx.cmd("jfilter list").s, "0: forward region=FiltTest")
+    ctx.cmd("jfilter add region=unscoped action=forward")
     res.check("transport flood in the region relayed", radio.send(scoped_msg("FiltTest")), "not relayed")
     res.check("plain flood (unscoped) relayed", radio.send(radio.flood_msg()), "not relayed")
     res.check("transport flood with an unknown code not relayed (stock region check)",
               not radio.send(scoped_msg(None)), "relayed")
-    g0, g1 = ctx.cmd("filter get 0").s or "", ctx.cmd("filter get 1").s or ""
+    g0, g1 = ctx.cmd("jfilter get 0").s or "", ctx.cmd("jfilter get 1").s or ""
     res.check("region hits: 1 in FiltTest, 1 unscoped, the unknown code in neither",
               g0.startswith("forward region=FiltTest hits=1") and g1.startswith("forward region=unscoped hits=1"),
               "%r / %r" % (g0, g1))
-    ctx.cmd("filter clear")
+    ctx.cmd("jfilter clear")
     ctx.cmd("region remove FiltTest")
     ctx.regions_added.remove(b"FiltTest")
 
@@ -1194,30 +1214,130 @@ def check_rx(ctx):
         sig = key.sign(pub + struct.pack("<I", ts) + app).signature
         return oc.packet(1, 4, pub + struct.pack("<I", ts) + sig + app)
 
-    res.expect("ratelimit 1 h", ctx.cmd("filter ratelimit advert 1").s, "OK - advert ratelimit 1h")
+    res.expect("ratelimit 1 h", ctx.cmd("jfilter ratelimit advert 1").s, "OK - advert ratelimit 1h")
     res.check("first advert of a node relayed", radio.send(advert(1800000000)), "not relayed")
     res.check("its next advert within the window dropped", not radio.send(advert(1800000100)), "relayed")
-    st = parse_status(ctx.cmd("filter").s)
+    st = parse_status(ctx.cmd("jfilter").s)
     res.check("limiter counted one drop, one origin cached", st and st["limiter"] == 1 and st["cache"] == 1,
               repr(st))
-    res.expect("ratelimit clear", ctx.cmd("filter ratelimit clear").s, "OK - advert cache cleared")
+    res.expect("ratelimit clear", ctx.cmd("jfilter ratelimit clear").s, "OK - advert cache cleared")
     res.check("after clear the node's advert is relayed again", radio.send(advert(1800000200)), "not relayed")
     # off: the window is kept but limits nothing, not even an origin already cached
-    before = parse_status(ctx.cmd("filter").s)
-    res.expect("filter off with the window set", ctx.cmd("filter off").s, "OK - filter off")
+    before = parse_status(ctx.cmd("jfilter").s)
+    res.expect("jfilter off with the window set", ctx.cmd("jfilter off").s, "OK - filter off")
     res.check("off: the cached node's next advert within the window is relayed", radio.send(advert(1800000300)),
               "not relayed")
-    st = parse_status(ctx.cmd("filter").s)
+    st = parse_status(ctx.cmd("jfilter").s)
     res.check("off: cache and limiter count unchanged", before and st and st["cache"] == before["cache"] == 1 and
               st["limiter"] == before["limiter"], "before %r, after %r" % (before, st))
-    ctx.cmd("filter on")
-    ctx.cmd("filter ratelimit advert 0")
+    ctx.cmd("jfilter on")
+    ctx.cmd("jfilter ratelimit advert 0")
+
+
+# ---------------------------------------------------------------- ZephCore's own filter beside this one
+
+def up_table(src, dst):
+    """ZephCore's FwdFilter table (helpers/FwdFilter.cpp save(), version 2) with one dead request pair
+    src > dst: 8 unanswered requests begun 200 min ago, 3 refused, last forwarded and heard now."""
+    return bytes([0x46, 2, 1, 0, src, 0, 0, 0, dst, 8 << 3 | 6, 5, 3, 0, 200, 0, 0, 0, 0, 0])
+
+
+def check_coexist(ctx):
+    """`filter` (ZephCore's dead-pair filter) and `jfilter` (this one) on one repeater: separate switches,
+    and in the forward path this filter first, then ZephCore's."""
+    res = ctx.res
+    res.group = "coexist"
+    if not (ctx.native and ctx.t.inject):
+        res.skip("both filters", "needs the native build with the lora_inject radio (nativesim)")
+        return
+    ctx.fresh_boot()
+    time.sleep(12)
+    radio = Radio(ctx)
+    if radio.self_hash is None:
+        res.check("repeater id in the log", False, "no 'Repeater ID' line")
+        return
+    ctx.dirty = True
+    src = (radio.self_hash + 0x40) & 0xFF
+    dead, live = (radio.self_hash + 0x41) & 0xFF, (radio.self_hash + 0x42) & 0xFF
+
+    def req(dst):
+        return devlib.oracle_client.packet(1, 0, bytes([dst, src]) + radio.unique(18))
+
+    def up_status(on, pairs, refused):
+        return "> %s, pairs %d/128, dead 1, refused req:%d anon:0, probes 0, timed out 0" % (
+            "on" if on else "off", pairs, refused)
+
+    ctx.t.stop()
+    ctx.t.file_put(up_table(src, dead), devlib.LEGACY_FILE)
+    ctx.boot()
+    time.sleep(12)
+    r_, c_, n_ = ctx.caps
+    fresh = FRESH_STATUS.format(r=r_, c=c_, n=n_)
+    res.expect("ZephCore's filter: on by default, the dead pair loaded", ctx.cmd("filter").s, up_status(True, 1, 0))
+    dl = ctx.cmd("filter dead").s or ""
+    res.check("`filter dead` lists it", dl.startswith("> %02x>%02x r3 " % (src, dead)), "got %r" % dl)
+    res.expect("this filter: fresh and off", ctx.cmd("jfilter").s, fresh)
+    res.check("a request of the dead pair is refused", not radio.send(req(dead)), "relayed")
+    res.check("a request of another pair is relayed", radio.send(req(live)), "not relayed")
+    res.expect("ZephCore's filter counted one refusal", ctx.cmd("filter").s, up_status(True, 2, 1))
+
+    # a counting rule here sees the request first; ZephCore's filter then refuses it
+    ctx.cmd("jfilter on")
+    res.expect("counting rule", ctx.cmd("jfilter add type=req action=forward").s, "OK - rule 0 added")
+    res.check("counting rule: the dead pair's request is still refused", not radio.send(req(dead)), "relayed")
+    res.expect("counting rule: counted although not relayed", ctx.cmd("jfilter get 0").s,
+               "forward type=req hits=1 air=0s")
+    res.expect("ZephCore's filter refused it after", ctx.cmd("filter").s, up_status(True, 2, 2))
+
+    # a drop rule here: ZephCore's filter never sees the request
+    ctx.cmd("jfilter clear")
+    ctx.cmd("jfilter add type=req")
+    top = ctx.cmd("filter top").s
+    res.check("drop rule: not relayed", not radio.send(req(dead)), "relayed")
+    g = ctx.cmd("jfilter get 0").s or ""
+    res.check("drop rule: counted here", g.startswith("drop type=req hits=1 air="), "got %r" % g)
+    res.expect("drop rule: ZephCore's filter did not see it (no refusal)", ctx.cmd("filter").s,
+               up_status(True, 2, 2))
+    res.expect("drop rule: nor its request rate", ctx.cmd("filter top").s, top)
+
+    # separate switches
+    mine = (ctx.cmd("jfilter").s, ctx.cmd("jfilter list").s)
+    res.expect("`filter off`", ctx.cmd("filter off").s, "OK - filter off")
+    res.expect("`filter off` leaves this filter as it was", (ctx.cmd("jfilter").s, ctx.cmd("jfilter list").s), mine)
+    res.check("`filter off`: this filter's drop rule still drops", not radio.send(req(dead)), "relayed")
+    ctx.cmd("jfilter clear")
+    res.check("`filter off`, no rules here: the dead pair's request is relayed", radio.send(req(dead)),
+              "not relayed")
+    res.expect("ZephCore's filter: off, refused nothing more", ctx.cmd("filter").s, up_status(False, 2, 2))
+    ctx.wait_saved()
+    mine = ctx.cmd("jfilter").s
+    ctx.restart()
+    time.sleep(12)
+    res.expect("after a restart: ZephCore's filter still off", (ctx.cmd("filter").s or "")[:6], "> off,")
+    res.expect("after a restart: this filter as it was", ctx.cmd("jfilter").s, mine)
+    res.expect("`filter on`", ctx.cmd("filter on").s, "OK - filter on")
+    res.expect("`jfilter off`", ctx.cmd("jfilter off").s, "OK - filter off")
+    res.check("`jfilter off` leaves ZephCore's filter on: the dead pair's request is refused",
+              not radio.send(req(dead)), "relayed")
+    res.expect("`jfilter off`: ZephCore's filter counted it", ctx.cmd("filter").s, up_status(True, 1, 1))
+
+    # `filter clear` empties ZephCore's table only
+    ctx.cmd("jfilter add type=advert hsize=4")
+    res.expect("`filter clear`", ctx.cmd("filter clear").s, "OK")
+    res.expect("`filter clear` leaves this filter's rules", ctx.cmd("jfilter list").s, "0: drop type=advert hsize=4")
+    res.expect("ZephCore's table emptied", ctx.cmd("filter").s,
+               "> on, pairs 0/128, dead 0, refused req:0 anon:0, probes 0, timed out 0")
+    ctx.wait_saved()
+    ctx.t.stop()
+    res.expect("its file now holds the empty table", ctx.t.file_get(devlib.LEGACY_FILE), bytes([0x46, 2, 0, 0]))
+    ctx.t.file_rm(devlib.LEGACY_FILE)
+    ctx.boot()
 
 
 # ---------------------------------------------------------------- remote admin over the mesh
 
 def check_remote(ctx):
-    """Log in as admin over injected packets, send `filter` commands as CLI text messages, decrypt the
+    """Log in as admin over injected packets, send `jfilter` commands as CLI text messages, decrypt the
     repeater's replies from its transmits and compare them with the console's."""
     res = ctx.res
     res.group = "remote"
@@ -1304,28 +1424,30 @@ def check_remote(ctx):
         res.check("remote %r equals the console's reply" % cmd, got == local, "remote %r, console %r" % (got, local))
 
     r_, c_, n_ = ctx.caps
-    same("filter", FRESH_STATUS.format(r=r_, c=c_, n=n_).encode())
+    same("jfilter", FRESH_STATUS.format(r=r_, c=c_, n=n_).encode())
     mark = ctx.t.out_mark()
-    got = remote("filter add type=advert hsize=4")
+    got = remote("jfilter add type=advert hsize=4")
     res.expect("remote edit", got, b"OK - rule 0 added")
-    res.expect("remote edit visible on the console", ctx.cmd("filter list").s, "0: drop type=advert hsize=4")
+    res.expect("remote edit visible on the console", ctx.cmd("jfilter list").s, "0: drop type=advert hsize=4")
     time.sleep(SAVE_DELAY_S + 0.6)
     res.check("remote edit saved 3 s later", len(ctx.t.saves_since(mark)) == 1, "saves %r" % ctx.t.saves_since(mark))
     for i in range(6):
-        ctx.cmd("filter add type=txt,data,msg route=flood hops=(1,%d) len=[10,120] chanhash=%02x hsize=4 "
+        ctx.cmd("jfilter add type=txt,data,msg route=flood hops=(1,%d) len=[10,120] chanhash=%02x hsize=4 "
                 "action=forward" % (i + 3, i))
-    same("filter list")
-    same("filter list 3")
-    same("ab|filter list")
+    same("jfilter list")
+    same("jfilter list 3")
+    same("ab|jfilter list")
+    same("ab|jfilter")
     same("ab|filter")
-    same("filter get 1")
-    same("filter chan list")
-    same("filterx", b"Unknown command")
-    got = remote("filter clear")
+    same("jfilter get 1")
+    same("jfilter chan list")
+    same("jfilterx", b"Unknown command")
+    same("filter list", UP_USAGE.encode())
+    got = remote("jfilter clear")
     res.expect("remote clear", got, b"OK - rules cleared (chans kept)")
-    res.expect("cleared on the console", ctx.cmd("filter list").s, "no rules")
+    res.expect("cleared on the console", ctx.cmd("jfilter list").s, "no rules")
 
-    # read-only and guest logins reach no CLI, so no `filter` command
+    # read-only and guest logins reach no CLI, so no `jfilter` command
     res.expect("set ro.password", ctx.cmd("set ro.password rosecret").s, "OK")
     guest_pw = (ctx.cmd("get guest.password").s or "> ")[2:].encode("latin-1")   # empty: an empty login is a guest
     taken = {rep_pub[0], pub[0]}
@@ -1345,14 +1467,14 @@ def check_remote(ctx):
         resp = wait_tx(n0, lambda p: p[3][:2] == bytes([pub2[0], rep_pub[0]]))
         res.check("%s login over the mesh" % role, ctx.t.wait_out("Login success", mark, 3) and resp is not None,
                   "response %r" % (resp,))
-        before = (ctx.cmd("filter").s, ctx.cmd("filter list").s)
-        for cmd in ("filter on", "filter add type=advert", "filter"):
+        before = (ctx.cmd("jfilter").s, ctx.cmd("jfilter list").s)
+        for cmd in ("jfilter on", "jfilter add type=advert", "jfilter"):
             ts[0] += 5
             body = struct.pack("<I", ts[0]) + bytes([1 << 2]) + cmd.encode("latin-1")
             n0 = radio.inject_ok(oc.packet(1, 2, bytes([rep_pub[0], pub2[0]]) + oc.group_payload(sec2, body)[1:]))
             p = wait_tx(n0, lambda p: (p[0] >> 2) & 15 == 2 and p[3][:2] == bytes([pub2[0], rep_pub[0]]), wait=4.0)
             res.check("%s %r gets no reply" % (role, cmd), p is None, "a reply was sent")
-        res.expect("%s: the filter unchanged on the console" % role, (ctx.cmd("filter").s, ctx.cmd("filter list").s),
+        res.expect("%s: the filter unchanged on the console" % role, (ctx.cmd("jfilter").s, ctx.cmd("jfilter list").s),
                    before)
     ctx.cmd("set ro.password")
 
@@ -1361,7 +1483,7 @@ def check_remote(ctx):
 
 GROUPS = [("dispatch", check_dispatch), ("replies", check_replies), ("generated", check_generated),
           ("persist", check_persist), ("capacity", check_capacity), ("erase", check_erase),
-          ("damaged", check_damaged), ("rx", check_rx), ("remote", check_remote)]
+          ("damaged", check_damaged), ("rx", check_rx), ("coexist", check_coexist), ("remote", check_remote)]
 
 
 def main():
@@ -1443,9 +1565,9 @@ def main():
         salvage(ctx)
     finally:
         if ctx.dirty and not args.native:
-            print("\nWARNING: the filter may not be in a fresh state. Check with `filter`, `filter list`, "
-                  "`filter chan list`; restore with `filter clear`, `filter chan del <name>` for each channel, "
-                  "`filter chan add Public %s`, `filter ratelimit advert 0`, `filter off`." % PUBLIC_PSK_HEX,
+            print("\nWARNING: the filter may not be in a fresh state. Check with `jfilter`, `jfilter list`, "
+                  "`jfilter chan list`; restore with `jfilter clear`, `jfilter chan del <name>` for each channel, "
+                  "`jfilter chan add Public %s`, `jfilter ratelimit advert 0`, `jfilter off`." % PUBLIC_PSK_HEX,
                   file=sys.stderr)
             if ctx.regions_added:
                 print("Regions added by the check (RAM only, gone at the next reboot): %r" % ctx.regions_added,

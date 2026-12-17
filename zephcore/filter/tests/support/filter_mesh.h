@@ -17,8 +17,10 @@
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include <string>
 #include <vector>
 
 #include <mesh/Mesh.h>
@@ -53,15 +55,28 @@ inline const char *packetFilterRegion(const FilterMeshRegion *r)
 	return r->isWildcard() ? "unscoped" : r->name;
 }
 
-/* <base>/filter_cfg, and the old <base>/filter of f1 and f2 (which upstream's FwdFilter now writes), on an
- * in-memory filesystem. The fault switches stand in for Zephyr fs errors. */
+/* FilterFile.cpp: this filter's file, the one of 1.18.3-f1 to 1.19.0-f1, and the one of f1 and f2. */
+static const char FILTER_FILE_NAME[] = "jfilter";
+static const char FILTER_PREV_FILE_NAME[] = "filter_cfg";
+static const char FILTER_LEGACY_FILE_NAME[] = "filter";
+
+/* <base>/jfilter, <base>/filter_cfg, and the old <base>/filter of f1 and f2 (which upstream's FwdFilter now
+ * writes), on an in-memory filesystem. The fault switches stand in for Zephyr fs errors. */
 struct FilterFileStore {
-	bool exists = false;
+	bool exists = false;          /* <base>/jfilter */
 	std::vector<uint8_t> bytes;
 	bool stat_fails = false;      /* fs_stat() fails with an error other than -ENOENT */
 	bool open_fails = false;      /* fs_open() of the existing file fails */
+	size_t read_fails_at = SIZE_MAX;   /* an fs_read() reaching this offset fails */
 	bool write_fails = false;     /* zephcore_fs_atomic_write() fails: writer, sync or rename */
 	bool format_fails = false;    /* RepeaterDataStore::formatFileSystem() fails */
+
+	bool prev_exists = false;     /* <base>/filter_cfg */
+	std::vector<uint8_t> prev_bytes;
+	bool prev_stat_fails = false;
+	bool prev_open_fails = false;
+	size_t prev_read_fails_at = SIZE_MAX;
+	bool prev_unlink_fails = false;   /* fs_unlink() of it fails */
 
 	bool legacy_exists = false;
 	std::vector<uint8_t> legacy_bytes;
@@ -73,8 +88,21 @@ struct FilterFileStore {
 	/* Observations, not part of the firmware. */
 	unsigned save_attempts = 0;   /* filterFileSave() calls */
 	bool loaded = false;          /* the last filterFileLoad() reached PacketFilter::load() */
-	bool migrated = false;        /* ... and read the old file */
+	bool migrated = false;        /* ... and read an older file */
+	bool moved_prev = false;      /* ... which was filter_cfg */
+	std::vector<std::string> unlinked;   /* every name passed to fs_unlink() */
 	FilterLoadResult last_load = FilterLoadResult::Loaded;
+
+	/* fs_unlink(<base>/name). The filter deletes filter_cfg and nothing else: any other name aborts. */
+	int unlink(const char *name)
+	{
+		unlinked.push_back(name);
+		if (strcmp(name, FILTER_PREV_FILE_NAME) != 0) abort();
+		if (prev_unlink_fails) return -EIO;
+		prev_exists = false;
+		prev_bytes.clear();
+		return 0;
+	}
 
 	/* RepeaterDataStore::formatFileSystem(): every file goes. */
 	bool formatFileSystem()
@@ -82,6 +110,8 @@ struct FilterFileStore {
 		if (format_fails) return false;
 		exists = false;
 		bytes.clear();
+		prev_exists = false;
+		prev_bytes.clear();
 		legacy_exists = false;
 		legacy_bytes.clear();
 		return true;
@@ -145,29 +175,49 @@ inline bool loadFrom(PacketFilter &filter, const std::vector<uint8_t> &file, Fil
 	return !in.failed();
 }
 
-/* FilterFile.cpp migrateLegacy(). */
-inline bool migrateLegacy(PacketFilter &filter, FilterFileStore &store)
+/* FilterFile.cpp removePrev(). */
+inline void removePrev(FilterFileStore &store)
 {
-	const int rc = store.legacy_stat_fails ? -EIO : (store.legacy_exists ? 0 : -ENOENT);   /* fs_stat() */
+	int rc = store.prev_stat_fails ? -EIO : (store.prev_exists ? 0 : -ENOENT);   /* fs_stat() */
+	if (rc == -ENOENT) return;
+	if (rc == 0) rc = store.unlink(FILTER_PREV_FILE_NAME);
+	(void)rc;   /* a failure is only logged */
+}
+
+/* FilterFile.cpp migrateFrom(), for FILTER_PREV_FILE_NAME or FILTER_LEGACY_FILE_NAME. */
+inline bool migrateFrom(PacketFilter &filter, FilterFileStore &store, const char *name, bool legacy)
+{
+	const bool prev = strcmp(name, FILTER_PREV_FILE_NAME) == 0;
+	const std::vector<uint8_t> &file = prev ? store.prev_bytes : store.legacy_bytes;
+	const size_t fail_at = prev ? store.prev_read_fails_at : store.legacy_read_fails_at;
+	const bool exists = prev ? store.prev_exists : store.legacy_exists;
+	const int rc = (prev ? store.prev_stat_fails : store.legacy_stat_fails) ? -EIO : (exists ? 0 : -ENOENT);
 	if (rc == -ENOENT) return false;
 	if (rc < 0) {
 		filter.resetEmpty();
 		return true;
 	}
-	if (store.legacy_open_fails) {                   /* fs_open(&file, path, FS_O_READ) < 0 */
+	if (prev ? store.prev_open_fails : store.legacy_open_fails) {   /* fs_open(&file, path, FS_O_READ) < 0 */
 		filter.resetEmpty();
 		return true;
 	}
-	/* fs_read(&file, &version, 1) */
-	const bool read_fails = store.legacy_read_fails || store.legacy_read_fails_at == 0;
-	const long n = read_fails ? -1 : (store.legacy_bytes.empty() ? 0 : 1);
-	const uint8_t version = n == 1 ? store.legacy_bytes[0] : 0;
-	if (n >= 0 && !(n == 1 && version == FILTER_FILE_VERSION)) {
-		return false;
+	bool read_ok;
+	if (legacy) {
+		/* fs_read(&file, &version, 1) */
+		const bool read_fails = (!prev && store.legacy_read_fails) || fail_at == 0;
+		const long n = read_fails ? -1 : (file.empty() ? 0 : 1);
+		const uint8_t version = n == 1 ? file[0] : 0;
+		if (n >= 0 && !(n == 1 && version == FILTER_FILE_VERSION)) {
+			return false;
+		}
+		store.migrated = n == 1;
+		/* n == 1 && fs_seek(&file, 0, FS_SEEK_SET) == 0 && loadFrom(...) */
+		read_ok = n == 1 && loadFrom(filter, file, store, fail_at);
+	} else {
+		store.migrated = true;
+		read_ok = loadFrom(filter, file, store, fail_at);
 	}
-	store.migrated = n == 1;
-	/* n == 1 && fs_seek(&file, 0, FS_SEEK_SET) == 0 && loadFrom(...) */
-	bool read_ok = n == 1 && loadFrom(filter, store.legacy_bytes, store, store.legacy_read_fails_at);
+	store.moved_prev = prev;
 	if (!read_ok) {
 		filter.resetEmpty();
 		return true;
@@ -175,6 +225,7 @@ inline bool migrateLegacy(PacketFilter &filter, FilterFileStore &store)
 
 	if (filterFileSave(filter, store)) {
 		filter.markSaved();
+		if (!legacy) removePrev(store);
 	} else {
 		/* An edit that changes nothing, so the deferred save tries once more. */
 		filter.setAdvertRatelimit(filter.advertRatelimit());
@@ -187,9 +238,11 @@ inline void filterFileLoad(PacketFilter &filter, FilterFileStore &store)
 {
 	store.loaded = false;
 	store.migrated = false;
+	store.moved_prev = false;
 	const int rc = store.stat_fails ? -EIO : (store.exists ? 0 : -ENOENT);   /* fs_stat(path, &ent) */
 	if (rc == -ENOENT) {
-		if (migrateLegacy(filter, store)) return;
+		if (migrateFrom(filter, store, FILTER_PREV_FILE_NAME, false)) return;
+		if (migrateFrom(filter, store, FILTER_LEGACY_FILE_NAME, true)) return;
 		filter.resetFresh();
 		return;
 	}
@@ -201,10 +254,12 @@ inline void filterFileLoad(PacketFilter &filter, FilterFileStore &store)
 		filter.resetEmpty();
 		return;
 	}
-	loadFrom(filter, store.bytes, store);   /* a read failure is only logged */
+	const bool read_ok = loadFrom(filter, store.bytes, store, store.read_fails_at);
+	if (!read_ok) return;   /* only logged: what was read is kept */
+	removePrev(store);
 }
 
-/* FilterFile.cpp filterFileSave(): zephcore_fs_atomic_write() of save()'s bytes to <base>/filter_cfg, which
+/* FilterFile.cpp filterFileSave(): zephcore_fs_atomic_write() of save()'s bytes to <base>/jfilter, which
  * writes a temp file and renames it over the old one; on any failure the old file is left as it was. */
 inline bool filterFileSave(const PacketFilter &filter, FilterFileStore &store)
 {
@@ -243,8 +298,8 @@ public:
 	int64_t uptime_ms = 0;                           /* k_uptime_get() */
 	const FilterMeshRegion *recv_pkt_region = NULL;  /* RepeaterMesh::onRecvPacket() derives it */
 	/* allowPacketForward()'s stock refusals, between the filter check and onForwardAllowed(): disable_fwd,
-	 * the flood hop limits, loop detection, FwdFilter::matches(), the twin guard, roleAllowsForward(),
-	 * FwdFilter::overLimit(). */
+	 * the flood hop limits, loop detection, the twin guard, roleAllowsForward(), and FwdFilter::onRequest()
+	 * (upstream's dead-pair filter). */
 	bool stock_checks_pass = true;
 
 	FilterMeshObserved seen;
@@ -261,8 +316,9 @@ public:
 	 * PacketFilterRegionResolver(region_map). */
 	bool handlePacketFilterCommand(const char *command, char *reply)
 	{
-		if (strncmp(command, "filter", 6) != 0 || (command[6] != ' ' && command[6] != 0)) return false;
-		const char *args = command + 6;
+		const size_t word = sizeof(FILTER_CLI_WORD) - 1;
+		if (strncmp(command, FILTER_CLI_WORD, word) != 0 || (command[word] != ' ' && command[word] != 0)) return false;
+		const char *args = command + word;
 		while (*args == ' ') args++;
 
 		filterCli(_packet_filter, *_regions, args, reply);

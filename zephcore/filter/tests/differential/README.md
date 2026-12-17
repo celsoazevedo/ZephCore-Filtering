@@ -115,11 +115,20 @@ function by function (each piece names the firmware function); what the firmware
 surroundings is an input: `k_uptime_get()` is the protocol clock, `recv_pkt_region` the rx `region`,
 `_radio->getEstAirtimeFor()` the rx `air`, and `stock` stands for every stock refusal between the filter's
 check and its forward commit: `disable_fwd`, the flood hop limits, loop detection, and the checks upstream's
-repeater adds after them (its own blacklists and request limit, the twin guard, and `roleAllowsForward`),
-none of which the protocol models (the region check is kept as written). `FilterFile.cpp`'s load decision and
-atomic save run over an in-memory file. The packet is parsed by ZephCore's `Dispatcher::tryParsePacket` into
-a zero-filled slot and handed to `Mesh::onRecvPacket` through the mirrored `RepeaterMesh::onRecvPacket`
-(which clears the content verdict before the call), as the oracle does with the reference's core.
+repeater adds after them (the twin guard, `roleAllowsForward`, and its own dead-pair filter), none of which the
+protocol models (the region check is kept as written). `FilterFile.cpp`'s load decision and atomic save run over
+an in-memory file.
+The packet is parsed by ZephCore's `Dispatcher::tryParsePacket` into a zero-filled slot and handed to
+`Mesh::onRecvPacket` through the mirrored `RepeaterMesh::onRecvPacket` (which clears the content verdict before
+the call), as the oracle does with the reference's core.
+
+**The command word.** The recorded sessions and the protocol use the reference's word, `filter`: a `cli`
+command is the text after it. The native driver puts this port's word, `jfilter` (`FILTER_CLI_WORD`), before
+that text, as the repeater's console line, and names `filter` again in the two usage replies that name the
+word (`Err - usage: jfilter chan add ...` and `... chan del ...`). The sessions, the fuzzer, and the
+comparator are therefore unchanged; `../unit/cli_*_tests.cpp` and `mesh_default_tests.cpp` pin the replies with
+`jfilter`. The libFuzzer targets in `../fuzz/` call `filterCli()` below the word and need no
+translation.
 
 Region names: `filter_native` resolves them with the real `RegionMap` (it is identical to the reference's
 for `putRegion`, `findByName`, and `findByNamePrefix`) and runs `RuleRegionTable`, a restatement of the same
@@ -225,6 +234,7 @@ to 12 entries, at least five of them this node's key, with the next hop among th
   seen-table and real signatures.
 - Filesystem faults are not reachable through the protocol; `filter_mesh.h` has switches for them.
 - `RepeaterMesh::handleCommand`'s own prefix handling (blank lines, the `XX|` remote header) is not driven;
-  the protocol enters at `handlePacketFilterCommand` with the serial console's reply size.
+  the protocol enters at `handlePacketFilterCommand`, with this port's word, and the serial console's reply
+  size.
 - Built and run on macOS (Apple clang 21, arm64) and on Linux (GCC 13.3, Ubuntu 24.04, aarch64, in a
   container). Not yet built or run on x86-64, which is what GitHub's runners are.

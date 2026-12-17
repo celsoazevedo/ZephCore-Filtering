@@ -131,19 +131,19 @@ class Firmware(devlib.NativeTarget):
 
 def probe(con, fw, what, timeout=10.0):
     """The event loop still answers the console: a blank line (ends a half-typed line, commits a
-    `region load`), then `filter`, whose reply must be a status line within the timeout."""
+    `region load`), then `jfilter`, whose reply must be a status line within the timeout."""
     fw.check_alive(what)
     try:
         con.send_raw(b"\r\r")
         con.drain(quiet=0.3, limit=30.0)
-        r = con.cmd("filter", timeout=timeout)
+        r = con.cmd(devlib.WORD, timeout=timeout)
     except CheckError as e:
         fw.check_alive(what)
         raise Finding("hang during %s: %s" % (what, e))
     st = devlib.parse_status(r.s)
     if st is None:
         # a stray reply (a queued command's) can come first; one retry
-        r = con.cmd("filter", timeout=timeout)
+        r = con.cmd(devlib.WORD, timeout=timeout)
         st = devlib.parse_status(r.s)
     if st is None:
         fw.check_alive(what)

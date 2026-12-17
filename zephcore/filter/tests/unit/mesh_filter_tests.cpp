@@ -25,7 +25,7 @@ struct NoRegions final : FilterRegionResolver {
 	const char *resolveRegion(const char *) override { return NULL; }
 };
 
-/* The node under test: a fresh filter (Public stored) switched on with `filter on`, as the reference boots (a
+/* The node under test: a fresh filter (Public stored) switched on with `jfilter on`, as the reference boots (a
  * fresh node starts off here, PARITY #13); floods arrive unscoped. */
 struct Node : BasicMeshFixture<FilterMesh> {
 	FilterFileStore store;
@@ -42,7 +42,7 @@ struct Node : BasicMeshFixture<FilterMesh> {
 	std::string cli(const char *args)
 	{
 		char reply[CLI_REPLY_SIZE] = { 0 };
-		const std::string command = std::string("filter ") + args;
+		const std::string command = std::string("jfilter ") + args;
 		CHECK(mesh.handlePacketFilterCommand(command.c_str(), reply));
 		return reply;
 	}

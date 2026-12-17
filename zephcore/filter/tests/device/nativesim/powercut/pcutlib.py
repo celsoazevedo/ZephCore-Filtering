@@ -18,9 +18,12 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 import devlib  # noqa: E402
 
-CFG = devlib.FILTER_FILE          # /repeater/filter_cfg
+CFG = devlib.FILTER_FILE          # /repeater/jfilter
 TMP = CFG + ".tmp"
-OLD = devlib.LEGACY_FILE          # /repeater/filter
+PREV = devlib.PREV_FILE           # /repeater/filter_cfg, the file of 1.18.3-f1 to 1.19.0-f1
+OLD = devlib.LEGACY_FILE          # /repeater/filter, upstream's FwdFilter table since 1.19.1
+UP_EMPTY = bytes([0x46, 2, 0, 0])  # that table with no pairs: what upstream's boot load writes over a file it cannot read
+W = devlib.WORD                   # jfilter
 LFS_OFFSET = 0x100000             # linux_common.overlay lfs_partition
 LFS_SIZE = 0x80000
 BLOCK = 4096
@@ -224,9 +227,10 @@ class Model:
 		self.fn = devlib.FilterNative(exe)
 
 	def cmd(self, line):
-		"""Reply text of a console line `filter ...`."""
-		text = line[6:].lstrip(" ")
-		return self.fn.cli(text.encode("latin-1")).decode("latin-1")
+		"""Reply text of a console line `jfilter ...`, as the firmware words it."""
+		assert line == W or line.startswith(W + " "), line
+		text = line[len(W):].lstrip(" ")
+		return devlib.as_ours(self.fn.cli(text.encode("latin-1"))).decode("latin-1")
 
 	def load(self, data):
 		"""Boot the model on this file (None: no file, a first boot)."""
@@ -242,12 +246,12 @@ class Model:
 		return self.fn.cfg()
 
 	def status(self):
-		return devlib.parse_status(self.cmd("filter"))
+		return devlib.parse_status(self.cmd(W))
 
 	def all_chan_names(self):
 		out, start = [], 0
 		for _ in range(64):
-			items, nxt = devlib.parse_chans(self.cmd("filter chan list %d" % start if start else "filter chan list"))
+			items, nxt = devlib.parse_chans(self.cmd(W + (" chan list %d" % start if start else " chan list")))
 			out += [n for _, n, _ in items]
 			if nxt is None:
 				return out
@@ -275,8 +279,8 @@ class _Adapter:
 def snapshot(cmd):
 	"""Status line, every rule and every channel, through cmd(line) -> reply text."""
 	a = _Adapter(cmd)
-	return {"status": cmd("filter"), "rules": devlib.all_lines(a, "filter list"),
-		"chans": devlib.all_lines(a, "filter chan list")}
+	return {"status": cmd(W), "rules": devlib.all_lines(a, W + " list"),
+		"chans": devlib.all_lines(a, W + " chan list")}
 
 
 def con_cmd(con):
@@ -364,19 +368,19 @@ class Gen:
 				parts.append("throttle=%d" % r.randint(1, 65535))
 			elif k == "action":
 				parts.append("action=" + r.choice(["drop", "forward"]))
-		line = "filter add " + " ".join(parts)
+		line = "jfilter add " + " ".join(parts)
 		while len(line) > 180:
 			parts.pop()
-			line = "filter add " + " ".join(parts)
+			line = "jfilter add " + " ".join(parts)
 		return line
 
 	def chan_add(self):
 		r = self.rng
 		self.serial += 1
 		if r.random() < 0.5:
-			return "filter chan add #%s%d" % (r.choice(WORDS), self.serial)
+			return "jfilter chan add #%s%d" % (r.choice(WORDS), self.serial)
 		key = rbytes(r, r.choice([16, 32])).hex()
-		return "filter chan add %s%d %s" % (r.choice(WORDS).capitalize(), self.serial, key)
+		return "jfilter chan add %s%d %s" % (r.choice(WORDS).capitalize(), self.serial, key)
 
 	def one(self, n, rmax, chans, cmax):
 		r = self.rng
@@ -389,24 +393,24 @@ class Gen:
 		if kind == "add":
 			return self.rule(chans)
 		if kind == "del":
-			return "filter del %d" % r.randrange(n)
+			return "jfilter del %d" % r.randrange(n)
 		if kind == "move":
-			return "filter move %d %d" % (r.randrange(n), r.randrange(n))
+			return "jfilter move %d %d" % (r.randrange(n), r.randrange(n))
 		if kind == "endis":
-			return "filter %s %d" % (r.choice(["enable", "disable"]), r.randrange(n))
+			return "jfilter %s %d" % (r.choice(["enable", "disable"]), r.randrange(n))
 		if kind == "clear":
-			return "filter clear"
+			return "jfilter clear"
 		if kind == "chan_add":
 			return self.chan_add()
 		if kind == "chan_del":
 			name = r.choice(chans)
-			return 'filter chan del "%s"' % name if " " in name else "filter chan del %s" % name
+			return 'jfilter chan del "%s"' % name if " " in name else "jfilter chan del %s" % name
 		if kind == "rate":
-			return "filter ratelimit advert %d" % r.choice([0, 1, 2, 24, 48, 168, 720, r.randint(0, 720)])
+			return "jfilter ratelimit advert %d" % r.choice([0, 1, 2, 24, 48, 168, 720, r.randint(0, 720)])
 		if kind == "onoff":
-			return "filter " + r.choice(["on", "off"])
-		return r.choice(["filter list", "filter get %d" % r.randrange(max(n, 1)), "filter stats", "filter chan list",
-				 "filter ratelimit"])
+			return "jfilter " + r.choice(["on", "off"])
+		return r.choice(["jfilter list", "jfilter get %d" % r.randrange(max(n, 1)), "jfilter stats", "jfilter chan list",
+				 "jfilter ratelimit"])
 
 	def burst_len(self):
 		r = self.rng.random()

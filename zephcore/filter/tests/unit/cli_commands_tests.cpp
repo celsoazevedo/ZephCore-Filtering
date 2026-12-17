@@ -5,7 +5,8 @@
  * The session tables are the replies of the reference oracle (tests/oracle, reference @ 602d3f4b) to the
  * same commands, starting from a first boot (Public stored) with the listed regions defined; "@flush" is
  * whether the reference then wrote its config (an edit happened), "@cfg" the bytes it wrote. The
- * exhaustive tests compare against the reference's own formulas (strtol, strtof + lroundf, "%.2f").
+ * exhaustive tests compare against the reference's own formulas (strtol, strtof + lroundf, "%.2f"). The two
+ * `chan` usage replies name this port's command word, `jfilter`, where the reference's name `filter`.
  */
 
 #include "test.h"
@@ -615,7 +616,7 @@ static const Step REPLIES[] = {
 	{ "chan list 32", "Err - chan list start index must be 0..31" },
 	{ "chan list -1", "Err - chan list start index must be 0..31" },
 	{ "chan list 0 junk", "Err - usage: chan list [<start-idx>]" },
-	{ "chan add", "Err - usage: filter chan add <name> [<psk-hex>]" },
+	{ "chan add", "Err - usage: jfilter chan add <name> [<psk-hex>]" },
 	{ "chan add #", "Err - empty chan name" },
 	{ "chan add nnnnnnnnnnnnnnnn", "Err - name too long" },
 	{ "chan add nnnnnnnnnnnnnnn", "Err - psk required for non-# names" },
@@ -630,11 +631,11 @@ static const Step REPLIES[] = {
 	{ "chan add x #a12233445566778899aabbccddeeff0", "Err - bad psk or store full" },
 	{ "chan add #x \"\"", "OK - chan #x h=4C" },
 	{ "chan add #y 00112233445566778899aabbccddeeff", "OK - chan #y h=A8" },
-	{ "chan add x 00112233445566778899aabbccddeeff extra", "Err - usage: filter chan add <name> [<psk-hex>]" },
+	{ "chan add x 00112233445566778899aabbccddeeff extra", "Err - usage: jfilter chan add <name> [<psk-hex>]" },
 	{ "chan add plain", "Err - psk required for non-# names" },
-	{ "chan del", "Err - usage: filter chan del <name>" },
+	{ "chan del", "Err - usage: jfilter chan del <name>" },
 	{ "chan del nosuch", "Err - unknown channel" },
-	{ "chan del Public junk", "Err - usage: filter chan del <name>" },
+	{ "chan del Public junk", "Err - usage: jfilter chan del <name>" },
 	{ "chan del #x", "OK - chan #x deleted" },
 	{ "chan del #y", "OK - chan #y deleted" },
 	{ "chan list 1", "Err - start index 1 is past the last channel (0)" },

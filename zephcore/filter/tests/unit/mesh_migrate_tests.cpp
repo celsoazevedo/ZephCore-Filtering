@@ -1,14 +1,14 @@
 /*
  * SPDX-License-Identifier: MIT
- * The move of the filter's file from <base>/filter (versions f1 and f2) to <base>/filter_cfg, through the
- * repeater's boot load (support/filter_mesh.h's copy of FilterFile.cpp): what an upgraded node keeps, what it
- * writes, and what it leaves alone.
+ * The move of the filter's file to <base>/jfilter from <base>/filter (versions f1 and f2) and from
+ * <base>/filter_cfg (1.18.3-f1 to 1.19.0-f1), through the repeater's boot load (support/filter_mesh.h's copy of
+ * FilterFile.cpp): what an upgraded node keeps, what it writes, and what it deletes or leaves alone.
  *
  * Fixtures are independent of the code under test: the reference's recorded files from
  * tests/differential/sessions/10-persistence.session (a two-rule, two-channel file and the first-boot file),
  * variants of them derived by hand from the format (header: version, enabled, rules, channels, spare, window
- * u16 LE; 190-byte rule records closed by a CRC; 50-byte channel records), and an upstream FwdFilter blob
- * written by hand from FwdFilter::save().
+ * u16 LE; 190-byte rule records closed by a CRC; 50-byte channel records), and upstream FwdFilter files
+ * written by hand from FwdFilter::save() of ZephCore 1.18.3 (version 1) and 1.19.1 (version 2).
  */
 
 #include "test.h"
@@ -18,6 +18,7 @@
 #include <stdio.h>
 
 #include <string>
+#include <vector>
 
 using namespace filter_test;
 
@@ -44,6 +45,10 @@ const char *const FRESH_OFF_HEX =
 	"070000010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011";
 /* FwdFilter::save(): 'F', version 1, enabled, req.limit 5, one repeater (ab), one source rule (12 > 34). */
 const char *const FWD_FILTER_HEX = "46010105010101ab00001201340000000000";
+/* 1.19.1's FwdFilter::save(): 'F', version 2, no pairs; what its boot load writes over a file it cannot read. */
+const char *const FWD_TABLE_EMPTY_HEX = "46020000";
+/* The same with one pair, 12 > 34: dead after 8 unanswered requests, 3 refused. */
+const char *const FWD_TABLE_HEX = "4602010012000000344605030000c80000000000";
 
 const char *const RULE0 =
 	"forward type=txt,data hops=[2,*] chan=#chan32 region=TestNorth,unscoped sender=^X text=^y hits=0 air=0s";
@@ -67,7 +72,7 @@ struct Boot : BasicMeshFixture<FilterMesh> {
 	std::string cli(const char *args)
 	{
 		char reply[CLI_REPLY_SIZE] = { 0 };
-		const std::string command = std::string("filter") + (args[0] ? " " : "") + args;
+		const std::string command = std::string("jfilter") + (args[0] ? " " : "") + args;
 		CHECK(mesh.handlePacketFilterCommand(command.c_str(), reply));
 		return reply;
 	}
@@ -106,6 +111,17 @@ FilterFileStore oldNode(const Bytes &file)
 	return store;
 }
 
+/* A node that last ran 1.18.3-f1 to 1.19.0-f1: only filter_cfg. */
+FilterFileStore prevNode(const Bytes &file)
+{
+	FilterFileStore store;
+	store.prev_exists = true;
+	store.prev_bytes = file;
+	return store;
+}
+
+const std::vector<std::string> PREV_ONLY = { "filter_cfg" };
+
 /* The two-rule state: every rule, both channels, the status line. */
 void checkTwoRules(Boot &n, const char *state, int hours)
 {
@@ -117,7 +133,7 @@ void checkTwoRules(Boot &n, const char *state, int hours)
 
 }
 
-TEST(mesh_migrate_f2, "FILT-MESH-016", "An f2 file at the old name, on or off, with rules, channels and a window: same state, filter_cfg written at boot with the same bytes, old file untouched")
+TEST(mesh_migrate_f2, "FILT-MESH-016", "An f2 file at the old name, on or off, with rules, channels and a window: same state, jfilter written at boot with the same bytes, old file untouched")
 {
 	for (int on = 0; on <= 1; on++) {
 		const Bytes old = twoRules(on != 0, 48);
@@ -132,12 +148,12 @@ TEST(mesh_migrate_f2, "FILT-MESH-016", "An f2 file at the old name, on or off, w
 			checkTwoRules(n, on ? "on" : "off", 48);
 		}
 		{
-			/* the next boot reads filter_cfg and writes nothing */
+			/* the next boot reads jfilter and writes nothing */
 			Boot n(store);
 			CHECK(store.loaded && !store.migrated && store.last_load == FilterLoadResult::Loaded);
 			CHECK(store.save_attempts == 1);
 			checkTwoRules(n, on ? "on" : "off", 48);
-			/* an edit is saved to filter_cfg; the old file stays as f2 left it */
+			/* an edit is saved to jfilter; the old file stays as f2 left it */
 			n.mesh.uptime_ms = 1000;
 			CHECK(n.cli("ratelimit advert 2") == "OK - advert ratelimit 2h");
 			n.loopAt(4000);
@@ -149,7 +165,7 @@ TEST(mesh_migrate_f2, "FILT-MESH-016", "An f2 file at the old name, on or off, w
 	}
 }
 
-TEST(mesh_migrate_f1, "FILT-MESH-017", "The first-boot file of f1 (on, Public) at the old name stays on, and is written to filter_cfg at boot")
+TEST(mesh_migrate_f1, "FILT-MESH-017", "The first-boot file of f1 (on, Public) at the old name stays on, and is written to jfilter at boot")
 {
 	FilterFileStore store = oldNode(fromHex(F1_FIRST_BOOT_HEX));
 	Boot n(store);
@@ -160,9 +176,9 @@ TEST(mesh_migrate_f1, "FILT-MESH-017", "The first-boot file of f1 (on, Public) a
 	CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
 }
 
-TEST(mesh_migrate_not_ours, "FILT-MESH-018", "An upstream FwdFilter blob or an empty file at the old name: a fresh node, the old file left alone")
+TEST(mesh_migrate_not_ours, "FILT-MESH-018", "An upstream FwdFilter file (1.18.3 or 1.19.1) or an empty file at the old name: a fresh node, the old file left alone")
 {
-	const Bytes inputs[] = { fromHex(FWD_FILTER_HEX), Bytes() };
+	const Bytes inputs[] = { fromHex(FWD_FILTER_HEX), fromHex(FWD_TABLE_EMPTY_HEX), fromHex(FWD_TABLE_HEX), Bytes() };
 	for (const Bytes &old : inputs) {
 		FilterFileStore store = oldNode(old);
 		Boot n(store);
@@ -175,7 +191,7 @@ TEST(mesh_migrate_not_ours, "FILT-MESH-018", "An upstream FwdFilter blob or an e
 	}
 }
 
-TEST(mesh_migrate_damaged, "FILT-MESH-019", "A damaged old file loads as it would from filter_cfg (header cut: empty and off; bad rule record: the rules before it) and that state is written at boot")
+TEST(mesh_migrate_damaged, "FILT-MESH-019", "A damaged old file loads as it would from jfilter (header cut: empty and off; bad rule record: the rules before it) and that state is written at boot")
 {
 	{
 		const Bytes old = fromHex("070102");
@@ -203,7 +219,7 @@ TEST(mesh_migrate_damaged, "FILT-MESH-019", "A damaged old file loads as it woul
 	}
 }
 
-TEST(mesh_migrate_cfg_wins, "FILT-MESH-020", "With filter_cfg present the old file is ignored; a later FwdFilter save to the old name changes nothing here")
+TEST(mesh_migrate_cfg_wins, "FILT-MESH-020", "With jfilter present the old file is ignored; a later FwdFilter save to the old name changes nothing here")
 {
 	FilterFileStore store = oldNode(twoRules(true, 48));
 	store.exists = true;
@@ -213,22 +229,22 @@ TEST(mesh_migrate_cfg_wins, "FILT-MESH-020", "With filter_cfg present the old fi
 		CHECK(store.loaded && !store.migrated && store.save_attempts == 0);
 		CHECK(n.cli("") == status("on", 0, 1, 0));
 	}
-	/* migrated, then upstream's `idkfa` saves its blob over the old name */
+	/* migrated, then upstream's boot load writes its table over the old name */
 	FilterFileStore up = oldNode(twoRules(false, 48));
 	{
 		Boot n(up);
 		CHECK(up.migrated && up.save_attempts == 1);
 	}
-	up.legacy_bytes = fromHex(FWD_FILTER_HEX);
+	up.legacy_bytes = fromHex(FWD_TABLE_EMPTY_HEX);
 	{
 		Boot n(up);
 		CHECK(up.loaded && !up.migrated && up.save_attempts == 1);
-		CHECK(up.bytes == twoRules(false, 48) && toHex(up.legacy_bytes) == FWD_FILTER_HEX);
+		CHECK(up.bytes == twoRules(false, 48) && toHex(up.legacy_bytes) == FWD_TABLE_EMPTY_HEX);
 		checkTwoRules(n, "off", 48);
 	}
 }
 
-TEST(mesh_migrate_power_cut, "FILT-MESH-021", "A power cut before filter_cfg is in place, or an old file that cannot be read, leaves the old file for the next boot to migrate; a cut after it changes nothing")
+TEST(mesh_migrate_power_cut, "FILT-MESH-021", "A power cut before jfilter is in place, or an old file that cannot be read, leaves the old file for the next boot to migrate; a cut after it changes nothing")
 {
 	const Bytes old = twoRules(true, 48);
 	{
@@ -247,7 +263,7 @@ TEST(mesh_migrate_power_cut, "FILT-MESH-021", "A power cut before filter_cfg is 
 		checkTwoRules(n, "on", 48);
 	}
 	{
-		/* cut right after the write: the next boot loads filter_cfg */
+		/* cut right after the write: the next boot loads jfilter */
 		FilterFileStore store = oldNode(old);
 		{ Boot n(store); }
 		Boot n(store);
@@ -294,7 +310,7 @@ TEST(mesh_migrate_read_error, "FILT-MESH-022", "A read error part-way through th
 	}
 	{
 		/* the same cut as a file that ends there, with no read error: rule 0 moves, without channels, as
-		 * the same file at filter_cfg loads (then saved by an edit that changes nothing) */
+		 * the same file at jfilter loads (then saved by an edit that changes nothing) */
 		const Bytes cut(old.begin(), old.begin() + HDR + RULE + 10);
 		FilterFileStore store = oldNode(cut);
 		Boot n(store);
@@ -314,7 +330,7 @@ TEST(mesh_migrate_read_error, "FILT-MESH-022", "A read error part-way through th
 	}
 }
 
-TEST(mesh_migrate_write_fails, "FILT-MESH-023", "A failed write of filter_cfg at boot leaves the state edited: the save 3 s later writes it, even after upstream has written over the old file")
+TEST(mesh_migrate_write_fails, "FILT-MESH-023", "A failed write of jfilter at boot leaves the state edited: the save 3 s later writes it, even after upstream has written over the old file")
 {
 	const Bytes old = twoRules(false, 48);
 	FilterFileStore store = oldNode(old);
@@ -324,8 +340,8 @@ TEST(mesh_migrate_write_fails, "FILT-MESH-023", "A failed write of filter_cfg at
 		CHECK(store.migrated && store.save_attempts == 1 && !store.exists);
 		CHECK(n.mesh.msUntilPacketFilterSave() == 3000);
 		checkTwoRules(n, "off", 48);
-		/* `idkfa` before the save: upstream's blob replaces the old file */
-		store.legacy_bytes = fromHex(FWD_FILTER_HEX);
+		/* upstream's boot load, before the save: its table replaces the old file */
+		store.legacy_bytes = fromHex(FWD_TABLE_EMPTY_HEX);
 		store.write_fails = false;
 		n.loopAt(3000);
 		CHECK(store.save_attempts == 2 && store.bytes == old);
@@ -348,11 +364,11 @@ TEST(mesh_migrate_write_fails, "FILT-MESH-023", "A failed write of filter_cfg at
 	}
 }
 
-TEST(mesh_migrate_stat_error, "FILT-MESH-024", "A stat error other than -ENOENT on filter_cfg or on the old file: empty and off, nothing written, both files kept for the next boot")
+TEST(mesh_migrate_stat_error, "FILT-MESH-024", "A stat error other than -ENOENT on jfilter or on the old file: empty and off, nothing written, both files kept for the next boot")
 {
 	const Bytes old = twoRules(true, 48);
 	for (int which = 0; which < 3; which++) {
-		/* 0: filter_cfg absent, its stat fails; 1: the old file's stat fails; 2: filter_cfg present, its stat fails */
+		/* 0: jfilter absent, its stat fails; 1: the old file's stat fails; 2: jfilter present, its stat fails */
 		FilterFileStore store = oldNode(old);
 		if (which == 2) {
 			store.exists = true;
@@ -372,4 +388,199 @@ TEST(mesh_migrate_stat_error, "FILT-MESH-024", "A stat error other than -ENOENT 
 		CHECK(store.loaded && store.migrated == (which != 2) && store.bytes == old && store.legacy_bytes == old);
 		checkTwoRules(n, "on", 48);
 	}
+}
+
+TEST(mesh_move_prev, "FILT-MESH-026", "filter_cfg of 1.18.3-f1 to 1.19.0-f1, on or off, damaged or not: the state it loads is written to jfilter at boot, then filter_cfg is deleted; the next boot loads jfilter")
+{
+	for (int on = 0; on <= 1; on++) {
+		const Bytes cfg = twoRules(on != 0, 48);
+		FilterFileStore store = prevNode(cfg);
+		{
+			Boot n(store);
+			CHECK(store.migrated && store.moved_prev && store.last_load == FilterLoadResult::Loaded);
+			CHECK(store.save_attempts == 1 && store.exists && store.bytes == cfg);
+			CHECK(!store.prev_exists && store.unlinked == PREV_ONLY);
+			CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
+			checkTwoRules(n, on ? "on" : "off", 48);
+		}
+		Boot n(store);
+		CHECK(store.loaded && !store.migrated && store.save_attempts == 1 && store.unlinked == PREV_ONLY);
+		checkTwoRules(n, on ? "on" : "off", 48);
+	}
+	/* a header cut short: empty and off, as the same file at jfilter loads, and that is what is written */
+	FilterFileStore store = prevNode(fromHex("070102"));
+	Boot n(store);
+	CHECK(store.moved_prev && store.last_load == FilterLoadResult::Damaged);
+	CHECK(toHex(store.bytes) == "07000000000000" && !store.prev_exists && store.unlinked == PREV_ONLY);
+}
+
+TEST(mesh_move_prev_wins, "FILT-MESH-027", "filter_cfg and the old file of f1 and f2 both present (a node moved by 1.18.3-f1 or 1.19.0-f1): filter_cfg is moved, the old file is not read or touched")
+{
+	const Bytes olds[] = { twoRules(false, 2), fromHex(FWD_TABLE_HEX) };
+	for (const Bytes &old : olds) {
+		FilterFileStore store = prevNode(twoRules(true, 48));
+		store.legacy_exists = true;
+		store.legacy_bytes = old;
+		Boot n(store);
+		CHECK(store.moved_prev && store.bytes == twoRules(true, 48) && !store.prev_exists);
+		CHECK(store.legacy_exists && store.legacy_bytes == old && store.unlinked == PREV_ONLY);
+		checkTwoRules(n, "on", 48);
+	}
+}
+
+TEST(mesh_move_stale_prev, "FILT-MESH-028", "jfilter with a filter_cfg left by a downgrade: jfilter loads, then filter_cfg is deleted; a read error on jfilter, a stat error on filter_cfg, or a failed delete leaves it for the next boot")
+{
+	for (int fault = -1; fault < 3; fault++) {
+		/* -1: none; 0: a read of jfilter fails part-way; 1: filter_cfg's stat fails; 2: its delete fails */
+		FilterFileStore store;
+		store.exists = true;
+		store.bytes = twoRules(true, 48);
+		store.prev_exists = true;
+		store.prev_bytes = fromHex(FRESH_OFF_HEX);   /* what 1.19.0-f1 saves on a node it finds no file of */
+		store.legacy_exists = true;
+		store.legacy_bytes = fromHex(FWD_TABLE_EMPTY_HEX);
+		if (fault == 0) store.read_fails_at = HDR + RULE + 10;
+		if (fault == 1) store.prev_stat_fails = true;
+		if (fault == 2) store.prev_unlink_fails = true;
+		{
+			Boot n(store);
+			CHECK(store.loaded && !store.migrated && store.save_attempts == 0);
+			CHECK(store.prev_exists == (fault >= 0));
+			CHECK(store.unlinked.size() == (fault == -1 || fault == 2 ? 1u : 0u));
+			CHECK(toHex(store.legacy_bytes) == FWD_TABLE_EMPTY_HEX && store.bytes == twoRules(true, 48));
+			if (fault == 0) {
+				CHECK(n.cli("") == status("on", 1, 0, 48));   /* what was read is kept, as before */
+			} else {
+				checkTwoRules(n, "on", 48);
+			}
+		}
+		if (fault < 0) continue;
+		store.read_fails_at = SIZE_MAX;
+		store.prev_stat_fails = store.prev_unlink_fails = false;
+		Boot n(store);
+		CHECK(!store.prev_exists && store.save_attempts == 0);
+		checkTwoRules(n, "on", 48);
+	}
+}
+
+TEST(mesh_move_prev_write_fails, "FILT-MESH-029", "A failed write of jfilter while moving filter_cfg deletes nothing: the save 3 s later writes jfilter and the next boot deletes filter_cfg; a power cut before that save moves filter_cfg again")
+{
+	const Bytes cfg = twoRules(false, 48);
+	FilterFileStore store = prevNode(cfg);
+	store.write_fails = true;
+	{
+		Boot n(store);
+		CHECK(store.moved_prev && store.save_attempts == 1 && !store.exists);
+		CHECK(store.prev_exists && store.prev_bytes == cfg && store.unlinked.empty());
+		CHECK(n.mesh.msUntilPacketFilterSave() == 3000);
+		checkTwoRules(n, "off", 48);
+		store.write_fails = false;
+		n.loopAt(3000);
+		CHECK(store.save_attempts == 2 && store.bytes == cfg && store.prev_exists && store.unlinked.empty());
+	}
+	{
+		Boot n(store);
+		CHECK(store.loaded && !store.migrated && !store.prev_exists && store.unlinked == PREV_ONLY);
+		checkTwoRules(n, "off", 48);
+	}
+	FilterFileStore again = prevNode(cfg);
+	again.write_fails = true;
+	{
+		Boot n(again);
+	}
+	again.write_fails = false;
+	Boot n(again);
+	CHECK(again.moved_prev && again.bytes == cfg && !again.prev_exists && again.unlinked == PREV_ONLY);
+	checkTwoRules(n, "off", 48);
+}
+
+TEST(mesh_move_prev_errors, "FILT-MESH-030", "A stat error on jfilter or filter_cfg, or an open or read error on filter_cfg: empty and off, nothing written or deleted, the old file of f1 and f2 not read; the next boot moves filter_cfg")
+{
+	const Bytes cfg = twoRules(true, 48);
+	for (int which = 0; which < 4; which++) {
+		/* 0: jfilter's stat fails; 1: filter_cfg's stat fails; 2: its open fails; 3: a read part-way fails */
+		FilterFileStore store = prevNode(cfg);
+		store.legacy_exists = true;
+		store.legacy_bytes = twoRules(false, 2);
+		if (which == 0) store.stat_fails = true;
+		if (which == 1) store.prev_stat_fails = true;
+		if (which == 2) store.prev_open_fails = true;
+		if (which == 3) store.prev_read_fails_at = HDR + RULE + 10;
+		{
+			Boot n(store);
+			CHECK(store.save_attempts == 0 && !store.exists && store.unlinked.empty());
+			CHECK(store.prev_exists && store.prev_bytes == cfg && store.legacy_bytes == twoRules(false, 2));
+			CHECK(!n.mesh._packet_filter.isEnabled() && n.mesh._packet_filter.numRules() == 0 &&
+			      n.mesh._packet_filter.numChannels() == 0);
+			CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
+		}
+		store.stat_fails = store.prev_stat_fails = store.prev_open_fails = false;
+		store.prev_read_fails_at = SIZE_MAX;
+		Boot n(store);
+		CHECK(store.moved_prev && store.bytes == cfg && !store.prev_exists && store.unlinked == PREV_ONLY);
+		checkTwoRules(n, "on", 48);
+	}
+}
+
+TEST(mesh_move_never_lost, "FILT-MESH-031", "Every combination of the three files and their faults: a boot deletes only filter_cfg, never touches the old file of f1 and f2, rewrites no jfilter it found, and deletes filter_cfg only when jfilter loads to the state in RAM")
+{
+	const Bytes a = twoRules(true, 48), b = twoRules(false, 2), c = twoRules(true, 5);
+	const Bytes damaged = fromHex("070102");
+	int boots = 0;
+	for (int j = 0; j < 6; j++) {
+		for (int p = 0; p < 7; p++) {
+			for (int l = 0; l < 6; l++) {
+				for (int wf = 0; wf <= 1; wf++) {
+					/* jfilter: absent, valid, damaged, stat, open or read error */
+					FilterFileStore store;
+					store.exists = j > 0;
+					store.bytes = j == 2 ? damaged : a;
+					if (j == 0) store.bytes.clear();
+					store.stat_fails = j == 3;
+					store.open_fails = j == 4;
+					if (j == 5) store.read_fails_at = HDR + 10;
+					/* filter_cfg: absent, valid, damaged, stat, open or read error, failed delete */
+					store.prev_exists = p > 0;
+					store.prev_bytes = p == 2 ? damaged : b;
+					if (p == 0) store.prev_bytes.clear();
+					store.prev_stat_fails = p == 3;
+					store.prev_open_fails = p == 4;
+					if (p == 5) store.prev_read_fails_at = HDR + 10;
+					store.prev_unlink_fails = p == 6;
+					/* the old file: absent, this filter's, upstream's table, stat, open or read error */
+					store.legacy_exists = l > 0;
+					store.legacy_bytes = l == 2 ? fromHex(FWD_TABLE_HEX) : c;
+					if (l == 0) store.legacy_bytes.clear();
+					store.legacy_stat_fails = l == 3;
+					store.legacy_open_fails = l == 4;
+					if (l == 5) store.legacy_read_fails_at = HDR + 10;
+					store.write_fails = wf != 0;
+
+					const FilterFileStore before = store;
+					Boot n(store);
+					boots++;
+					for (const std::string &name : store.unlinked) CHECK(name == "filter_cfg");
+					CHECK(store.legacy_exists == before.legacy_exists && store.legacy_bytes == before.legacy_bytes);
+					if (before.exists) CHECK(store.exists && store.bytes == before.bytes && store.save_attempts == 0);
+					if (before.prev_exists && !store.prev_exists) {
+						/* deleted: jfilter loads to the state now in RAM */
+						CHECK(store.exists);
+						PacketFilter again;
+						FilterMemReader in(store.bytes);
+						again.load(in);
+						FilterFileStore want, got;
+						filterFileSave(again, want);
+						filterFileSave(n.mesh._packet_filter, got);
+						CHECK(want.bytes == got.bytes);
+					}
+					if (!before.exists && store.migrated && !store.exists) {
+						/* not written: the file it came from is still there for the next boot */
+						CHECK(store.moved_prev ? store.prev_exists && store.prev_bytes == before.prev_bytes
+								       : store.legacy_exists);
+					}
+				}
+			}
+		}
+	}
+	CHECK(boots == 6 * 7 * 6 * 2);
 }

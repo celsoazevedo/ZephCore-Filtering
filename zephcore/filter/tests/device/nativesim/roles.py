@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Other roles answer `filter` exactly as the unmodified firmware does (native_sim builds).
+"""Other roles answer `jfilter` and `filter` exactly as the unmodified firmware does (native_sim builds).
 
     roles.py --out /work/build/filter-device [--log FILE]
 
 Room server: the serial console (PTY). Companion: CMD_RUN_CLI_COMMAND over its TCP transport
 (port 5000; the native companion has no text console). Each command goes to this tree's build and to
 the unmodified tree's build (build.sh room-up/comp-up); the replies must be identical. The repeater
-built with CONFIG_ZEPHCORE_PACKET_FILTER=n must answer `Unknown command`, as docs/FILTER.md says.
+built with CONFIG_ZEPHCORE_PACKET_FILTER=n must answer `jfilter` with `Unknown command`, and `filter` with
+ZephCore's own filter's status line.
 """
 
 import argparse
@@ -21,8 +22,11 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import devlib  # noqa: E402
 
-CMDS = ["filter", "filter list", "filter add type=advert", "filter chan list", "filter on", "filter   ",
-        "filterx", "FILTER", "ab|filter", "ab|filter list"]
+CMDS = ["jfilter", "jfilter list", "jfilter add type=advert", "jfilter chan list", "jfilter on", "jfilter   ",
+        "jfilterx", "JFILTER", "ab|jfilter", "ab|jfilter list", "filter", "filter list", "filter add type=advert",
+        "filter   ", "filterx", "FILTER", "ab|filter", "ab|filter list"]
+UP_STATUS_RE = devlib.re.compile(r"> (on|off), pairs \d+/\d+, dead \d+, refused req:\d+ anon:\d+, probes \d+, "
+                                 r"timed out \d+")
 
 CMD_RUN_CLI_COMMAND = 0x42
 PACKET_CLI_REPLY = 0x1D
@@ -122,7 +126,10 @@ def main():
             report(x == y and x is not None, "%s %r: %r (unmodified: %r)" % (role, c, x, y))
     if exe("rep-nofilter").exists():
         a = console_replies(str(exe("rep-nofilter")), log)
-        report(a[0] == "Unknown command", "repeater without the filter answers `filter` with %r" % a[0])
+        report(a[0] == "Unknown command", "repeater without the filter answers `jfilter` with %r" % a[0])
+        i = CMDS.index("filter")
+        report(UP_STATUS_RE.fullmatch(a[i] or "") is not None,
+               "repeater without the filter answers `filter` with ZephCore's filter status: %r" % a[i])
     log.close()
     print("%s: %d failures" % ("FAIL" if fails else "PASS", fails))
     return 1 if fails else 0

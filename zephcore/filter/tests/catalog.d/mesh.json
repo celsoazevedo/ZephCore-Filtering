@@ -78,32 +78,32 @@
     },
     {
       "id": "FILT-MESH-016",
-      "name": "An f2 file at the old name, on or off, with rules, channels and a window: same state, filter_cfg written at boot with the same bytes, old file untouched",
+      "name": "An f2 file at the old name, on or off, with rules, channels and a window: same state, jfilter written at boot with the same bytes, old file untouched",
       "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
     },
     {
       "id": "FILT-MESH-017",
-      "name": "The first-boot file of f1 (on, Public) at the old name stays on, and is written to filter_cfg at boot",
+      "name": "The first-boot file of f1 (on, Public) at the old name stays on, and is written to jfilter at boot",
       "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
     },
     {
       "id": "FILT-MESH-018",
-      "name": "An upstream FwdFilter blob or an empty file at the old name: a fresh node, the old file left alone",
+      "name": "An upstream FwdFilter file (1.18.3 or 1.19.1) or an empty file at the old name: a fresh node, the old file left alone",
       "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
     },
     {
       "id": "FILT-MESH-019",
-      "name": "A damaged old file loads as it would from filter_cfg (header cut: empty and off; bad rule record: the rules before it) and that state is written at boot",
+      "name": "A damaged old file loads as it would from jfilter (header cut: empty and off; bad rule record: the rules before it) and that state is written at boot",
       "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
     },
     {
       "id": "FILT-MESH-020",
-      "name": "With filter_cfg present the old file is ignored; a later FwdFilter save to the old name changes nothing here",
+      "name": "With jfilter present the old file is ignored; a later FwdFilter save to the old name changes nothing here",
       "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
     },
     {
       "id": "FILT-MESH-021",
-      "name": "A power cut before filter_cfg is in place, or an old file that cannot be read, leaves the old file for the next boot to migrate; a cut after it changes nothing",
+      "name": "A power cut before jfilter is in place, or an old file that cannot be read, leaves the old file for the next boot to migrate; a cut after it changes nothing",
       "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
     },
     {
@@ -113,12 +113,47 @@
     },
     {
       "id": "FILT-MESH-023",
-      "name": "A failed write of filter_cfg at boot leaves the state edited: the save 3 s later writes it, even after upstream has written over the old file",
+      "name": "A failed write of jfilter at boot leaves the state edited: the save 3 s later writes it, even after upstream has written over the old file",
       "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
     },
     {
       "id": "FILT-MESH-024",
-      "name": "A stat error other than -ENOENT on filter_cfg or on the old file: empty and off, nothing written, both files kept for the next boot",
+      "name": "A stat error other than -ENOENT on jfilter or on the old file: empty and off, nothing written, both files kept for the next boot",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-025",
+      "name": "The hook takes jfilter, alone or before a space; filter, upstream's dead-pair filter command, and other words pass on untouched",
+      "source": "zephcore/filter/tests/unit/mesh_default_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-026",
+      "name": "filter_cfg of 1.18.3-f1 to 1.19.0-f1, on or off, damaged or not: the state it loads is written to jfilter at boot, then filter_cfg is deleted; the next boot loads jfilter",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-027",
+      "name": "filter_cfg and the old file of f1 and f2 both present (a node moved by 1.18.3-f1 or 1.19.0-f1): filter_cfg is moved, the old file is not read or touched",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-028",
+      "name": "jfilter with a filter_cfg left by a downgrade: jfilter loads, then filter_cfg is deleted; a read error on jfilter, a stat error on filter_cfg, or a failed delete leaves it for the next boot",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-029",
+      "name": "A failed write of jfilter while moving filter_cfg deletes nothing: the save 3 s later writes jfilter and the next boot deletes filter_cfg; a power cut before that save moves filter_cfg again",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-030",
+      "name": "A stat error on jfilter or filter_cfg, or an open or read error on filter_cfg: empty and off, nothing written or deleted, the old file of f1 and f2 not read; the next boot moves filter_cfg",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-031",
+      "name": "Every combination of the three files and their faults: a boot deletes only filter_cfg, never touches the old file of f1 and f2, rewrites no jfilter it found, and deletes filter_cfg only when jfilter loads to the state in RAM",
       "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
     }
   ]

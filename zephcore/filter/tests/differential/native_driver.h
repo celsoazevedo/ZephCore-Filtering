@@ -343,9 +343,10 @@ template struct Expose<RulesOf, &PacketFilter::_rules>;
 
 /* ---------------------------------------------------------------- driver */
 
-/* The repeater's config file (RepeaterDataStore::BASE_PATH + "/filter_cfg"), and the old one of f1 and f2 that
- * a boot without it migrates (FilterFile.cpp). */
-static const char CFG_PATH[] = "/lfs/repeater/filter_cfg";
+/* The repeater's config file (RepeaterDataStore::BASE_PATH + "/jfilter"), and the older ones that a boot without
+ * it migrates (FilterFile.cpp): that of 1.18.3-f1 to 1.19.0-f1, and that of f1 and f2. */
+static const char CFG_PATH[] = "/lfs/repeater/jfilter";
+static const char PREV_PATH[] = "/lfs/repeater/filter_cfg";
 static const char LEGACY_PATH[] = "/lfs/repeater/filter";
 
 /* Largest clock value: k_uptime_get() is int64_t and the save deadline adds 3000 ms to it. */
@@ -514,12 +515,16 @@ private:
 		std::string text;
 		if (!unesc(rest, text)) return err("bad escape");
 		if (text.find('\0') != std::string::npos) return err("NUL in command");
-		/* the serial console's line: "filter", a space, then what the operator typed */
-		const std::string command = "filter " + text;
+		/* the serial console's line: this port's command word, a space, then what the operator typed */
+		const std::string command = FILTER_CLI_WORD " " + text;
 		char reply[filter_test::CLI_REPLY_SIZE];
 		memset(reply, 0, sizeof(reply));
 		_mesh->handlePacketFilterCommand(command.c_str(), reply);
-		return "ok " + esc((const uint8_t *)reply, strnlen(reply, sizeof(reply)), false);
+		std::string out(reply, strnlen(reply, sizeof(reply)));
+		/* a usage reply naming the command word names the reference's, `filter` */
+		static const std::string ours = "Err - usage: " FILTER_CLI_WORD " ";
+		if (out.compare(0, ours.size(), ours) == 0) out = "Err - usage: filter " + out.substr(ours.size());
+		return "ok " + esc((const uint8_t *)out.data(), out.size(), false);
 	}
 
 	std::string cmdRegion(const Args &a)
@@ -633,7 +638,7 @@ private:
 		if (a.size() == 2 && a[1] == "rm") {
 			_store.exists = false;
 			_store.bytes.clear();
-			removeLegacy();
+			removeOlder();
 			return "ok";
 		}
 		if ((a.size() == 2 || a.size() == 3) && a[1] == "put") {
@@ -641,26 +646,30 @@ private:
 			if (a.size() == 3 && !fromHex(a[2], bytes)) return err("bad hex");
 			_store.bytes = bytes;
 			_store.exists = true;
-			removeLegacy();
+			removeOlder();
 			return "ok";
 		}
 		return err("usage: cfg get|put [<hex>]|rm");
 	}
 
-	/* The old file is one of the files `cfg put` and `cfg rm` remove (PROTOCOL.md section 4). */
-	void removeLegacy()
+	/* The older files are among the files `cfg put` and `cfg rm` remove (PROTOCOL.md section 4). */
+	void removeOlder()
 	{
+		_store.prev_exists = false;
+		_store.prev_bytes.clear();
 		_store.legacy_exists = false;
 		_store.legacy_bytes.clear();
 	}
 
-	/* Every file: the config file at CFG_PATH, the old one at LEGACY_PATH and whatever fs put stored elsewhere. */
+	/* Every file: the config file at CFG_PATH, the older ones at PREV_PATH and LEGACY_PATH, and whatever fs put
+	 * stored elsewhere. */
 	std::string cmdFs(const Args &a)
 	{
 		if (a.size() == 2 && a[1] == "ls") {
 			std::map<std::string, size_t> all;
 			for (const auto &f : _other_files) all[f.first] = f.second.size();
 			if (_store.exists) all[CFG_PATH] = _store.bytes.size();
+			if (_store.prev_exists) all[PREV_PATH] = _store.prev_bytes.size();
 			if (_store.legacy_exists) all[LEGACY_PATH] = _store.legacy_bytes.size();
 			std::string out = "ok";
 			for (const auto &f : all) {
@@ -674,9 +683,11 @@ private:
 			return err("usage: fs ls|get <path>|put <path> [<hex>]|rm <path>");
 		}
 		const bool cfg = path == CFG_PATH;
+		const bool prev = path == PREV_PATH;
 		const bool legacy = path == LEGACY_PATH;
 		if (a.size() == 3 && a[1] == "get") {
 			if (cfg) return fileReply(_store.exists, _store.bytes);
+			if (prev) return fileReply(_store.prev_exists, _store.prev_bytes);
 			if (legacy) return fileReply(_store.legacy_exists, _store.legacy_bytes);
 			const auto it = _other_files.find(path);
 			return it == _other_files.end() ? "ok none" : fileReply(true, it->second);
@@ -685,8 +696,12 @@ private:
 			if (cfg) {
 				_store.exists = false;
 				_store.bytes.clear();
+			} else if (prev) {
+				_store.prev_exists = false;
+				_store.prev_bytes.clear();
 			} else if (legacy) {
-				removeLegacy();
+				_store.legacy_exists = false;
+				_store.legacy_bytes.clear();
 			} else {
 				_other_files.erase(path);
 			}
@@ -698,6 +713,9 @@ private:
 			if (cfg) {
 				_store.bytes = bytes;
 				_store.exists = true;
+			} else if (prev) {
+				_store.prev_bytes = bytes;
+				_store.prev_exists = true;
 			} else if (legacy) {
 				_store.legacy_bytes = bytes;
 				_store.legacy_exists = true;

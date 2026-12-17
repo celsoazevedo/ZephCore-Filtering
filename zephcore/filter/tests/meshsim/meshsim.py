@@ -205,12 +205,12 @@ class Mesh:
         return bool(self.air.transmitted(payload, node, since))
 
     def hits(self, rname, idx):
-        s = self.reps[rname].cmd("filter get %d" % idx) or ""
+        s = self.reps[rname].cmd("jfilter get %d" % idx) or ""
         m = re.search(r" hits=(\d+)", s)
         return (int(m.group(1)) if m else None), s
 
     def status(self, rname):
-        return devlib.parse_status(self.reps[rname].cmd("filter"))
+        return devlib.parse_status(self.reps[rname].cmd("jfilter"))
 
     def judged(self, rname, since_t, pred):
         """How many receptions since air time since_t the filter of `rname` was asked about that match pred:
@@ -261,7 +261,7 @@ def expect_flow(res, m, label, payload, since, reach=True, beyond=("R3", "CB"), 
 
 def expect_hits(res, m, rname, idx, want, label):
     got, line = m.hits(rname, idx)
-    return res.check("%s: %s rule %d hits=%s" % (label, rname, idx, want), got == want, "filter get %d: %r" % (idx, line))
+    return res.check("%s: %s rule %d hits=%s" % (label, rname, idx, want), got == want, "jfilter get %d: %r" % (idx, line))
 
 
 def s0_baseline(m, res):
@@ -305,10 +305,10 @@ def s1_packet_rules(m, res):
     m.line_only()
     m.reset_filters()
     r2 = m.reps["R2"]
-    res.check("filter on", r2.cmd("filter on") == "OK - filter on")
+    res.check("jfilter on", r2.cmd("jfilter on") == "OK - filter on")
 
     # type=advert
-    r2.cmd("filter add type=advert")
+    r2.cmd("jfilter add type=advert")
     since, t0 = m.air.mark(), m.air.now()
     adv = m.comp_advert(m.ca)
     m.settle()
@@ -321,8 +321,8 @@ def s1_packet_rules(m, res):
     expect_hits(res, m, "R2", 0, want, "type=advert (adverts R2 heard)")
 
     # route=direct: CA's DM to CB goes direct once the path is known
-    r2.cmd("filter clear")
-    r2.cmd("filter add route=direct")
+    r2.cmd("jfilter clear")
+    r2.cmd("jfilter add route=direct")
     plen, path = m.ca.contact_path(m.cb.pub)
     res.check("CA holds a direct path to CB", plen != 0xFF, "path len %d" % plen)
     since, t0 = m.air.mark(), m.air.now()
@@ -337,8 +337,8 @@ def s1_packet_rules(m, res):
     expect_hits(res, m, "R2", 0, want, "route=direct (direct packets with R2 as next hop, each hearing)")
 
     # hops=[1,*]: a flood from CA reaches R2 with 1 hop (R1), R1's own advert with 0
-    r2.cmd("filter clear")
-    r2.cmd("filter add hops=[1,*]")
+    r2.cmd("jfilter clear")
+    r2.cmd("jfilter add hops=[1,*]")
     since, t0 = m.air.mark(), m.air.now()
     msg = m.chan(m.ca, PUB, "s1 hops")
     m.settle()
@@ -358,11 +358,11 @@ def s2_content(m, res):
     m.line_only()
     m.reset_filters()
     r2 = m.reps["R2"]
-    r2.cmd("filter on")
-    res.check("rule 0 chan=#alpha", r2.cmd("filter add chan=#alpha") == "OK - rule 0 added")
-    res.check("rule 1 chan=#beta text=^SPAM", r2.cmd("filter add chan=#beta text=^SPAM") == "OK - rule 1 added")
-    res.check("rule 2 sender=^Carol$", r2.cmd("filter add sender=^Carol$") == "OK - rule 2 added")
-    chans = r2.cmd("filter chan list") or ""
+    r2.cmd("jfilter on")
+    res.check("rule 0 chan=#alpha", r2.cmd("jfilter add chan=#alpha") == "OK - rule 0 added")
+    res.check("rule 1 chan=#beta text=^SPAM", r2.cmd("jfilter add chan=#beta text=^SPAM") == "OK - rule 1 added")
+    res.check("rule 2 sender=^Carol$", r2.cmd("jfilter add sender=^Carol$") == "OK - rule 2 added")
+    chans = r2.cmd("jfilter chan list") or ""
     res.check("R2 stores Public, #alpha, #beta and not #gamma",
               all(c in chans for c in ("Public", "#alpha", "#beta")) and "#gamma" not in chans, chans)
     since = m.air.mark()
@@ -399,9 +399,9 @@ def s3_forward(m, res):
     m.line_only()
     m.reset_filters()
     r2 = m.reps["R2"]
-    r2.cmd("filter on")
-    r2.cmd("filter add chan=#alpha action=forward")
-    r2.cmd("filter add type=advert action=forward")
+    r2.cmd("jfilter on")
+    r2.cmd("jfilter add chan=#alpha action=forward")
+    r2.cmd("jfilter add type=advert action=forward")
     since = m.air.mark()
     items = [("#alpha 1", m.chan(m.ca, ALPHA, "s3 a1"))]
     m.settle()
@@ -415,20 +415,20 @@ def s3_forward(m, res):
         expect_flow(res, m, "forward rules: " + label, p, since)
     expect_hits(res, m, "R2", 0, 2, "forward chan=#alpha")
     expect_hits(res, m, "R2", 1, 1, "forward type=advert")
-    st = r2.cmd("filter stats") or ""
+    st = r2.cmd("jfilter stats") or ""
     res.check("forward rules bill no airtime (air:0s)", st.startswith("lim:0 abort:0 air:0s:"), st)
 
     # a forward rule right before the drop it shadows: counts what the drop would catch, relays it
-    r2.cmd("filter clear")
-    r2.cmd("filter add chan=#alpha action=forward")
-    r2.cmd("filter add chan=#alpha")
+    r2.cmd("jfilter clear")
+    r2.cmd("jfilter add chan=#alpha action=forward")
+    r2.cmd("jfilter add chan=#alpha")
     since = m.air.mark()
     p = m.chan(m.ca, ALPHA, "s3 preview")
     m.settle()
     expect_flow(res, m, "preview: #alpha relayed while the forward rule sits above the drop", p, since)
     expect_hits(res, m, "R2", 0, 1, "preview: forward rule")
     expect_hits(res, m, "R2", 1, 0, "preview: drop rule below it")
-    r2.cmd("filter del 0")
+    r2.cmd("jfilter del 0")
     since = m.air.mark()
     p = m.chan(m.ca, ALPHA, "s3 enforced")
     m.settle()
@@ -441,9 +441,9 @@ def s4_advert_limit(m, res):
     m.line_only()
     m.reset_filters()
     r2 = m.reps["R2"]
-    r2.cmd("filter on")
-    res.check("ratelimit 1 h", r2.cmd("filter ratelimit advert 1") == "OK - advert ratelimit 1h")
-    r2.cmd("filter add type=advert action=forward")     # the guide: a forward rule does not exempt
+    r2.cmd("jfilter on")
+    res.check("ratelimit 1 h", r2.cmd("jfilter ratelimit advert 1") == "OK - advert ratelimit 1h")
+    r2.cmd("jfilter add type=advert action=forward")     # the guide: a forward rule does not exempt
     since = m.air.mark()
     ca = []
     for i in range(3):
@@ -461,13 +461,13 @@ def s4_advert_limit(m, res):
     st = m.status("R2")
     res.check("R2 status: limiter 3, cache 2", st and st["limiter"] == 3 and st["cache"] == 2, repr(st))
     expect_hits(res, m, "R2", 0, 5, "forward type=advert counts every advert, the limit still applies")
-    res.check("ratelimit clear", r2.cmd("filter ratelimit clear") == "OK - advert cache cleared")
+    res.check("ratelimit clear", r2.cmd("jfilter ratelimit clear") == "OK - advert cache cleared")
     since = m.air.mark()
     p = m.comp_advert(m.ca)
     m.settle()
     expect_flow(res, m, "after clear: CA advert passes again", p, since)
     # the window counts adverts R2 relayed: one refused after the filter (repeat off) does not use it up
-    res.check("ratelimit clear (2)", r2.cmd("filter ratelimit clear") == "OK - advert cache cleared")
+    res.check("ratelimit clear (2)", r2.cmd("jfilter ratelimit clear") == "OK - advert cache cleared")
     res.check("set repeat off", r2.cmd("set repeat off") == "OK - repeat is now OFF")
     since = m.air.mark()
     p = m.comp_advert(m.ca)
@@ -497,8 +497,8 @@ def s5_path(m, res):
         m.air.set_up(a, b, True)
     r2 = m.reps["R2"]
     r4 = m.reps["R4"].pub[:3].hex().upper()      # 3 bytes, compared over the packet's ID size (the guide)
-    r2.cmd("filter on")
-    res.check("rule route=flood path=^%s" % r4, r2.cmd("filter add route=flood path=^%s" % r4) == "OK - rule 0 added")
+    r2.cmd("jfilter on")
+    res.check("rule route=flood path=^%s" % r4, r2.cmd("jfilter add route=flood path=^%s" % r4) == "OK - rule 0 added")
     since, t0 = m.air.mark(), m.air.now()
     xs, cas = [], []
     for i in range(3):
@@ -520,29 +520,29 @@ def s5_path(m, res):
 
 
 def s6_runtime(m, res):
-    res.begin("s6", "filter off at runtime restores flow; on applies the rules again")
+    res.begin("s6", "jfilter off at runtime restores flow; on applies the rules again")
     m.line_only()
     m.reset_filters()
     r2 = m.reps["R2"]
-    r2.cmd("filter add type=txt")
+    r2.cmd("jfilter add type=txt")
     since = m.air.mark()
     p = m.chan(m.ca, BETA, "s6 off-before")
     m.settle()
     expect_flow(res, m, "rule added while off: group text flows", p, since)
     expect_hits(res, m, "R2", 0, 0, "off: nothing counted")
-    res.check("filter on", r2.cmd("filter on") == "OK - filter on")
+    res.check("jfilter on", r2.cmd("jfilter on") == "OK - filter on")
     since = m.air.mark()
     p = m.chan(m.ca, BETA, "s6 on")
     m.settle()
     expect_flow(res, m, "on: group text stopped", p, since, reach=False)
     expect_hits(res, m, "R2", 0, 1, "on")
-    res.check("filter off", r2.cmd("filter off") == "OK - filter off")
+    res.check("jfilter off", r2.cmd("jfilter off") == "OK - filter off")
     since = m.air.mark()
     p = m.chan(m.ca, BETA, "s6 off")
     m.settle()
     expect_flow(res, m, "off again: group text flows", p, since)
     expect_hits(res, m, "R2", 0, 1, "off: count unchanged")
-    r2.cmd("filter on")
+    r2.cmd("jfilter on")
     since = m.air.mark()
     p = m.chan(m.ca, BETA, "s6 on again")
     m.settle()
@@ -572,10 +572,10 @@ def s7_remote(m, res):
     res.check("CA logs in to R2 (2 hops) as admin", ok is True, "login result %r" % ok)
     if ok is not True:
         return
-    for cmd, want in (("filter on", "OK - filter on"), ("filter add chan=#alpha", "OK - rule 0 added")):
+    for cmd, want in (("jfilter on", "OK - filter on"), ("jfilter add chan=#alpha", "OK - rule 0 added")):
         got = remote(m, r2.pub, cmd)
         res.check("remote %r -> %r" % (cmd, want), got == want, "got %r" % got)
-    res.check("R2's console shows the remote rule", r2.cmd("filter list") == "0: drop chan=#alpha")
+    res.check("R2's console shows the remote rule", r2.cmd("jfilter list") == "0: drop chan=#alpha")
     since = m.air.mark()
     a = m.chan(m.ca, ALPHA, "s7 alpha")
     m.settle()
@@ -583,26 +583,26 @@ def s7_remote(m, res):
     m.settle()
     expect_flow(res, m, "after the remote edit: #alpha", a, since, reach=False)
     expect_flow(res, m, "after the remote edit: #beta", b, since)
-    got = remote(m, r2.pub, "filter get 0") or ""
-    res.check("remote 'filter get 0' shows hits=1", got.startswith("drop chan=#alpha hits=1 "), repr(got))
+    got = remote(m, r2.pub, "jfilter get 0") or ""
+    res.check("remote 'jfilter get 0' shows hits=1", got.startswith("drop chan=#alpha hits=1 "), repr(got))
 
     # a drop rule on R2 for the admin's own packet types: R2's own filter never gates traffic to R2
-    got = remote(m, r2.pub, "filter add type=anonreq,req,response,msg,path,ack")
+    got = remote(m, r2.pub, "jfilter add type=anonreq,req,response,msg,path,ack")
     res.check("remote: drop rule for the admin's own packet types added on R2", got == "OK - rule 1 added", repr(got))
-    got = remote(m, r2.pub, "filter list")
+    got = remote(m, r2.pub, "jfilter list")
     res.check("R2 still answers its admin after that rule",
               got == "0: drop chan=#alpha\n1: drop type=req,response,msg,ack,anonreq,path", repr(got))
     ok = login(m, r2.pub)
     res.check("and a new login to R2 still succeeds", ok is True, repr(ok))
-    got = remote(m, r2.pub, "filter clear")
-    res.check("remote 'filter clear'", got == "OK - rules cleared (chans kept)", repr(got))
+    got = remote(m, r2.pub, "jfilter clear")
+    res.check("remote 'jfilter clear'", got == "OK - rules cleared (chans kept)", repr(got))
 
     # managing R3 through R2: a broad drop rule on R2 silences it (the guide's warning) ...
-    r2.cmd("filter add")
-    res.check("R2: catch-all drop rule (filter add)", r2.cmd("filter list") == "0: drop")
+    r2.cmd("jfilter add")
+    res.check("R2: catch-all drop rule (filter add)", r2.cmd("jfilter list") == "0: drop")
     ok = login(m, r2.pub)
     res.check("R2's catch-all never blocks logging in to R2 itself", ok is True, repr(ok))
-    got = remote(m, r2.pub, "filter list")
+    got = remote(m, r2.pub, "jfilter list")
     res.check("and R2 answers its admin", got == "0: drop", repr(got))
     m.ca.reset_path(r3.pub)
     since = m.air.mark()
@@ -612,15 +612,15 @@ def s7_remote(m, res):
     res.check("CA's login request stopped at R2", anon and not any(m.at(payload_of(t.wire), "R3", since)
                                                                     for t in anon), "%d sent" % len(anon))
     # ... unless the guide's forward rule for the admin types sits on top
-    got = r2.cmd("filter add type=anonreq,req,response,msg,path,ack action=forward")
+    got = r2.cmd("jfilter add type=anonreq,req,response,msg,path,ack action=forward")
     res.check("R2: forward rule for remote-admin types added", got == "OK - rule 1 added", got)
-    res.check("R2: moved to the top", r2.cmd("filter move 1 0") == "OK - rule 1 moved to 0")
-    r2.cmd("filter stats reset")
+    res.check("R2: moved to the top", r2.cmd("jfilter move 1 0") == "OK - rule 1 moved to 0")
+    r2.cmd("jfilter stats reset")
     since, t0 = m.air.mark(), m.air.now()
     ok = login(m, r3.pub)
     res.check("login to R3 through R2 now succeeds", ok is True, "login result %r" % ok)
-    got = remote(m, r3.pub, "filter") if ok else None
-    res.check("R3 answers a remote 'filter' through R2", bool(got) and got.startswith("off; rules 0/"), repr(got))
+    got = remote(m, r3.pub, "jfilter") if ok else None
+    res.check("R3 answers a remote 'jfilter' through R2", bool(got) and got.startswith("off; rules 0/"), repr(got))
     p = m.chan(m.ca, BETA, "s7 still dropped")
     m.settle()
     expect_flow(res, m, "group text still dropped by the catch-all", p, since, reach=False)
@@ -638,8 +638,8 @@ def s8_bypass(m, res):
     m.line_only()
     m.reset_filters()
     r2 = m.reps["R2"]
-    r2.cmd("filter on")
-    r2.cmd("filter add chan=#alpha")
+    r2.cmd("jfilter on")
+    r2.cmd("jfilter add chan=#alpha")
     since = m.air.mark()
     p = m.chan(m.ca, ALPHA, "s8 line")
     m.settle()
@@ -666,8 +666,8 @@ def s9_lossy(m, res):
     m.line_only()
     m.reset_filters()
     r2 = m.reps["R2"]
-    r2.cmd("filter on")
-    r2.cmd("filter add chan=#alpha")
+    r2.cmd("jfilter on")
+    r2.cmd("jfilter add chan=#alpha")
     m.air.set_loss(0.25)
     since, t0 = m.air.mark(), m.air.now()
     alpha, beta = [], []
@@ -695,8 +695,8 @@ def s10_prob(m, res):
     for a, b in BYPASS:
         m.air.set_up(a, b, True)
     for r in ("R2", "R4"):
-        m.reps[r].cmd("filter on")
-        m.reps[r].cmd("filter add chan=#alpha prob=50")
+        m.reps[r].cmd("jfilter on")
+        m.reps[r].cmd("jfilter add chan=#alpha prob=50")
     since = m.air.mark()
     ps = []
     for i in range(8):

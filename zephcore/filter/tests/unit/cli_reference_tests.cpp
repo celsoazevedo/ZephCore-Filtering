@@ -8,7 +8,8 @@
  * first of TestNorth, TestSouth, TestNorthEast. Where the reference sets a counter directly (hits,
  * throttle_pass), the counter is produced here by evaluating packets, which this engine's API requires.
  * Channel hashes are the real SHA-256 values (the reference suite builds with fake SHA-256); where a
- * test printed one, the value is the oracle's (tests/oracle).
+ * test printed one, the value is the oracle's (tests/oracle). The two `chan` usage replies name this port's
+ * command word, `jfilter`, where the reference's name `filter`.
  */
 
 #include "test.h"
@@ -945,7 +946,7 @@ TEST(cliChanAdd, "FILT-CLI-020", "Reference: chan add: usage, bare '#', keys, du
 		/* ChanAddRejectsBareHash */
 		Fixture t;
 		expectReply(t.cli("chan add #"), "Err - empty chan name");
-		expectReply(t.cli("chan add"), "Err - usage: filter chan add <name> [<psk-hex>]");
+		expectReply(t.cli("chan add"), "Err - usage: jfilter chan add <name> [<psk-hex>]");
 	}
 	{
 		/* ChanAddNamedRequiresPsk */
@@ -962,7 +963,7 @@ TEST(cliChanAdd, "FILT-CLI-020", "Reference: chan add: usage, bare '#', keys, du
 		/* ChanAddErrors */
 		Fixture t;
 		CHECK(t.cli("chan") == t.cli("chan list"));
-		expectReply(t.cli("chan add"), "Err - usage: filter chan add <name> [<psk-hex>]");
+		expectReply(t.cli("chan add"), "Err - usage: jfilter chan add <name> [<psk-hex>]");
 		expectReply(t.cli("chan add Public"), "Err - channel exists");
 		expectReply(t.cli("chan add #x deadbeef"), "Err - psk must be 32 or 64 hex chars");
 		expectReply(t.cli("chan add " + std::string(FILTER_CHAN_NAME_LEN, 'n')), "Err - name too long");
@@ -1398,8 +1399,8 @@ TEST(cliExtraTokens, "FILT-CLI-030", "Reference: a trailing token is refused wit
 			{ "ratelimit clear junk", "Err - usage: ratelimit clear" },
 			{ "stats junk", "Err - usage: stats [reset]" },
 			{ "chan list 0 junk", "Err - usage: chan list [<start-idx>]" },
-			{ "chan add #x 00112233445566778899aabbccddeeff junk", "Err - usage: filter chan add <name> [<psk-hex>]" },
-			{ "chan del Public junk", "Err - usage: filter chan del <name>" },
+			{ "chan add #x 00112233445566778899aabbccddeeff junk", "Err - usage: jfilter chan add <name> [<psk-hex>]" },
+			{ "chan del Public junk", "Err - usage: jfilter chan del <name>" },
 		};
 		for (const auto &c : cases) {
 			expectReply(t.cli(c.cmd), two || strncmp(c.cmd, "move", 4) != 0 ? c.usage : "Err - no such rule");
@@ -1426,10 +1427,10 @@ TEST(cliExtraTokens, "FILT-CLI-030", "Reference: a trailing token is refused wit
 		/* RejectedChanTailsLeaveTheStoreUntouched */
 		Fixture t;
 		expectReply(t.cli("chan add #new 00112233445566778899aabbccddeeff junk"),
-			    "Err - usage: filter chan add <name> [<psk-hex>]");
+			    "Err - usage: jfilter chan add <name> [<psk-hex>]");
 		CHECK(t.f.indexOfChannel("#new") < 0);
 		CHECK(t.f.indexOfChannel("Public") >= 0);
-		expectReply(t.cli("chan del Public junk"), "Err - usage: filter chan del <name>");
+		expectReply(t.cli("chan del Public junk"), "Err - usage: jfilter chan del <name>");
 		CHECK(t.f.indexOfChannel("Public") >= 0);
 		CHECK(t.f.numChannels() == 1);
 		if (fitsCli("RejectedChanTailsLeaveTheStoreUntouched", 0, 2)) {

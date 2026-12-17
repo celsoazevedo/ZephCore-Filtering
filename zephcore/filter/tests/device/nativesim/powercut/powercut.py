@@ -10,7 +10,7 @@
 COMMON: --exe (repeater with lora_inject, build.sh), --fn (filter_native at the same capacity), --lfsimg,
 --workdir, --json.
 
-The invariant after every cut: <base>/filter_cfg is exactly the bytes last saved before the edits or the
+The invariant after every cut: <base>/jfilter is exactly the bytes last saved before the edits or the
 bytes of the state after them (filter_native computes both), the next boot shows that state, and the volume
 mounts and takes the next save. Anything else is a violation; its images and log are kept under
 <workdir>/violations/.
@@ -20,9 +20,11 @@ types a random edit burst and cuts power at a random moment: 60% between 2.9 and
 (the save is due at 3 s), 40% anywhere from the first command to 4 s after the last. Kinds:
   save     filter edits only
   others   filter edits mixed with `setperm` (ACL saved 5 s later, arranged to fall due with the filter save),
-           `set name` and `idkfa` (upstream's FwdFilter, which saves to the filter's old file name) typed
-           just before the save; the node name is checked too
-  migrate  the old file <base>/filter present and no filter_cfg; the cut lands in the boot that moves it
+           `set name`, and ZephCore's own `filter clear`, `filter off`, or `filter on` (its table, at the
+           filter's old file name, or the prefs) typed just before the save; the node name is checked too
+  migrate  no jfilter, and the old file <base>/filter of f2 or <base>/filter_cfg of 1.18.3-f1 to 1.19.0-f1; the
+           cut lands in the boot that moves it to jfilter, then deletes filter_cfg or, for the old file, in which
+           ZephCore's own filter then writes its table over it
   erase    `erase` (format and reboot), with or without unsaved edits, cut at a random moment after it
 precise: one save is recorded under gdb (every flash write and erase, gdbcut.py); then the firmware is cut at
 each of them in turn (a SIGKILL while stopped at the op), and images with each op torn (a prefix written,
@@ -30,7 +32,7 @@ bits half programmed, an erase half done) are built offline from the record and 
   save     a save of a configuration near capacity
   compact  the first save that compacts the directory's metadata pair
   reloc    the first save that relocates it (use the rep-cycles build)
-  migrate  the boot that moves <base>/filter to filter_cfg
+  migrate  the boot that moves <base>/filter to jfilter
   erase    `erase`: the format of the whole volume
 """
 
@@ -65,8 +67,8 @@ class HarnessError(Exception):
 def check_boot(con, t, model, full, mark=0):
 	"""The state the firmware loaded is the model's: status line always, every rule and channel when full.
 	Returns a failure text or None."""
-	got = con.cmd("filter").s
-	want = model.cmd("filter")
+	got = con.cmd(pl.W).s
+	want = model.cmd(pl.W)
 	if got != want:
 		return "boot status %r, want %r" % (got, want)
 	bad = [l for _, l in t.out_since(mark) if "filter" in l and any(d in l for d in DAMAGE_LOGS)]
@@ -112,7 +114,7 @@ class Worker:
 		self.cycle = 0
 		self.names = None          # node names a boot may show (others)
 		self.prev = {}             # the last cut, for a failure found at the next boot
-		self.move_window = None    # (lo, hi) seconds after power-on (migrate)
+		self.move_window = {}      # source -> (lo, hi) seconds after power-on (migrate)
 
 	def newlog(self):
 		self.log.close()
@@ -146,8 +148,8 @@ class Worker:
 		ct = self.rng.randint(max(1, st["max_chans"] - 3), st["max_chans"])
 		cmds = self.gen.fill_cmds(rt, ct)
 		if self.rng.random() < 0.5:
-			cmds.append(("filter on", self.model.cmd("filter on")))
-		cmds.append(("filter ratelimit advert 48", self.model.cmd("filter ratelimit advert 48")))
+			cmds.append(("jfilter on", self.model.cmd("jfilter on")))
+		cmds.append(("jfilter ratelimit advert 48", self.model.cmd("jfilter ratelimit advert 48")))
 		mark = self.t.out_mark()
 		for line, want in cmds:
 			send(con, line, want)
@@ -175,13 +177,14 @@ class Worker:
 			steps.append((c, self.model.cmd(c), None))
 		if others:
 			hours = self.model.status()["hours"]
-			c = "filter ratelimit advert %d" % self.rng.choice([h for h in (1, 2, 24, 48, 168, 720) if h != hours])
+			c = "jfilter ratelimit advert %d" % self.rng.choice([h for h in (1, 2, 24, 48, 168, 720) if h != hours])
 			steps.append((c, self.model.cmd(c), ("t0", 2.0 + self.rng.uniform(-0.3, 0.3)) if acl else None))
 			r = self.rng.random()
 			if r < 0.4:
 				steps.append(("set name pc%d" % self.rng.randrange(10 ** 6), None, ("last", self.rng.uniform(2.5, 3.1))))
 			elif r < 0.7:
-				steps.append((self.rng.choice(["idkfa", "idkfa off"]), None, ("last", self.rng.uniform(2.5, 3.1))))
+				up = self.rng.choice(["filter clear", "filter off", "filter on"])   # ZephCore's own filter
+				steps.append((up, None, ("last", self.rng.uniform(2.5, 3.1))))
 		return steps
 
 	def cycle_save(self, others):
@@ -265,7 +268,7 @@ class Worker:
 				allowed["prefix+1"] = self.model.saved()
 		outcome = next((k for k in ("old", "new", "prefix", "prefix+1") if k in allowed and cfg == allowed[k]), None)
 		if outcome is None:
-			self.violation("filter_cfg is %s; old %s, new %s" % (pl.hexs(cfg), pl.hexs(self.saved), pl.hexs(s_new)),
+			self.violation("jfilter is %s; old %s, new %s" % (pl.hexs(cfg), pl.hexs(self.saved), pl.hexs(s_new)),
 				       info)
 			return False
 		if outcome in ("old", "new") and self.saved == s_new:
@@ -287,11 +290,18 @@ class Worker:
 
 	# -- one cut in the boot that moves the old file
 
-	def mig_image(self):
+	def mig_image(self, source):
+		"""The image of a node that last ran f2 (source "legacy": only the old file) or 1.18.3-f1 to 1.19.0-f1
+		("prev": filter_cfg, beside ZephCore's table or nothing at the old name)."""
 		data = self.saved
-		self.img.put(pl.OLD, data)
-		for p in (pl.CFG, pl.TMP):
+		for p in (pl.CFG, pl.TMP, pl.PREV, pl.OLD):
 			self.img.rm(p)
+		if source == "legacy":
+			self.img.put(pl.OLD, data)
+		else:
+			self.img.put(pl.PREV, data)
+			if self.rng.random() < 0.5:
+				self.img.put(pl.OLD, pl.UP_EMPTY)
 		return data
 
 	def cut_boot(self, delay):
@@ -304,8 +314,8 @@ class Worker:
 		os.killpg(p.pid, signal.SIGKILL)
 		p.wait()
 
-	def calibrate_move(self):
-		"""When filter_cfg appears after power-on, by bisection on the wall clock (as upgrade.py does)."""
+	def calibrate_move(self, source):
+		"""When jfilter appears after power-on, by bisection on the wall clock (as upgrade.py does)."""
 		mig = self.dir / "mig.bin"
 		lo, hi = 0.0, 0.5
 		for _ in range(14):
@@ -316,7 +326,7 @@ class Worker:
 				lo = mid
 			else:
 				hi = mid
-		self.move_window = (lo, hi)
+		self.move_window[source] = (lo, hi)
 		return lo, hi
 
 	def cycle_migrate(self):
@@ -324,14 +334,16 @@ class Worker:
 		self.newlog()
 		if self.cycle % 3 == 0:
 			self.vary()
-		data = self.mig_image()
+		source = rng.choice(["legacy", "prev"])
+		data = self.mig_image(source)
+		old0 = self.img.get(pl.OLD)
 		mig = self.dir / "mig.bin"
 		self.img.copy_to(mig)
 		shutil.copyfile(mig, self.dir / "pre.bin")
-		if self.move_window is None or self.cycle % 50 == 0:
-			self.calibrate_move()
+		if source not in self.move_window or self.cycle % 50 == 0:
+			self.calibrate_move(source)
 			self.img.copy_from(mig)
-		lo, hi = self.move_window
+		lo, hi = self.move_window[source]
 		r = rng.random()
 		if r < 0.5:
 			delay = rng.uniform(max(0, lo - 0.003), hi + 0.003)
@@ -341,19 +353,30 @@ class Worker:
 			delay = rng.uniform(0, hi + 0.1)
 		self.cut_boot(delay)
 		self.img.copy_to(self.dir / "post.bin")
-		info = {"delay": delay, "window": self.move_window}
+		info = {"delay": delay, "window": self.move_window[source], "source": source}
 		try:
-			old, cfg, tmp = self.img.get(pl.OLD), self.img.get(pl.CFG), self.img.get(pl.TMP)
+			old, prev = self.img.get(pl.OLD), self.img.get(pl.PREV)
+			cfg, tmp = self.img.get(pl.CFG), self.img.get(pl.TMP)
 		except devlib.CheckError as e:
 			self.violation("volume does not mount after the cut: %s" % e, info)
 			return False
-		if old != data:
-			self.violation("old file changed: %s, was %s" % (pl.hexs(old), pl.hexs(data)), info)
-			return False
 		if cfg not in (None, data):
-			self.violation("filter_cfg is %s, old file %s" % (pl.hexs(cfg), pl.hexs(data)), info)
+			self.violation("jfilter is %s, the moved file %s" % (pl.hexs(cfg), pl.hexs(data)), info)
 			return False
-		outcome = "moved" if cfg == data else "not-moved"
+		if source == "legacy":
+			# ZephCore's own filter writes its table over the old file at the same boot, after the move
+			if old not in (data, pl.UP_EMPTY) or (cfg is None and old != data) or prev is not None:
+				self.violation("old file is %s, jfilter %s, filter_cfg %s; was %s" % (
+					pl.hexs(old), pl.hexs(cfg), pl.hexs(prev), pl.hexs(data)), info)
+				return False
+			outcome = "not-moved" if cfg is None else "moved" if old == data else "moved+replaced"
+		else:
+			# filter_cfg is deleted only once jfilter is in place; the old name is left as it was
+			if prev not in (data, None) or (cfg is None and prev != data) or old != old0:
+				self.violation("filter_cfg is %s, jfilter %s, old file %s; was %s" % (
+					pl.hexs(prev), pl.hexs(cfg), pl.hexs(old), pl.hexs(data)), info)
+				return False
+			outcome = "not-moved" if cfg is None else "moved" if prev == data else "moved+deleted"
 		self.model.load(data)
 		con = self.t.boot()
 		fail = check_boot(con, self.t, self.model, full=(self.cycle % 2 == 0))
@@ -366,12 +389,14 @@ class Worker:
 			self.violation("next boot %s the move after a cut that left it %s" % ("redid" if moved_log else "skipped",
 											   outcome), info)
 			return False
-		if self.img.get(pl.CFG) != data or self.img.get(pl.OLD) != data:
-			self.violation("after the next boot: filter_cfg %s, old %s, want both %s" % (
-				pl.hexs(self.img.get(pl.CFG)), pl.hexs(self.img.get(pl.OLD)), pl.hexs(data)), info)
+		want_old = pl.UP_EMPTY if source == "legacy" else old0
+		if self.img.get(pl.CFG) != data or self.img.get(pl.OLD) != want_old or self.img.get(pl.PREV) is not None:
+			self.violation("after the next boot: jfilter %s, old %s, filter_cfg %s; want %s, %s, absent" % (
+				pl.hexs(self.img.get(pl.CFG)), pl.hexs(self.img.get(pl.OLD)), pl.hexs(self.img.get(pl.PREV)),
+				pl.hexs(data), pl.hexs(want_old)), info)
 			return False
-		self.rec.add({"w": self.wid, "c": self.cycle, "kind": "migrate", "outcome": outcome, "delay": delay,
-			      "tmp": tmp is not None, "lo": lo, "hi": hi, "n": len(data)})
+		self.rec.add({"w": self.wid, "c": self.cycle, "kind": "migrate", "source": source, "outcome": outcome,
+			      "delay": delay, "tmp": tmp is not None, "lo": lo, "hi": hi, "n": len(data)})
 		return True
 
 	def vary(self):
@@ -436,7 +461,7 @@ class Worker:
 		elif cfg is None or cfg == "unmountable":
 			outcome = "erased"
 		else:
-			self.violation("after erase: filter_cfg %s; old %s, unsaved edits %s" % (
+			self.violation("after erase: jfilter %s; old %s, unsaved edits %s" % (
 				pl.hexs(cfg) if cfg != "unmountable" else cfg, pl.hexs(self.saved), pl.hexs(pend)), info)
 			return False
 		self.model.load(self.saved if outcome == "old" else None)
@@ -664,7 +689,7 @@ class Precise:
 		m = self.model()
 		m.load(self.s_old)
 		hours = m.status()["hours"]
-		self.trigger_line = "filter ratelimit advert %d" % (hours % 720 + 1)
+		self.trigger_line = "jfilter ratelimit advert %d" % (hours % 720 + 1)
 		m.cmd(self.trigger_line)
 		self.s_new = m.saved()
 
@@ -750,7 +775,7 @@ class Precise:
 	# -- verification of one image
 
 	def verify(self, image, name, follow=True):
-		"""Boot a cut image: filter_cfg is an allowed state, the boot shows it, and the next save and boot work."""
+		"""Boot a cut image: jfilter is an allowed state, the boot shows it, and the next save and boot work."""
 		m = self.model()
 		jobdir = self.dir / "jobs" / name
 		shutil.rmtree(jobdir, ignore_errors=True)
@@ -769,7 +794,7 @@ class Precise:
 			else:
 				outcome = next((k for k, v in allowed.items() if v == cfg), None)
 				if outcome is None:
-					return dict(res, outcome="VIOLATION", what="filter_cfg is %s" % (
+					return dict(res, outcome="VIOLATION", what="jfilter is %s" % (
 						cfg if cfg == "unmountable" else pl.hexs(cfg)))
 				state = self.s_old if self.target in ("migrate", "erase") else cfg
 			if self.target == "migrate" and img.get(pl.OLD) != self.s_old:
@@ -785,7 +810,7 @@ class Precise:
 			# the next edit is saved and survives a boot: the cut left a volume that still works
 			first_boot = state is None or (self.target == "migrate" and cfg is None)
 			mark = t.out_mark()
-			line = "filter ratelimit advert %d" % (m.status()["hours"] % 720 + 3)
+			line = "jfilter ratelimit advert %d" % (m.status()["hours"] % 720 + 3)
 			send(con, line, m.cmd(line))
 			if not t.wait_out("Saved filter", mark, 8):
 				return dict(res, outcome="VIOLATION", what="no save after the cut (first boot %s)" % first_boot)
@@ -982,18 +1007,21 @@ def replay(a):
 	for n in range(a.repeat):
 		img.copy_from(vdir / "pre.bin")
 		if kind == "migrate":
-			old = img.get(pl.OLD)
+			src = pl.PREV if info.get("source") == "prev" else pl.OLD
+			data = img.get(src)
 			w = argparse.Namespace(exe=a.exe)
 			Worker.cut_boot(argparse.Namespace(a=w, t=t, dir=work), info["delay"])
-			cfg = img.get(pl.CFG)
-			out = "moved" if cfg == old else "not-moved" if cfg is None else "VIOLATION"
+			cfg, now = img.get(pl.CFG), img.get(src)
+			left = (data, pl.UP_EMPTY) if src == pl.OLD else (data, None)
+			out = ("VIOLATION" if now not in left or (cfg is None and now != data) or cfg not in (None, data) else
+			       "not-moved" if cfg is None else "moved")
 		else:
 			saved = img.get(pl.CFG)
 			model.load(saved)
 			steps = src["steps"]
 			wants = []
 			for line in steps:
-				wants.append(model.cmd(line) if line.startswith("filter") else None)
+				wants.append(model.cmd(line) if line.startswith(pl.W + " ") or line == pl.W else None)
 			s_new = model.saved()
 			con = t.boot()
 			t0 = time.monotonic()

@@ -183,9 +183,11 @@ def main() -> int:
         seq += b"\x00\x00" + blob(plain)
         write(out / "packet", bytes(seq))
         for f in files[:4]:
-            # mesh: the file left at the old path of f1 and f2, which a boot without the config migrates
-            write(out / "mesh", b"\n".join([b"fs put /lfs/repeater/filter " + f.hex().encode(), b"reboot",
-                                             b"cli", b"cli list", b"flush", b"fs ls", b"dump"]))
+            # mesh: the file left at an older path (f1 and f2; 1.18.3-f1 to 1.19.0-f1), which a boot without
+            # the config moves
+            for old in (b"filter", b"filter_cfg"):
+                write(out / "mesh", b"\n".join([b"fs put /lfs/repeater/" + old + b" " + f.hex().encode(), b"reboot",
+                                                 b"cli", b"cli list", b"flush", b"fs ls", b"dump"]))
             write(out / "packet", bytes([MODE_FILE | MODE_ON]) + struct.pack("<H", len(f)) + f +
                   struct.pack("<I", 0) + b"\x10" + blob(bytes.fromhex("11000102") + bytes(120)))
 

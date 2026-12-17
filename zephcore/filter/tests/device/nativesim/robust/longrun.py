@@ -45,9 +45,9 @@ from rlib import CheckError, Finding, devlib, oc  # noqa: E402
 
 WRAP_MS = 1 << 32
 DAY_MS = 86400000
-RULES = ["filter add type=data chanhash=5A throttle=600 action=forward",
-         "filter add type=data chanhash=5B throttle=60",
-         "filter add chan=Public text=^LR action=forward"]
+RULES = ["jfilter add type=data chanhash=5A throttle=600 action=forward",
+         "jfilter add type=data chanhash=5B throttle=60",
+         "jfilter add chan=Public text=^LR action=forward"]
 THROTTLE = {0: 600, 1: 60}
 GET_RE = re.compile(r"hits=(\d+)(?: pass=(\d+))? air=(\d+)s$")
 LOGTS_RE = re.compile(r"^\[(\d+):(\d+):(\d+)\.(\d+),(\d+)\]")
@@ -339,10 +339,10 @@ class LongRun:
             raise Finding("console did not answer %r: %s" % (line, e))
 
     def rule_counts(self, i):
-        s = self.cmd("filter get %d" % i).s or ""
+        s = self.cmd("jfilter get %d" % i).s or ""
         m = GET_RE.search(s)
         if not m:
-            raise Finding("filter get %d: unexpected reply %r" % (i, s))
+            raise Finding("jfilter get %d: unexpected reply %r" % (i, s))
         return int(m.group(1)), int(m.group(2)) if m.group(2) else None, s
 
     def check_counters(self, label):
@@ -370,9 +370,9 @@ class LongRun:
     def check_save(self, label):
         """An edit is saved once, 3.0 s after the command on the firmware's clock."""
         if self.edit_rule is None:
-            line = "filter add type=ack hsize=4 action=forward"
+            line = "jfilter add type=ack hsize=4 action=forward"
         else:
-            line = "filter del %d" % self.edit_rule
+            line = "jfilter del %d" % self.edit_rule
         mark = self.fw.out_mark()
         r = self.cmd(line)
         if self.edit_rule is None:
@@ -450,13 +450,13 @@ class LongRun:
 
     def setup(self):
         c = self.con
-        c.cmd("filter clear")
+        c.cmd("jfilter clear")
         for r in RULES:
             rep = c.cmd(r).s or ""
             if not rep.startswith("OK"):
                 raise CheckError("%r -> %r" % (r, rep))
-        c.cmd("filter ratelimit advert 1")
-        c.cmd("filter on")
+        c.cmd("jfilter ratelimit advert 1")
+        c.cmd("jfilter on")
 
     def run_boot(self, until_ms, label):
         """Traffic and checkpoints until the firmware's uptime reaches until_ms."""
@@ -477,9 +477,9 @@ class LongRun:
             if self.up >= next_check:
                 self.checkpoint("%s check" % label, save=True)
                 if self.rng.random() < 0.3:
-                    self.cmd("filter chan add %s" % self.rng.choice(self.lr_names))
+                    self.cmd("jfilter chan add %s" % self.rng.choice(self.lr_names))
                 if self.rng.random() < 0.2:
-                    self.cmd("filter chan del %s" % self.rng.choice(self.lr_names))
+                    self.cmd("jfilter chan del %s" % self.rng.choice(self.lr_names))
                 step = 3600000 if near_wrap else a.check_hours * 3600000
                 next_check = self.up + step
                 last_wall_check = time.monotonic()

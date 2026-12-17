@@ -15,14 +15,17 @@
 #   room-up, comp-up  the same roles from an unmodified zephcore/ in $PRISTINE (skipped when absent)
 #   up-inject      rep-inject from the unmodified tree: upstream's repeater, for upgrade.py
 #   old-f1, old-f2 rep-inject of versions f1 and f2, for upgrade.py, built in $OLD_WS (skipped when absent)
-#   old-f183       rep-inject of 1.18.3-zephcore-f1 from $F183_TREE, for upgrade.py (skipped when absent)
+#   old-f183, old-f190  rep-inject of 1.18.3-zephcore-f1 and 1.19.0-zephcore-f1, for upgrade.py, built in
+#                  $OLD19_WS (skipped when absent)
 #
 # Environment: WS (west workspace, default /work/ws), OUT (default /work/build/filter-device),
 # PRISTINE (an unmodified zephcore/ app directory beside $WS/zephyr, default $WS/zephcore-up; from the
 # host, keeping .gitattributes' CRLF for the loramac-node patches: git archive HEAD zephcore, unpacked
 # and renamed to $WS/zephcore-up; see ../README.md). OLD_WS (default /work/ws182): a west workspace at the
 # Zephyr pin of f1 and f2, holding their trees as F1_TREE and F2_TREE (default $OLD_WS/zephcore-f1 and
-# $OLD_WS/zephcore, the latter its manifest); see ../README.md.
+# $OLD_WS/zephcore, the latter its manifest). OLD19_WS (default /work/ws190): a west workspace at the Zephyr
+# pin of 1.18.3-f1 and 1.19.0-f1, holding their trees as F183_TREE and F190_TREE (default
+# $OLD19_WS/zephcore-f183 and $OLD19_WS/zephcore, the latter its manifest); see ../README.md.
 set -u
 WS=${WS:-/work/ws}
 OUT=${OUT:-/work/build/filter-device}
@@ -30,7 +33,9 @@ PRISTINE=${PRISTINE:-$WS/zephcore-up}
 OLD_WS=${OLD_WS:-/work/ws182}
 F1_TREE=${F1_TREE:-$OLD_WS/zephcore-f1}
 F2_TREE=${F2_TREE:-$OLD_WS/zephcore}
-F183_TREE=${F183_TREE:-$WS/zephcore-f183}
+OLD19_WS=${OLD19_WS:-/work/ws190}
+F183_TREE=${F183_TREE:-$OLD19_WS/zephcore-f183}
+F190_TREE=${F190_TREE:-$OLD19_WS/zephcore}
 HERE=$(cd "$(dirname "$0")" && pwd)
 BOARD=native_sim/native/64
 FEMTO=boards/linux_native/femtofox.conf
@@ -40,7 +45,7 @@ cd "$WS" || exit 1
 
 variants=("$@")
 [ ${#variants[@]} -eq 0 ] && variants=(tools rep rep-inject rep-inject-small rep-inject-log rep-nofilter room comp \
-	room-up comp-up up-inject old-f1 old-f2 old-f183)
+	room-up comp-up up-inject old-f1 old-f2 old-f183 old-f190)
 
 wb() {
 	local name=$1 app=$2
@@ -112,13 +117,16 @@ for v in "${variants[@]}"; do
 		(cd "$OLD_WS" && wb $v "$tree" -DEXTRA_CONF_FILE="$tree/filter/tests/device/nativesim/inject.conf;$REP" \
 			-DZEPHYR_EXTRA_MODULES="$tree/filter/tests/device/nativesim/lora_inject") || rc=1
 		;;
-	old-f183)
-		if [ ! -f "$F183_TREE/CMakeLists.txt" ]; then
-			echo "=== $v skipped: no tree in $F183_TREE"
+	old-f183|old-f190)
+		tree=$F183_TREE
+		[ $v = old-f190 ] && tree=$F190_TREE
+		if [ ! -f "$tree/CMakeLists.txt" ] || [ ! -d "$OLD19_WS/.west" ]; then
+			echo "=== $v skipped: no tree in $tree or no west workspace in $OLD19_WS"
 			continue
 		fi
-		wb $v "$F183_TREE" -DEXTRA_CONF_FILE="$F183_TREE/filter/tests/device/nativesim/inject.conf;$REP" \
-			-DZEPHYR_EXTRA_MODULES="$F183_TREE/filter/tests/device/nativesim/lora_inject" || rc=1 ;;
+		(cd "$OLD19_WS" && wb $v "$tree" -DEXTRA_CONF_FILE="$tree/filter/tests/device/nativesim/inject.conf;$REP" \
+			-DZEPHYR_EXTRA_MODULES="$tree/filter/tests/device/nativesim/lora_inject") || rc=1
+		;;
 	*) echo "unknown variant $v"; rc=2 ;;
 	esac
 done
