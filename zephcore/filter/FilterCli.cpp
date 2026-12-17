@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: MIT
- * FilterCli - the `filter ...` console commands. See FilterCli.h.
+ * FilterCli - the `jfilter ...` console commands. See FilterCli.h.
  * Ported from the reference's examples/simple_repeater/PacketFilter.cpp (CLI) and CliUtil.h.
  */
 
@@ -27,12 +27,12 @@
 #define LIST_VALUE_LEN  80
 #define HSIZE_VALUE_LEN 12
 
-/* Room a `filter list` page keeps free for its "\n..." line and the NUL. */
+/* Room a `jfilter list` page keeps free for its "\n..." line and the NUL. */
 #define LIST_MARKER_ROOM 5
 
 #define USAGE "Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats"
 
-/* type= names, in the order `filter get` prints them. */
+/* type= names, in the order `jfilter get` prints them. */
 static const struct {
 	const char *name;
 	uint8_t type;
@@ -353,7 +353,7 @@ static bool parsePath(const char *tok, FilterPath *path)
 	return true;
 }
 
-/* ---------------------------------------------------------------- filter add */
+/* ---------------------------------------------------------------- jfilter add */
 
 /* strcpy(): the bytes after the new NUL keep what an earlier value left, as the reference stores them. */
 static void copyString(char *dest, const char *src)
@@ -510,7 +510,7 @@ static bool setHashSizes(FilterRule &r, char *val, char *reply)
 	return true;
 }
 
-/* One key=value of `filter add`; a repeated key replaces the earlier value. */
+/* One key=value of `jfilter add`; a repeated key replaces the earlier value. */
 static bool addParam(PacketFilter &filter, FilterRegionResolver &regions, FilterRule &r, const char *key,
 		     char *val, char *reply)
 {
@@ -595,7 +595,7 @@ static bool addParam(PacketFilter &filter, FilterRegionResolver &regions, Filter
 	return false;
 }
 
-/* Undo a refused `filter add`: the new rule, and the channels its chan= provisioned (the top of the store). */
+/* Undo a refused `jfilter add`: the new rule, and the channels its chan= provisioned (the top of the store). */
 static void rollbackAdd(PacketFilter &filter, int idx, int chans_before)
 {
 	filter.delRule(idx);
@@ -706,7 +706,7 @@ static bool addChannelsField(ReplyBuf &buf, Field &f, const PacketFilter &filter
 	return f.add("%s", quote ? "\"" : "") && addField(buf, f);
 }
 
-/* "[disabled ]<drop|forward> <predicates>" in `filter add` syntax. True when it all fit; otherwise it
+/* "[disabled ]<drop|forward> <predicates>" in `jfilter add` syntax. True when it all fit; otherwise it
  * stops before the first field that does not, appends "..", and returns false. */
 static OUT_OF_LINE bool formatRuleBody(const PacketFilter &filter, const FilterRule &r, ReplyBuf &buf)
 {
@@ -856,7 +856,7 @@ static int distinctKeysOnHash(const PacketFilter &filter, uint8_t hash)
 
 static void cmdChanAdd(PacketFilter &filter, char *p, char *reply)
 {
-	static const char usage[] = "Err - usage: filter chan add <name> [<psk-hex>]";
+	static const char usage[] = "Err - usage: " FILTER_CLI_WORD " chan add <name> [<psk-hex>]";
 	char *name = nextToken(&p);
 	char *psk = nextToken(&p);
 	if (name == NULL) {
@@ -902,7 +902,7 @@ static void cmdChanAdd(PacketFilter &filter, char *p, char *reply)
 
 static void cmdChanDel(PacketFilter &filter, char *p, char *reply)
 {
-	static const char usage[] = "Err - usage: filter chan del <name>";
+	static const char usage[] = "Err - usage: " FILTER_CLI_WORD " chan del <name>";
 	char *name = nextToken(&p);
 	if (name == NULL) {
 		replys(reply, usage);
@@ -993,7 +993,7 @@ static void cmdGet(const PacketFilter &filter, int idx, char *reply)
 	}
 }
 
-/* Totals first: a cut reply loses per-rule hits (also shown by `filter get`) before them. */
+/* Totals first: a cut reply loses per-rule hits (also shown by `jfilter get`) before them. */
 static void cmdStats(const PacketFilter &filter, char *reply)
 {
 	ReplyBuf buf(reply, FILTER_CLI_REPLY_MAX);

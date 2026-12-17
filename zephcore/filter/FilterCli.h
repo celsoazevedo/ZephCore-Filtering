@@ -1,10 +1,11 @@
 /*
  * SPDX-License-Identifier: MIT
- * FilterCli - the `filter ...` console commands of the repeater packet filter.
+ * FilterCli - the `jfilter ...` console commands of the repeater packet filter.
  * Ported from the reference's examples/simple_repeater/PacketFilter.cpp (CLI) and CliUtil.h.
  *
- * Every reply is the reference's text byte for byte. Main thread only: it edits the filter and
- * validates patterns with TinyRegex, which compiles into static buffers.
+ * Every reply is the reference's text byte for byte, apart from the command word in the two `chan` usage
+ * replies. Main thread only: it edits the filter and validates patterns with TinyRegex, which compiles
+ * into static buffers.
  */
 
 #pragma once
@@ -14,6 +15,9 @@
 #include "PacketFilter.h"
 
 #define FILTER_CLI_REPLY_MAX 157   /* the reference's reply limit, NUL included */
+
+/* The command word; the reference's is `filter`, which ZephCore's own filter answers. */
+#define FILTER_CLI_WORD "jfilter"
 
 class FilterRegionResolver {
 public:
@@ -26,7 +30,7 @@ protected:
 	~FilterRegionResolver() = default;
 };
 
-/* Run one `filter` command. `args` is the text after the word "filter" with leading spaces removed.
+/* Run one command. `args` is the text after FILTER_CLI_WORD with leading spaces removed.
  * `reply` has room for FILTER_CLI_REPLY_MAX bytes; a NUL-terminated reply of at most that many bytes is
  * always written. */
 void filterCli(PacketFilter &filter, FilterRegionResolver &regions, const char *args, char *reply);

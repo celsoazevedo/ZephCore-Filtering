@@ -7,11 +7,11 @@ config ZEPHCORE_PACKET_FILTER
 	default y
 	help
 	  Relay rules, a keyed channel store and a per-origin advert rate
-	  limiter, configured at runtime with `filter ...` CLI commands and
-	  saved in /lfs/repeater/filter_cfg. See zephcore/filter/README.md.
+	  limiter, configured at runtime with `jfilter ...` CLI commands and
+	  saved in /lfs/repeater/jfilter. See zephcore/filter/README.md.
 	  This option only builds the filter in: a node with no saved
 	  filter configuration starts with it switched off, until an
-	  operator types `filter on`. With this option
+	  operator types `jfilter on`. With this option
 	  off, the repeater is built as without this directory.
 
 if ZEPHCORE_PACKET_FILTER

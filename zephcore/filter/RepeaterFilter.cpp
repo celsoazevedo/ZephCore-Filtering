@@ -22,7 +22,7 @@ static_assert(CLI_REMOTE_REPLY_SIZE - 3 >= FILTER_CLI_REPLY_MAX, "a filter reply
 
 namespace {
 
-/* `filter ... region=` names, resolved as RegionMap::findByNamePrefix() does. */
+/* `jfilter ... region=` names, resolved as RegionMap::findByNamePrefix() does. */
 class PacketFilterRegionResolver final : public FilterRegionResolver {
 public:
 	explicit PacketFilterRegionResolver(RegionMap &map) : _map(map) {}
@@ -70,8 +70,9 @@ void RepeaterMesh::onGroupDataRecv(mesh::Packet *packet, uint8_t type, const mes
 
 bool RepeaterMesh::handlePacketFilterCommand(const char *command, char *reply)
 {
-	if (strncmp(command, "filter", 6) != 0 || (command[6] != ' ' && command[6] != 0)) return false;
-	const char *args = command + 6;
+	const size_t word = sizeof(FILTER_CLI_WORD) - 1;
+	if (strncmp(command, FILTER_CLI_WORD, word) != 0 || (command[word] != ' ' && command[word] != 0)) return false;
+	const char *args = command + word;
 	while (*args == ' ') args++;
 
 	PacketFilterRegionResolver regions(region_map);

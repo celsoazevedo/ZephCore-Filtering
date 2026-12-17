@@ -54,9 +54,9 @@ EXTRA_JOBS = """
       contents: write
 
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
 
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7
       with:
         python-version: '${{ env.python_version }}'
 
