@@ -1,7 +1,7 @@
 # Packet filter: design
 
 Repeater packet filter for ZephCore: relay rules, a keyed channel store, and a per-origin advert rate limiter,
-configured at runtime with `filter ...` CLI commands.
+configured at runtime with `jfilter ...` CLI commands.
 
 It is a native rewrite of the filter in [jhuebert/MeshCore](https://github.com/jhuebert/MeshCore), branch
 `repeater-filter` (the *reference*). The pinned reference commit and the file-by-file mapping are in
@@ -10,8 +10,9 @@ It is a native rewrite of the filter in [jhuebert/MeshCore](https://github.com/j
 ## 1. Principles
 
 1. **Same behaviour as the reference wherever a user or a test can observe it.** CLI syntax, every reply text,
-   every verdict, counters, limits, and the persisted bytes match the reference at the pinned commit. A rule set
-   that works on jhuebert's firmware works here unchanged.
+   every verdict, counters, limits, and the persisted bytes match the reference at the pinned commit, apart from
+   the command word (`jfilter`, [PARITY.md](PARITY.md) #14). A rule set that works on jhuebert's firmware works
+   here with that word changed.
 2. **ZephCore's structure everywhere else.** Tabs, ZephCore naming, Kconfig, Zephyr storage, and the event
    loop's deadlines. No Arduino idioms (`millis()`, `FILESYSTEM`, `ltoa`).
 3. **Contained.** Everything lives in `zephcore/filter/`. Outside it there are only the hook lines listed in §4.
@@ -20,7 +21,7 @@ It is a native rewrite of the filter in [jhuebert/MeshCore](https://github.com/j
 5. **ZephCore invariants hold** (`AGENTS.md`): no heap in the filter, main thread only, no polling, bounded work per packet,
    and no retries or read-back checks added to make a symptom go away.
 6. **Off until an operator switches it on.** A node with no loadable filter configuration starts with the
-   filter off, unlike the reference, and `filter on` is saved like any other setting
+   filter off, unlike the reference, and `jfilter on` is saved like any other setting
    ([PARITY.md](PARITY.md) #13).
 
 A deliberate difference from the reference is recorded in [PARITY.md](PARITY.md) with its reason. Anything not
@@ -38,7 +39,7 @@ zephcore/filter/
   FilterCodec.{h,cpp}       persisted byte format: header, rule record + CRC-16, channel record
   AdvertLimiter.{h,cpp}     per-origin advert window
   PacketFilter.{h,cpp}      rule list, channel store, evaluation, counters, load/save over streams
-  FilterCli.{h,cpp}         the `filter ...` commands
+  FilterCli.{h,cpp}         the `jfilter ...` commands
   FilterFile.cpp            Zephyr storage adapter (firmware only)
   RepeaterFilter.cpp        RepeaterMesh members that attach the filter (firmware only)
   third_party/tinyregex/    kokke/tiny-regex-c as modified by the reference, verbatim
@@ -50,7 +51,7 @@ zephcore/filter/
 
 | Module | Depends on | Notes |
 |---|---|---|
-| `FilterPattern` | TinyRegex | `|` alternation, validation at `filter add` time, step budget; a budget abort is a non-match and is counted |
+| `FilterPattern` | TinyRegex | `|` alternation, validation at `jfilter add` time, step budget; a budget abort is a non-match and is counted |
 | `FilterCodec` | `FilterRule.h` | Explicit field-by-field little-endian encode/decode at pinned offsets. Never `memcpy` of a struct. |
 | `AdvertLimiter` | `mesh::Packet` | RAM only; a window starts when the repeater decides to relay an advert, not when it is seen |
 | `PacketFilter` | all of the above, `mesh::Packet`, `mesh::GroupChannel`, `mesh::Utils` | Pure logic. No Zephyr headers, no clock, no filesystem: time, airtime, region, and I/O are passed in. |
@@ -71,7 +72,7 @@ Decisions that shape the code:
   decide the same packets as the reference. The digest is computed when a rule is created, edited, or loaded,
   and is cached in RAM. Versions below 7 never existed on ZephCore and are not read; an unknown version loads
   as defaults.
-- **Saving.** One file, `<repeater base>/filter_cfg`, written with ZephCore's atomic replace
+- **Saving.** One file, `<repeater base>/jfilter`, written with ZephCore's atomic replace
   (`zephcore_fs_atomic_write`: temp file, sync, rename; ADR 0008). The reference's scratch file, read-back, and
   backup copy exist for Arduino filesystems without an atomic rename and are not ported. A save is attempted
   once, about 3 s after the last edit; if it fails the config stays dirty until the next edit (the failure is
@@ -83,14 +84,21 @@ Decisions that shape the code:
   unknown version all start off, and the first-boot save writes that; a file that loads keeps the on/off flag
   in its header. While off, the filter offers no channel keys and evaluates, counts, or remembers nothing
   ([PARITY.md](PARITY.md) #13).
-- **Migration.** Up to `1.18.2-zephcore-f2` the file was `<repeater base>/filter`, which ZephCore 1.18.3's
-  `FwdFilter` now uses. At boot, before the console runs, a node whose `filter_cfg` is absent (`fs_stat` gives
-  `-ENOENT`) and whose old file starts with our version byte (`0x07`) loads the old file and writes `filter_cfg`
-  at once. The old file is left, so a downgrade sees the settings as at the upgrade, until `idkfa` replaces it.
-  An old file that is upstream's or unrecognized means a fresh node. Any other `fs_stat` error, an unreadable old
-  file, or a read error part-way through it means empty and off, nothing written, retried at the next boot. A failed write of `filter_cfg`
-  leaves the state edited, so the deferred save tries once more. `tests/device/nativesim/upgrade.py` proves it
-  on firmware.
+- **Migration and boot order.** The file was `<repeater base>/filter` up to `1.18.2-zephcore-f2` and
+  `<repeater base>/filter_cfg` in 1.18.3-f1 and 1.19.0-f1. From 1.19.1-f1 it is `jfilter`, a name clear of
+  upstream's growing `filter` names: `FwdFilter` took the file in 1.18.3 and the command in 1.19.1. At boot,
+  before the console runs and before upstream's `loadFilter()`, a node without `jfilter` (`fs_stat` gives
+  `-ENOENT`) loads `filter_cfg` or, without that, an old `filter` that starts with our version byte (`0x07`),
+  and writes `jfilter` at once. `filter_cfg` is deleted only after `jfilter` is written; if the write fails,
+  nothing is deleted, the deferred save tries once more 3 s later, and the next boot moves `filter_cfg` again.
+  A `filter_cfg` that reappears later (a downgrade and back) is deleted when `jfilter` loads. Upstream's
+  `loadFilter()`, which runs next, replaces any `<repeater base>/filter` that is not a table of its own, logging
+  `filter: stored table not usable, cleared` once, so settings moved from f1 or f2 exist only in RAM until
+  `jfilter` is written. No earlier release reads `jfilter`, so a downgrade to any of them starts without the settings. An old
+  `filter` that is upstream's or unrecognized means a fresh node. Any other `fs_stat` error, an unreadable
+  source, or a read error part-way through it means empty and off, with nothing written or deleted; the next
+  boot tries again, except that upstream has by then replaced an old `filter` it could not load.
+  `tests/device/nativesim/upgrade.py` proves it on firmware.
 - **Wake-up.** The save deadline is folded into `RepeaterMesh::msUntilNextMaintenance()`, like the deferred ACL
   write. Nothing polls.
 - **Content rules.** `chan=`, `sender=` and `text=` need a decrypted group payload. `RepeaterMesh` offers the
@@ -113,7 +121,7 @@ Kconfig and CMake entries are single lines, and the rest are whole files of this
 | `zephcore/Kconfig` | `rsource "filter/Kconfig"` |
 | `zephcore/CMakeLists.txt` | `add_subdirectory(filter)`; the fork's suffix on `ZEPHCORE_FIRMWARE_VERSION` |
 | `zephcore/app/RepeaterMesh.h` | include, the `PacketFilter` member, and declarations of the overrides and helpers defined in `RepeaterFilter.cpp`. Every name we add carries a packet-filter prefix (`_packet_filter`, `loadPacketFilter()`, ...) so it cannot clash with upstream's own `FwdFilter` names |
-| `zephcore/app/RepeaterMesh.cpp` | `allowPacketForward` (check first; commit last, after upstream's own refusals), `onRecvPacket` (verdict scope), `handleCommand` (`filter` commands, ahead of upstream's `FwdFilter` so `filter` always reaches this filter), `begin` (load, inside upstream's once-per-node block), `loop` (deferred save), `msUntilNextMaintenance` (save deadline), and `formatFileSystem` (an erase cancels a pending save) |
+| `zephcore/app/RepeaterMesh.cpp` | `allowPacketForward` (check first, so upstream's twin guard and `FwdFilter` only see what this filter lets through; commit last, after upstream's own refusals), `onRecvPacket` (verdict scope), `handleCommand` (`jfilter` commands, ahead of upstream's `FwdFilter`, which answers `filter`), `begin` (load, inside upstream's once-per-node block and before upstream's `loadFilter()`), `loop` (deferred save), `msUntilNextMaintenance` (save deadline), and `formatFileSystem` (an erase cancels a pending save) |
 | `README.md` | replaced by this fork's own README, which sends readers to upstream for everything but the filter |
 | `.github/workflows/filter-tests.yml` | a new workflow that runs the filter's host tests; upstream's workflows are not edited |
 | `.github/workflows/filter-release.yml` | a new workflow, generated from upstream's `build.yml` by `tools/release_workflow.py`: the same release pipeline, started only by hand and building repeater firmware only |
@@ -192,10 +200,13 @@ an entry in [CHANGELOG.md](CHANGELOG.md).
    the hooks in §4 are re-placed if upstream moved the code around them.
 3. Run `tools/release_workflow.py` so the release workflow follows upstream's `build.yml`. If it stops, upstream
    changed one of the lines or jobs it rewrites: adjust the script.
-4. Check the one thing the hooks rely on that upstream could change silently: `erase` still reboots sooner than
-   the filter's 3 s save delay (`CommonCLI::scheduleReboot` waits 2 s). That is what keeps a save armed after an
-   `erase` from landing on the freshly formatted volume. A shrunk remote reply buffer is not silent: a
-   `static_assert` in `RepeaterFilter.cpp` fails the build.
+4. Check the two things the hooks rely on that upstream could change silently:
+   - `loadPacketFilter()` still runs before upstream's `loadFilter()` in `RepeaterMesh::begin()`. Upstream's
+     rewrites any `<repeater base>/filter` that is not its own table, so ours must move an f1 or f2 file first.
+   - `erase` still reboots sooner than the filter's 3 s save delay (`CommonCLI::scheduleReboot` waits 2 s). That
+     is what keeps a save armed after an `erase` from landing on the freshly formatted volume.
+
+   A shrunk remote reply buffer is not silent: a `static_assert` in `RepeaterFilter.cpp` fails the build.
 5. Run the host tests, the differential fuzzer, and the native firmware check (`tests/device/nativesim/run.sh`),
    then the device script on a board.
 6. Write the release notes and the changelog entry.

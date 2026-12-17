@@ -2,7 +2,10 @@
 
 Lets a repeater choose what it relays. Rules match on packet type, route, hop count, size, signal, path, region,
 channel, sender, and text, and either drop or only count. A per-node advert limit is included. Rules are set with
-`filter ...` commands, over serial or as a remote admin, and survive reboots. The filter is off until `filter on`.
+`jfilter ...` commands, over serial or as a remote admin, and survive reboots. The filter is off until `jfilter on`.
+
+From `1.19.1-zephcore-f1` the command is `jfilter`, not `filter`: we had to switch, because ZephCore 1.19.1's own
+filter, on by default, now answers `filter`. This filter still runs before ZephCore's.
 
 Guide: [docs/FILTER.md](docs/FILTER.md).
 

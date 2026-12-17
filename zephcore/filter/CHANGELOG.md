@@ -5,7 +5,31 @@ Changes to the packet filter port. ZephCore's own release notes are in `releasen
 Each entry is a firmware version of this fork: the ZephCore version it is based on, then `-f` and this fork's
 revision on that base (see [DESIGN.md](DESIGN.md) §7).
 
-## 1.19.0-zephcore-f1 (unreleased)
+## 1.19.1-zephcore-f1 (unreleased)
+
+| | |
+|---|---|
+| ZephCore base | `1.19.1-zephcore`, `master` at `e6da09f` |
+| Reference | jhuebert/MeshCore `repeater-filter` at `602d3f4bc4c0c040597f4aacc155d098bc07299d` |
+
+- Based on ZephCore 1.19.1.
+- The command is now `jfilter`. We had to switch: ZephCore 1.19.1 replaced its hidden `idkfa` filter with a
+  request filter of its own, on by default, which answers `filter`. A `filter ...` line now reaches ZephCore's
+  filter, so scripts and notes need `jfilter`. This filter still runs before ZephCore's. Replies are unchanged.
+  [PARITY.md](PARITY.md) #14.
+- A request this filter lets through can still be held back by ZephCore's, after this filter's counters and
+  throttles have counted it.
+- Settings move to `/lfs/repeater/jfilter`, to keep clear of ZephCore's growing `filter` names (its file in
+  1.18.3, its command in 1.19.1). The first boot copies them from `filter_cfg` (1.18.3-zephcore-f1,
+  1.19.0-zephcore-f1) or from the f1 or f2 file, before ZephCore loads its own, so everything is kept.
+  `filter_cfg` is deleted only after `jfilter` is written; if that write fails, nothing is deleted and the next
+  boot tries again. A `filter_cfg` that reappears later is deleted.
+- ZephCore 1.19.1 keeps its table in the f1 and f2 file, `/lfs/repeater/filter`, and replaces what it finds
+  there at its first boot (logging `filter: stored table not usable, cleared` once).
+- Going back to any earlier release (1.19.0-zephcore-f1, 1.18.3-zephcore-f1, f1, or f2) now starts without the
+  filter settings.
+
+## 1.19.0-zephcore-f1 (released 2026-12-07)
 
 | | |
 |---|---|
@@ -35,7 +59,8 @@ revision on that base (see [DESIGN.md](DESIGN.md) §7).
   - Settings move to `filter_cfg`. The first boot after upgrading from f1 or f2 copies them across, so rules,
     channels, the advert window, and the on/off state are kept. The old file stays: a downgrade to f2 shows the
     settings as they were at the upgrade, and a later upgrade ignores changes made on f2. `idkfa` replaces the
-    old file, so after it a downgrade starts with an empty filter.
+    old file, so after it a downgrade starts with an empty filter. (From 1.19.1-zephcore-f1, a downgrade to any
+    earlier release starts without the settings.)
 - On boards with 64 KB of RAM or less, the advert limit remembers 32 nodes, down from 64. This leaves room for
   ZephCore's decryption, which content rules use.
 
