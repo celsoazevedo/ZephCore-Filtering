@@ -243,8 +243,8 @@ public:
 	/* Content check for a group packet decrypted with `channel` (data/len: the decrypted payload). Scans
 	 * every enabled rule, gives a group text to the spam scorer, stashes the verdict for checkPacket() and
 	 * returns it; on a drop the caller stops the packet. Drops any earlier stash first. Returns ALLOW
-	 * without stashing while the filter is off, for a type other than GRP_TXT/GRP_DATA, or with no rules
-	 * and the scorer off. */
+	 * without stashing for a type other than GRP_TXT/GRP_DATA, or while no content is read (as in
+	 * searchChannelsByHash()). */
 	uint8_t checkContent(const mesh::Packet *pkt, uint8_t type, const mesh::GroupChannel &channel,
 			     const uint8_t *data, size_t len, uint64_t now_ms, const char *region,
 			     uint32_t est_air_ms);
@@ -254,7 +254,8 @@ public:
 
 	/* Write to dest[0..] the stored channels whose on-air hash is hash[0], in store order, for the mesh
 	 * core's decryption; a key already written by this call is skipped (aliases of one key take one
-	 * slot). Returns the number written, at most max_matches; 0 while the filter is off. */
+	 * slot). Returns the number written, at most max_matches. 0 while no content is read, so that nothing is
+	 * decrypted: the filter off, or the scorer off and no enabled rule that takes a group type. */
 	int searchChannelsByHash(const uint8_t *hash, mesh::GroupChannel dest[], int max_matches) const;
 
 private:
@@ -267,6 +268,10 @@ private:
 	};
 
 	class HashCache;
+
+	/* Whether a group packet's content can matter: the filter is on, and so is the scorer or a rule whose
+	 * types include a group type. If not, checkPacket() alone comes to the same as checkContent() first. */
+	bool readsContent() const;
 
 	bool deadPairActive() const { return _enabled && _dead_pairs.isEnabled(); }
 	const int16_t *rssiOf(const mesh::Packet *pkt) const { return _rx_rssi.pkt == pkt ? &_rx_rssi.dbm : NULL; }

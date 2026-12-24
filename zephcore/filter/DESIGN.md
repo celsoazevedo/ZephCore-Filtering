@@ -139,7 +139,10 @@ Decisions that shape the code:
   stored channel keys to the mesh core (`searchChannelsByHash`), the core decrypts, `onGroupDataRecv` evaluates
   the whole rule list once and stashes the verdict, and `allowPacketForward` consumes it. The stash is cleared
   before each received packet. The scorer runs in the same call, after the rules: it always learns from the message, and
-  drops it only when no rule decided.
+  drops it only when no rule decided. Keys are offered only while the scorer is on or an enabled rule has no `type=`
+  or a group type in it; otherwise nothing can read the message, and it is not decrypted. Every such rule counts, not
+  only those with a content condition: `onGroupDataRecv` also counts hits and spends throttle budget for messages that
+  never reach `allowPacketForward`.
 - **Dead pairs come last.** A request is counted only if everything else would relay it, and one that is refused leaves
   no record in upstream's twin guard: the check sits where upstream asks its own filter, before
   `TwinGuard::noteForward()`. Replies are noted before the seen table, flood or direct, since any copy proves the target

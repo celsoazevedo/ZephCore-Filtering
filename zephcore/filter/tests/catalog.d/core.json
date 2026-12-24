@@ -229,7 +229,7 @@
     },
     {
       "id": "FILT-CORE-065",
-      "name": "searchChannelsByHash: keys on the hash, aliases offered once, capacity, nothing while off",
+      "name": "searchChannelsByHash: keys on the hash, aliases offered once, capacity, and only when something reads content",
       "source": "zephcore/filter/tests/unit/core_channels_tests.cpp"
     },
     {
@@ -305,6 +305,11 @@
     {
       "id": "FILT-CORE-094",
       "name": "Property: any byte string loads to a valid state that saves and reloads unchanged",
+      "source": "zephcore/filter/tests/unit/core_property_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-095",
+      "name": "Property: with no key offered, as when nothing reads content, everything comes out as with the message decrypted",
       "source": "zephcore/filter/tests/unit/core_property_tests.cpp"
     },
     {
