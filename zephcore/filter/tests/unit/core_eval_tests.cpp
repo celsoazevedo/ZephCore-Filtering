@@ -1275,7 +1275,7 @@ TEST(evalPatterns, "FILT-CORE-029", "Alternation, first match against overlappin
 
 /* ---------------------------------------------------------------- stash */
 
-TEST(evalStash, "FILT-CORE-030", "Verdict stash: same packet only, content-hash guard, consumed once, any verdict")
+TEST(evalStash, "FILT-CORE-030", "Verdict stash: same packet object only, gone once cleared, consumed once, any verdict")
 {
 	/* PointerMismatchInvalidatesAStashedVerdict */
 	{
@@ -1394,7 +1394,8 @@ TEST(evalStash, "FILT-CORE-030", "Verdict stash: same packet only, content-hash 
 		CHECK(f.checkPacket(&adv, 0, NULL, 0) == FILTER_ACT_DROP);
 		CHECK(f.ruleStats(1).hits == 1);
 	}
-	/* StashStaleByPointerAndHash */
+	/* StashStaleByPointerAndHash. The reference also compares the packet's hash; here a packet object reused for
+	 * another packet is told apart by clearContentVerdict(), which the repeater calls before each reception. */
 	if (fits("StashStaleByPointerAndHash", 2, 2)) {
 		PacketFilter f;
 		fixture(f);
@@ -1419,6 +1420,7 @@ TEST(evalStash, "FILT-CORE-030", "Verdict stash: same packet only, content-hash 
 		CHECK(f.ruleStats(1).hits == 1);
 		CHECK(content(f, a, "#foo", "Alice", "hi") == FILTER_ACT_FORWARD);
 		a.payload[0] = 0xAA;
+		f.clearContentVerdict();
 		CHECK(f.checkPacket(&a, 0, NULL, 0) == FILTER_ACT_DROP);
 		CHECK(f.ruleStats(1).hits == 2);
 	}
@@ -1821,6 +1823,14 @@ TEST(evalRuleList, "FILT-CORE-033", "addRule defaults and capacity, delete and m
 		memset(bad.text, 'x', sizeof(bad.text));
 		CHECK(!f.updateRule(0, bad));
 		CHECK(f.rule(0).action == FILTER_ACT_FORWARD && f.rule(0).path.count == 0 && f.rule(0).text[0] == 0);
+
+		/* replaceRule refuses the same, and then changes nothing; else the counters and the window start over */
+		f.takeEdited();
+		CHECK(!f.replaceRule(0, bad) && !f.replaceRule(1, r) && !f.replaceRule(-1, r) && !f.takeEdited());
+		CHECK(f.rule(0).action == FILTER_ACT_FORWARD && f.ruleStats(0).hits == 2);
+		CHECK(f.replaceRule(0, r) && f.takeEdited());
+		CHECK(f.ruleStats(0).hits == 0 && f.ruleStats(0).throttle_pass == 0);
+		CHECK(f.checkPacket(&adv, 3000, NULL, 0) == FILTER_ACT_ALLOW && f.ruleStats(0).throttle_pass == 1);
 	}
 }
 
@@ -1954,7 +1964,8 @@ TEST(evalAirtime, "FILT-CORE-034", "Airtime: drops bill saved, every scanned pac
 		memset(&ch, 0, sizeof(ch));
 		add(f, R());
 		f.checkContent(&p, PAYLOAD_TYPE_GRP_TXT, ch, NULL, 0, 0, NULL, EST_AIR);
-		p.payload[0] ^= 1;
+		p.payload[0] ^= 1;   /* the object holds another packet: a new reception */
+		f.clearContentVerdict();
 		f.checkPacket(&p, 0, NULL, EST_AIR);
 		CHECK(f.airEvaluatedMs() == 2 * EST_AIR);
 		f.checkContent(&p, PAYLOAD_TYPE_GRP_TXT, ch, NULL, 0, 0, NULL, EST_AIR);

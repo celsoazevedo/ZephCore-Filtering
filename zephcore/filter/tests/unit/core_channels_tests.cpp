@@ -324,12 +324,13 @@ TEST(chanMasks, "FILT-CORE-064", "A chan= list can name every stored channel; ma
 	}
 }
 
-TEST(chanSearch, "FILT-CORE-065", "searchChannelsByHash: keys on the hash, aliases offered once, capacity, nothing while off")
+TEST(chanSearch, "FILT-CORE-065", "searchChannelsByHash: keys on the hash, aliases offered once, capacity, and only when something reads content")
 {
 	/* SearchChannelsByHash */
 	if (fits("SearchChannelsByHash", 0, 2)) {
 		PacketFilter f;
 		fixture(f);
+		CHECK(f.addRule() == 0);   /* any type: content is read */
 		int z = f.addChannel("#zpx", NULL);
 		CHECK(z >= 0);
 		mesh::GroupChannel dest[4];
@@ -347,6 +348,7 @@ TEST(chanSearch, "FILT-CORE-065", "searchChannelsByHash: keys on the hash, alias
 	if (fits("SearchChannelsSkipsAliasKeys", 0, 4)) {
 		PacketFilter f;
 		fixture(f);
+		CHECK(f.addRule() == 0);
 		const char *KEY = "00112233445566778899aabbccddeeff";
 		CHECK(f.addChannel("base", KEY) == 1);
 		uint8_t h[1] = { f.channel(1).hash };
@@ -370,6 +372,7 @@ TEST(chanSearch, "FILT-CORE-065", "searchChannelsByHash: keys on the hash, alias
 	if (fits("SearchChannelsRespectsCapacityAndFilterOff", 0, 3)) {
 		PacketFilter f;
 		fixture(f);
+		CHECK(f.addRule() == 0);
 		const char *KEY = "00112233445566778899aabbccddeeff";
 		const int copies = FILTER_MAX_CHANNELS - 2 < 3 ? FILTER_MAX_CHANNELS - 2 : 3;
 		for (int i = 0; i < copies; i++) CHECK(f.addChannel(("c" + std::to_string(i)).c_str(), KEY) >= 0);
@@ -389,9 +392,50 @@ TEST(chanSearch, "FILT-CORE-065", "searchChannelsByHash: keys on the hash, alias
 	{
 		PacketFilter f;
 		fixture(f);
+		CHECK(f.addRule() == 0);
 		mesh::GroupChannel dest[4];
 		uint8_t pub[1] = { 0x11 };
 		CHECK(f.searchChannelsByHash(pub, dest, 4) == 1);
 		CHECK(memcmp(dest[0].secret, publicChannel().secret, PUB_KEY_SIZE) == 0);
+	}
+	/* offered only for an enabled rule that takes a group type, or for the scorer (the reference: always) */
+	if (fits("offered for one rule of two", 2, 1)) {
+		PacketFilter f;
+		fixture(f);
+		const uint8_t pub[1] = { 0x11 };
+		mesh::GroupChannel dest[4];
+		const auto offered = [&] { return f.searchChannelsByHash(pub, dest, 4) == 1; };
+		CHECK(!offered());
+		CHECK(f.addRule() == 0 && f.addRule() == 1);
+		const uint16_t others = (uint16_t)(FILTER_TYPE_MASK_ALL & ~(FILTER_TYPE_GRP_TXT | FILTER_TYPE_GRP_DATA));
+		const struct {
+			uint16_t mask;
+			bool reads;
+		} cases[] = { { 0, true }, { FILTER_TYPE_MASK_ALL, true }, { FILTER_TYPE_GRP_TXT, true },
+			      { FILTER_TYPE_GRP_DATA, true }, { FILTER_TYPE_GRP_DATA | FILTER_TYPE_ADVERT, true },
+			      { FILTER_TYPE_ADVERT, false }, { others, false } };
+		for (const auto &c : cases) {
+			for (int which = 0; which < 2; which++) {
+				FilterRule r = f.rule(0);
+				r.enabled = true;
+				r.type_mask = FILTER_TYPE_ACK;
+				CHECK(f.updateRule(1 - which, r));
+				r.type_mask = c.mask;
+				CHECK(f.updateRule(which, r) && offered() == c.reads);
+				r.enabled = false;
+				CHECK(f.updateRule(which, r) && !offered());
+			}
+		}
+#if FILTER_SPAM
+		for (uint8_t mode : { SpamScorer::MODE_SHADOW, SpamScorer::MODE_DROP }) {
+			f.setSpamMode(mode, 0);
+			CHECK(offered());
+			f.setEnabled(false);
+			CHECK(!offered());
+			f.setEnabled(true);
+		}
+		f.setSpamMode(SpamScorer::MODE_OFF, 0);
+		CHECK(!offered());
+#endif
 	}
 }

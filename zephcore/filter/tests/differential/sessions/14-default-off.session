@@ -39,6 +39,7 @@
 # Public, Alice: hello: decrypted and billed in both
 > rx hex=15001147019d386f021e8c2157002b6ac3b761c08ca10f37a224f5064d772354633c4c1f22 snr=0 region=* air=120 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=120 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 

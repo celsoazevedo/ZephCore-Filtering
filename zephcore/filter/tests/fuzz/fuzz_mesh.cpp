@@ -4,10 +4,11 @@
  * repeater attaches it (support/filter_mesh.h), driven by the line protocol of tests/oracle/PROTOCOL.md
  * through differential/native_driver.h.
  *
- * Input: lines separated by '\n'. Every protocol command is accepted (cli, rx, time, adv, region, loop,
- * flush, cfg, fs, reboot, wipe, dump), plus one of this harness's own, which encrypts a group payload
+ * Input: lines separated by '\n'. Every protocol command is accepted (cli, jcli, rx, time, adv, region, loop,
+ * flush, cfg, fs, reboot, wipe, dump, more), plus one of this harness's own, which encrypts a group payload
  * with a stored channel's key so that it decrypts:
  *   grp <channel index> <hex: header, transport codes, path_len, path> <hex: plaintext> <snr> <region> <air> <stock>
+ *       [<rssi>]
  * Checks after every line: a console reply fits FILTER_CLI_REPLY_MAX; the hooks agree (a filter drop is
  * never relayed, a content drop never reaches the forwarding hook, a relay passed the hook, the forwarding
  * check returns the content verdict of the same packet, a filter that is off allows everything and offers no
@@ -40,7 +41,7 @@ std::vector<std::string> split(const std::string &s)
 std::string grpToRx(native::NativeDriver &d, const std::string &line)
 {
 	const std::vector<std::string> a = split(line);
-	if (a.size() != 8) return "";
+	if (a.size() != 8 && a.size() != 9) return "";
 	const PacketFilter &f = d.mesh()._packet_filter;
 	if (f.numChannels() == 0) return "";
 	uint64_t idx;
@@ -59,7 +60,7 @@ std::string grpToRx(native::NativeDriver &d, const std::string &line)
 	wire.insert(wire.end(), enc, enc + n);
 	if (wire.size() > MAX_TRANS_UNIT) return "";
 	return "rx hex=" + native::toHex(wire.data(), wire.size()) + " snr=" + a[4] + " region=" + a[5] + " air=" +
-	       a[6] + " stock=" + a[7];
+	       a[6] + " stock=" + a[7] + (a.size() == 9 ? " rssi=" + a[8] : "");
 }
 
 /* "ok relay=R hook=H check=C content=T cand=N dec=D" */
@@ -111,7 +112,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		const filter_test::FilterMesh &m = d->mesh();
 		const PacketFilter &f = m._packet_filter;
 		const std::string verb = line.substr(0, line.find(' '));
-		if (verb == "cli" && resp.compare(0, 3, "ok ") == 0) {
+		if ((verb == "cli" || verb == "jcli") && resp.compare(0, 3, "ok ") == 0) {
 			std::string reply;
 			FUZZ_CHECK(native::unesc(resp.substr(3), reply));
 			FUZZ_CHECK(reply.size() < FILTER_CLI_REPLY_MAX);

@@ -1,16 +1,21 @@
 /*
  * SPDX-License-Identifier: MIT
- * Fuzz target: the packet path, PacketFilter::checkPacket(), onForwardAllowed(), checkContent() and
- * searchChannelsByHash(), on wire bytes parsed by Packet::readFrom() and rules from the input.
+ * Fuzz target: the packet path. PacketFilter::noteRxRssi(), noteReply(), checkPacket(), refusesRequest(),
+ * onForwardAllowed(), checkContent(), and searchChannelsByHash(), on wire bytes parsed by Packet::readFrom() and
+ * rules from the input.
  *
  * Input: the starting state (fuzz_common.h buildState()), the clock's start in seconds (u32), then
- * operations until the input ends; see run() for each one's bytes. Every operation runs on two copies of the filter whose packet slots differ only in
- * the bytes past the parsed path and payload: both must give the same answers and keep the same state.
+ * operations until the input ends; see run() for each one's bytes. Every operation runs on two copies of the
+ * filter whose packet slots differ only in the bytes past the parsed path and payload: both must give the same
+ * answers and keep the same state.
  * Checks after each operation: verdicts are ALLOW, DROP or FORWARD; a filter that is off allows everything
- * and counts nothing; a content verdict is what checkPacket() then returns for the same packet, and only
- * for that packet; an advert admitted for relay is dropped when it comes back within its window; the
- * channels offered for a hash are the distinct stored keys with that hash; the state invariants hold; a
- * load of the saved state reproduces it.
+ * and counts nothing; a content verdict is what checkPacket() then returns for the same reception, and it never
+ * reaches the next packet received into the same slot; an advert admitted for relay is dropped when it comes
+ * back within its window; only a flood request to another node is refused as a dead pair's, never one whose
+ * target has just answered, and a dead pair gets one request through per hold; asking for the tables earlier
+ * than needed changes nothing; the channels offered for a hash are distinct stored keys with that hash, and all
+ * of them when a rule or the scorer could use the content; the state invariants hold; a load of the saved state
+ * reproduces it.
  */
 
 #include "fuzz_common.h"
@@ -23,24 +28,33 @@ struct Twin {
 };
 
 Twin ta, tb;
+Twin tf;           /* a copy that receives the same packet into a slot of its own */
+const uint8_t SELF_HASH = 0xEE;
 fuzz::Regions regions;
 uint64_t now_ms;
 bool have_pkt;
 
 struct Counters {
-	uint32_t lim, abort;
+	uint32_t lim, abort, pairs, scored;
 	uint64_t saved, eval;
 	std::vector<uint32_t> hits;
 
 	explicit Counters(const PacketFilter &f)
-		: lim(f.limiterDrops()), abort(f.budgetAborts()), saved(f.airSavedMs()), eval(f.airEvaluatedMs())
+		: lim(f.limiterDrops()), abort(f.budgetAborts()), pairs(0), scored(0), saved(f.airSavedMs()),
+		  eval(f.airEvaluatedMs())
 	{
+		const DeadPairs &dp = f.*get(fuzz::DeadPairsOf());
+		pairs = (uint32_t)dp.numUsed() + dp.refusedReq() + dp.refusedAnon() + dp.probes();
+#if FILTER_SPAM
+		scored = f.spam().scored();
+#endif
 		for (int i = 0; i < f.numRules(); i++) hits.push_back(f.ruleStats(i).hits);
 	}
 
 	bool operator==(const Counters &o) const
 	{
-		return lim == o.lim && abort == o.abort && saved == o.saved && eval == o.eval && hits == o.hits;
+		return lim == o.lim && abort == o.abort && pairs == o.pairs && scored == o.scored && saved == o.saved &&
+		       eval == o.eval && hits == o.hits;
 	}
 };
 
@@ -73,7 +87,7 @@ const char *region(fuzz::Input &in, std::string &scratch)
 
 /* Parse the same wire bytes into both slots: zeros past the parsed bytes in one, 0xFF in the other. A
  * flood advert shorter than public key, timestamp and signature is refused, as Mesh::onRecvPacket()
- * refuses it before any forwarding check: the advert limiter keys on payload bytes 8..26 unchecked. */
+ * refuses it before any forwarding check: the advert limiter hashes the public key unchecked. */
 bool parse(const std::vector<uint8_t> &wire, int8_t snr)
 {
 	memset((void *)&ta.pkt, 0x00, sizeof(ta.pkt));
@@ -110,6 +124,68 @@ int distinctKeys(const PacketFilter &f, uint8_t hash)
 	return n;
 }
 
+/* Whether checkContent() could do anything with a decrypted packet. */
+bool contentMatters(const PacketFilter &f)
+{
+	if (FILTER_SPAM && f.spamMode() != SpamScorer::MODE_OFF) return true;
+	for (int i = 0; i < f.numRules(); i++) {
+		const FilterRule &r = f.rule(i);
+		if (r.enabled && (r.type_mask == 0 || (r.type_mask & (FILTER_TYPE_GRP_TXT | FILTER_TYPE_GRP_DATA)))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* RepeaterMesh::packetFilterReceives(), for the packet in both slots. */
+void receiveBoth(float rssi)
+{
+	for (Twin *t : { &ta, &tb }) {
+		t->f.noteRxRssi(&t->pkt, rssi);
+		t->f.noteReply(&t->pkt, now_ms);
+		t->f.clearContentVerdict();
+	}
+}
+
+uint8_t checkBoth(uint64_t t, const char *rgn, uint32_t air);
+
+/* A reception that reaches the forwarding check without being decrypted. The same packet received into another
+ * slot, where no stashed verdict can apply, must get the same verdict and leave the same state. */
+uint8_t receiveAndCheck(float rssi, const char *rgn, uint32_t air)
+{
+	tf.f = ta.f;
+	tf.pkt = ta.pkt;
+	tf.f.noteRxRssi(&tf.pkt, rssi);
+	tf.f.noteReply(&tf.pkt, now_ms);
+	const uint8_t want = tf.f.checkPacket(&tf.pkt, now_ms, rgn, air);
+	receiveBoth(rssi);
+	const uint8_t v = checkBoth(now_ms, rgn, air);
+	FUZZ_CHECK(v == want);
+	FUZZ_CHECK(fuzz::fingerprint(tf.f) == fuzz::fingerprint(ta.f));
+	return v;
+}
+
+/* RepeaterMesh::packetFilterCommits(): the filter's last word on a packet it did not drop, true when it relays. */
+bool commitBoth(uint32_t air)
+{
+	const mesh::Packet &p = ta.pkt;
+	const Counters c0(ta.f);
+	const bool ra = ta.f.refusesRequest(&ta.pkt, now_ms, SELF_HASH, air);
+	const bool rb = tb.f.refusesRequest(&tb.pkt, now_ms, SELF_HASH, air);
+	FUZZ_CHECK(ra == rb);
+	if (!ta.f.isEnabled() || !ta.f.deadPairEnabled()) FUZZ_CHECK(!ra && Counters(ta.f) == c0);
+	if (ra) {
+		const uint8_t type = p.getPayloadType();
+		FUZZ_CHECK(p.isRouteFlood() && (type == PAYLOAD_TYPE_REQ || type == PAYLOAD_TYPE_ANON_REQ));
+		FUZZ_CHECK(p.payload[0] != SELF_HASH);
+		FUZZ_CHECK(ta.f.airSavedMs() == c0.saved + air);
+		return false;
+	}
+	ta.f.onForwardAllowed(&ta.pkt, now_ms);
+	tb.f.onForwardAllowed(&tb.pkt, now_ms);
+	return true;
+}
+
 uint8_t checkBoth(uint64_t t, const char *rgn, uint32_t air)
 {
 	const bool on = ta.f.isEnabled();
@@ -130,30 +206,30 @@ void run(fuzz::Input &in)
 	const uint8_t op = in.u8();
 	std::string scratch;
 
-	switch (op % 8) {
+	switch (op & 15) {
 	case 0: {
-		/* a received packet: wire (blob), snr, region, time, airtime (u16); relayed when op bit 4 is set
-		 * and the filter did not drop it */
+		/* a received packet: wire (blob), snr, rssi (i8, only with op bit 7, else -80), region, time, airtime
+		 * (u16); relayed when op bit 4 is set and the filter did not drop it */
 		const std::vector<uint8_t> wire = in.blob();
 		const int8_t snr = (int8_t)in.u8();
+		const float rssi = (op & 0x80) ? (float)(int8_t)in.u8() : -80.0f;
 		const char *rgn = region(in, scratch);
 		advance(in);
 		const uint32_t air = in.u16();
 		if (!parse(wire, snr)) break;
-		const uint8_t v = checkBoth(now_ms, rgn, air);
-		if (v != FILTER_ACT_DROP && (op & 0x10)) {
-			ta.f.onForwardAllowed(&ta.pkt, now_ms);
-			tb.f.onForwardAllowed(&tb.pkt, now_ms);
-		}
+		const uint8_t v = receiveAndCheck(rssi, rgn, air);
+		if (v != FILTER_ACT_DROP && (op & 0x10)) commitBoth(air);
 		break;
 	}
 	case 1: {
-		/* a decrypted group packet: wire, snr, region, time, airtime, type (u8; the packet's own unless op
-		 * bit 4), channel (u8: a stored channel's key, else 32 bytes follow), decrypted data (blob). Then
-		 * the forwarding check on the same packet, unless the content dropped it (op bit 5 asks anyway);
-		 * op bit 6 changes a payload byte first, so the content verdict must not apply. */
+		/* a decrypted group packet: wire, snr, rssi (as above), region, time, airtime, type (u8; the packet's
+		 * own unless op bit 4), channel (u8: a stored channel's key, else 32 bytes follow), decrypted data
+		 * (blob). Then the forwarding check on the same packet, unless the content dropped it (op bit 5
+		 * asks anyway); with op bit 6, instead, a packet that differs in one payload byte is received into
+		 * the same slot. */
 		const std::vector<uint8_t> wire = in.blob();
 		const int8_t snr = (int8_t)in.u8();
+		const float rssi = (op & 0x80) ? (float)(int8_t)in.u8() : -80.0f;
 		const char *rgn = region(in, scratch);
 		advance(in);
 		const uint32_t air = in.u16();
@@ -173,6 +249,7 @@ void run(fuzz::Input &in)
 		if (!parse(wire, snr)) break;
 		const uint8_t type = (op & 0x10) ? (uint8_t)(type_in & 0x0f) : ta.pkt.getPayloadType();
 
+		receiveBoth(rssi);
 		const bool on = ta.f.isEnabled();
 		const Counters c0(ta.f);
 		fuzz::ExactBuf da(plain), db(plain);
@@ -187,19 +264,12 @@ void run(fuzz::Input &in)
 		if (ca == FILTER_ACT_DROP && !(op & 0x20)) break;
 
 		const bool stashed = on && (type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA) &&
-				     ta.f.numRules() > 0;
+				     contentMatters(ta.f);
 		if (op & 0x40) {
 			const size_t i = in.u8() % ta.pkt.payload_len;
 			ta.pkt.payload[i] ^= 0x01;
 			tb.pkt.payload[i] ^= 0x01;
-			/* a fresh evaluation, which the changed packet must get */
-			static PacketFilter fresh;
-			fresh = ta.f;
-			fresh.clearContentVerdict();
-			const uint8_t want = fresh.checkPacket(&ta.pkt, now_ms, rgn, air);
-			const uint8_t k = checkBoth(now_ms, rgn, air);
-			FUZZ_CHECK(k == want);
-			FUZZ_CHECK(fuzz::fingerprint(fresh) == fuzz::fingerprint(ta.f));
+			receiveAndCheck(rssi, rgn, air);
 		} else {
 			const uint8_t k = checkBoth(now_ms, rgn, air);
 			if (stashed) FUZZ_CHECK(k == ca);
@@ -209,6 +279,7 @@ void run(fuzz::Input &in)
 	case 2: {
 		/* the last packet admitted for relay, then heard again at the same time */
 		if (!have_pkt) break;
+		receiveBoth(-80.0f);
 		ta.f.onForwardAllowed(&ta.pkt, now_ms);
 		tb.f.onForwardAllowed(&tb.pkt, now_ms);
 		ta.f.clearContentVerdict();
@@ -233,7 +304,7 @@ void run(fuzz::Input &in)
 			break;
 		}
 		const int want = distinctKeys(ta.f, hash);
-		FUZZ_CHECK(na == (want < max ? want : max));
+		FUZZ_CHECK(na == (want < max ? want : max) || (na == 0 && !contentMatters(ta.f)));
 		for (int i = 0; i < na; i++) {
 			FUZZ_CHECK(da[(size_t)i].hash[0] == hash);
 			bool stored = false;
@@ -252,22 +323,26 @@ void run(fuzz::Input &in)
 		break;
 	}
 	case 4:
-		ta.f.setEnabled((op & 0x10) != 0);
-		tb.f.setEnabled((op & 0x10) != 0);
+		for (PacketFilter *f : { &ta.f, &tb.f }) {
+			f->deadPairs(now_ms);
+			f->setEnabled((op & 0x10) != 0);
+			f->resumeDeadPairs(now_ms);
+		}
 		break;
 	case 5:
 		if (op & 0x10) {
-			const int cache = ta.f.advertCacheCount();
+			const int cache = ta.f.advertCacheCount(now_ms);
 			ta.f.resetStats();
 			tb.f.resetStats();
+			tb.f.advertCacheCount(now_ms);
 			FUZZ_CHECK(ta.f.limiterDrops() == 0 && ta.f.budgetAborts() == 0);
 			FUZZ_CHECK(ta.f.airSavedMs() == 0 && ta.f.airEvaluatedMs() == 0);
-			FUZZ_CHECK(ta.f.advertCacheCount() == cache);
+			FUZZ_CHECK(ta.f.advertCacheCount(now_ms) == cache);
 		}
 		if (op & 0x20) {
 			ta.f.clearAdvertCache();
 			tb.f.clearAdvertCache();
-			FUZZ_CHECK(ta.f.advertCacheCount() == 0);
+			FUZZ_CHECK(ta.f.advertCacheCount(now_ms) == 0 && tb.f.advertCacheCount(now_ms) == 0);
 		}
 		if (op & 0x40) {
 			ta.f.clearContentVerdict();
@@ -278,7 +353,66 @@ void run(fuzz::Input &in)
 		/* a console command (blob) */
 		const std::vector<uint8_t> b = in.blob();
 		const std::string cmd(std::string(b.begin(), b.end()).c_str());
-		FUZZ_CHECK(fuzz::runCli(ta.f, regions, cmd) == fuzz::runCli(tb.f, regions, cmd));
+		FUZZ_CHECK(fuzz::runCli(ta.f, regions, cmd, now_ms) == fuzz::runCli(tb.f, regions, cmd, now_ms));
+		break;
+	}
+	case 8: {
+		/* one request heard again and again: wire (blob), times (u8, mod 40), minutes between (u8), airtime
+		 * (u16). With op bit 4 its target then answers, and the next one passes. */
+		const std::vector<uint8_t> wire = in.blob();
+		const int times = in.u8() % 40;
+		const uint64_t step = (uint64_t)in.u8() * 60000u;
+		const uint32_t air = in.u16();
+		uint64_t passed_ms = 0;
+		bool dead = false;
+		for (int i = 0; i < times; i++) {
+			now_ms += step;
+			if (!parse(wire, 0)) break;
+			if (receiveAndCheck(-80.0f, "unscoped", air) == FILTER_ACT_DROP) break;
+			if (commitBoth(air)) {
+				/* after a refusal, the next one through is a hold after the last one through */
+				if (dead) FUZZ_CHECK(now_ms / 60000 - passed_ms / 60000 >= DeadPairs::HOLD_MIN);
+				passed_ms = now_ms;
+			} else {
+				dead = true;
+			}
+		}
+		if (!(op & 0x10) || !have_pkt || ta.pkt.payload_len < 2) break;
+		const uint8_t requester = ta.pkt.payload[1], target = ta.pkt.payload[0];
+		const uint8_t reply[4] = { (PAYLOAD_TYPE_RESPONSE << PH_TYPE_SHIFT) | ROUTE_TYPE_DIRECT, 0, requester,
+					   target };
+		if (!parse(std::vector<uint8_t>(reply, reply + sizeof(reply)), 0)) break;
+		receiveBoth(-80.0f);
+		if (!parse(wire, 0)) break;
+		if (receiveAndCheck(-80.0f, "unscoped", air) != FILTER_ACT_DROP) FUZZ_CHECK(commitBoth(air));
+		break;
+	}
+	case 9: {
+		/* the switches: dead pairs (op bits 4-5: off, on, forget all, both), the scorer's mode (u8, mod 3)
+		 * with op bit 6, its threshold (u8) with op bit 7 */
+		const int pairs = (op >> 4) & 3;
+		const uint8_t mode = (op & 0x40) ? in.u8() % 3 : 0;
+		const uint8_t threshold = (op & 0x80) ? (uint8_t)(1 + in.u8() % 100) : 0;
+		for (PacketFilter *f : { &ta.f, &tb.f }) {
+			f->deadPairs(now_ms);
+			f->setDeadPairEnabled((pairs & 1) != 0);
+			f->resumeDeadPairs(now_ms);
+			if (pairs & 2) f->clearDeadPairs();
+			if (op & 0x40) f->setSpamMode(mode, (uint32_t)(now_ms / 1000));
+			if (op & 0x80) f->setSpamThreshold(threshold);
+		}
+		if (pairs & 2) FUZZ_CHECK(ta.f.deadPairs(now_ms).numUsed() == 0);
+		break;
+	}
+	case 10: {
+		/* time passes twice; one copy is asked for its tables in between */
+		advance(in);
+		ta.f.deadPairs(now_ms);
+		ta.f.advertCacheCount(now_ms);
+		advance(in);
+		const int na = ta.f.deadPairs(now_ms).numUsed(), nb = tb.f.deadPairs(now_ms).numUsed();
+		FUZZ_CHECK(na == nb);
+		FUZZ_CHECK(ta.f.advertCacheCount(now_ms) == tb.f.advertCacheCount(now_ms));
 		break;
 	}
 	default: {
@@ -287,6 +421,7 @@ void run(fuzz::Input &in)
 		FUZZ_CHECK(fuzz::loadBytes(ta.f, saved) == FilterLoadResult::Loaded);
 		FUZZ_CHECK(fuzz::loadBytes(tb.f, saved) == FilterLoadResult::Loaded);
 		FUZZ_CHECK(fuzz::saveBytes(ta.f) == saved);
+		now_ms = 0;
 		break;
 	}
 	}

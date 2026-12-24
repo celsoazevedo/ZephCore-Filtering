@@ -6,7 +6,7 @@ project(zephcore_filter_fuzz C CXX)
 option(FUZZ_LIBFUZZER "Link libFuzzer (clang); otherwise replay_main.cpp, which runs the files given" ON)
 option(FUZZ_SANITIZE "ASan + UBSan, aborting on the first diagnostic" ON)
 option(FUZZ_COVERAGE "LLVM source-based coverage (clang)" OFF)
-set(FUZZ_CAPACITY "" CACHE STRING "RULES,CHANNELS,ORIGINS as Kconfig sets them; empty for the defaults")
+set(FUZZ_CAPACITY "" CACHE STRING "RULES,CHANNELS,BUCKET,PAIRS,SPAM as Kconfig sets them (../capacity.py); empty for the defaults")
 set(FUZZ_REFERENCE_SRC "" CACHE PATH
   "Reference checkout at tests/oracle/PIN; adds the PatternMatch differential to fuzz_pattern")
 
@@ -24,14 +24,20 @@ add_compile_options(-funsigned-char -g)
 if(FUZZ_CAPACITY)
   string(REPLACE "," ";" caps "${FUZZ_CAPACITY}")
   list(LENGTH caps ncaps)
-  if(NOT ncaps EQUAL 3)
-    message(FATAL_ERROR "FUZZ_CAPACITY must be RULES,CHANNELS,ORIGINS")
+  if(NOT ncaps EQUAL 5)
+    message(FATAL_ERROR "FUZZ_CAPACITY must be RULES,CHANNELS,BUCKET,PAIRS,SPAM")
   endif()
-  list(GET caps 0 r)
-  list(GET caps 1 c)
-  list(GET caps 2 o)
-  add_compile_definitions(CONFIG_ZEPHCORE_FILTER_MAX_RULES=${r} CONFIG_ZEPHCORE_FILTER_MAX_CHANNELS=${c}
-    CONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE=${o})
+  list(GET caps 0 cap_rules)
+  list(GET caps 1 cap_chans)
+  list(GET caps 2 cap_bucket)
+  list(GET caps 3 cap_pairs)
+  list(GET caps 4 cap_spam)
+  add_compile_definitions(CONFIG_ZEPHCORE_PACKET_FILTER=1
+    CONFIG_ZEPHCORE_FILTER_MAX_RULES=${cap_rules} CONFIG_ZEPHCORE_FILTER_MAX_CHANNELS=${cap_chans}
+    CONFIG_ZEPHCORE_FILTER_ADVERT_BUCKET_BYTES=${cap_bucket} CONFIG_ZEPHCORE_FILTER_DEADPAIR_SLOTS=${cap_pairs})
+  if(cap_spam)
+    add_compile_definitions(CONFIG_ZEPHCORE_FILTER_SPAM=1)
+  endif()
 endif()
 
 set(engine "")
@@ -57,6 +63,8 @@ set(FILTER_SOURCES
   ${FILTER}/third_party/tinyregex/TinyRegex.cpp
   ${FILTER}/FilterCodec.cpp
   ${FILTER}/AdvertLimiter.cpp
+  ${FILTER}/DeadPairs.cpp
+  ${FILTER}/SpamScorer.cpp
   ${FILTER}/PacketFilter.cpp
   ${FILTER}/FilterCli.cpp)
 set(COMMON_SOURCES

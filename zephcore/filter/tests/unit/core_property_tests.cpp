@@ -260,6 +260,73 @@ TEST(propPersist, "FILT-CORE-092", "Property: save then load preserves every ver
 	CHECK(decided > 500);   /* the generated rules do decide packets */
 }
 
+TEST(propUnreadContent, "FILT-CORE-095",
+     "Property: with no key offered, as when nothing reads content, everything comes out as with the message decrypted")
+{
+	if (FILTER_MAX_RULES < 3) {
+		fprintf(stderr, "note: no room for a rule set and the rule that forces decryption: case skipped\n");
+		return;
+	}
+	uint32_t seed = 0x5EED;
+	int unread = 0, read = 0, dropped = 0;
+	for (int cfg = 0; cfg < 400; cfg++) {
+		PacketFilter a, b;
+		randomConfig(a, seed);
+		if (a.numRules() == FILTER_MAX_RULES) a.delRule(0);
+		if (pick(seed, 4)) a.setSpamMode(SpamScorer::MODE_OFF, 0);
+		const bool only_others = pick(seed, 4) != 0;
+		for (int i = 0; i < a.numRules() && only_others; i++) {
+			FilterRule r = a.rule(i);
+			r.type_mask &= (uint16_t)~(FILTER_TYPE_GRP_TXT | FILTER_TYPE_GRP_DATA);
+			if (r.type_mask == 0) r.type_mask = FILTER_TYPE_BIT(1 + pick(seed, 4));
+			if (pick(seed, 8) == 0) {
+				r.enabled = false;
+				r.type_mask = 0;
+			}
+			CHECK(a.updateRule(i, r));
+		}
+		/* b is a and one rule more, last, that takes a group text of more hops than there are: it decides
+		 * nothing, but has every message decrypted */
+		CHECK(loadBytes(b, saveBytes(a)) == FilterLoadResult::Loaded);
+		FilterRule never;
+		filterInitRule(never);
+		never.type_mask = FILTER_TYPE_GRP_TXT;
+		never.hops = { 64, 0, FILTER_IV_LO_INC | FILTER_IV_HI_ANY };
+		CHECK(b.updateRule(b.addRule(), never));
+
+		uint64_t now = 1000;
+		for (int i = 0; i < 100; i++) {
+			now += pick(seed, 4000);
+			Step s = randomStep(seed, now, a.numChannels());
+			Step t = s;
+			if (s.channel >= 0) {
+				/* the core decrypts with the keys it is offered */
+				mesh::GroupChannel dest[4];
+				const uint8_t hash = a.channel(s.channel).hash;
+				CHECK(b.searchChannelsByHash(&hash, dest, 4) > 0);
+				if (a.searchChannelsByHash(&hash, dest, 4) == 0) s.channel = -1;
+				(s.channel < 0 ? unread : read)++;
+			}
+			const uint8_t v = receive(a, s);
+			CHECK(receive(b, t) == v);
+			dropped += v == FILTER_ACT_DROP;
+			CHECK(a.airSavedMs() == b.airSavedMs() && a.airEvaluatedMs() == b.airEvaluatedMs());
+			CHECK(a.budgetAborts() == b.budgetAborts() && a.limiterDrops() == b.limiterDrops());
+			CHECK(a.advertCacheCount(now) == b.advertCacheCount(now));
+		}
+		CHECK(b.ruleStats(b.numRules() - 1).hits == 0);
+		for (int r = 0; r < a.numRules(); r++) {
+			CHECK(a.ruleStats(r).hits == b.ruleStats(r).hits && a.ruleStats(r).air_ms == b.ruleStats(r).air_ms);
+			CHECK(a.ruleStats(r).throttle_pass == b.ruleStats(r).throttle_pass);
+		}
+#if FILTER_SPAM
+		CHECK(a.spam().scored() == b.spam().scored() && a.spam().flagged() == b.spam().flagged());
+		CHECK(a.spam().dropped() == b.spam().dropped());
+#endif
+	}
+	CHECK(unread > 1000 && read > 1000 && dropped > 1000);
+}
+
 TEST(propSearch, "FILT-CORE-093", "Property: searchChannelsByHash offers each distinct stored key with the hash once, in store order")
 {
 	uint32_t seed = 99;
@@ -267,6 +334,7 @@ TEST(propSearch, "FILT-CORE-093", "Property: searchChannelsByHash offers each di
 		PacketFilter f;
 		f.resetFresh();
 		f.setEnabled(true);
+		CHECK(f.addRule() == 0);   /* any type: content is read */
 		const char *keys[] = { "00112233445566778899aabbccddeeff", "ffeeddccbbaa99887766554433221100",
 				       "8b3387e9c5cdea6ac9e5edbaa115cd72" };
 		/* 1 to capacity - 1 channels besides Public; a store that holds only Public refuses any */
