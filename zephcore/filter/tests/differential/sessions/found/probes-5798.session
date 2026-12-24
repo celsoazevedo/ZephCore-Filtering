@@ -2,7 +2,7 @@
 # from the seed). The dumps the fuzzer inserts are written out as commands.
 # Random traffic around probes of PARITY #3, #4 and #6 (a file holding an inverted interval).
 # `cli on` follows each boot that leaves the filter off here and on in the reference (PARITY.md #13).
-#! capacity 32 32 512
+#! capacity 32 32 512 128 1
 > cli on
 < ok OK - filter on
 > rx hex=1dc8301010bdeea15d30ee79f5b0d56ccac6b8b3f56ee054c81607e0e09dc5be568b6d7921d38f1e13b999a1b9192c58fd60083b5bd10a611c86ca9efe snr=32 region=none air=0 stock=1
@@ -34,9 +34,11 @@
 > rx hex=190011ca01a880d93b26b136c87fc506b7d26d9a900c8a7d5ad2d97d8329a91df541a7529a05364954d085f86b2734856f25971841 snr=114 region=none air=0 stock=1
 < ok relay=0 hook=0 check=allow content=allow cand=1 dec=1
 > cli get +1
-< ok Err - rule index required
+< ok Err - value
+! PARITY#15 ok Err - rule index required
 > cli move 0 0
-< ok Err - no such rule
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
 > dump
 < ok enabled=1 rl=90 lim=0 cache=0 abort=0 saved=0 eval=4294967295 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > rx hex=34000014269477614feeeeeeeeeeeeeeeeeea91c96a1b2c3eeeeeea1b2c3303132eeeeee101112101112101112a1b2c3303132eeeeee303132101112a1b2c3eeeeee6e782e82 snr=114 region=none air=0 stock=1
@@ -44,27 +46,32 @@
 > rx hex=3c0000461d05eea1ee306636dc1cdd3da0baa45d01fc84be4fac67164e85737b7be7f119dd41e6af78a04925c8aec2c6bc2a4a81ce2ec41f54b0c7c99f3b41374452b7b70a1a299777c417e1e72320be665f9ec3864d827b5926d63134727de4dc8468df7d2d067e005cb8e72ff46afca2aeea5b970e3d0493554af40b24e400d19dfe8e9f0e95bb8775283d09d883338dd1b75e3e7541431a74dacc6b snr=118 region=* air=2500 stock=1
 < ok relay=0 hook=- check=- content=- cand=- dec=-
 > cli enable 0
-< ok Err - no such rule
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
 > dump
 < ok enabled=1 rl=90 lim=0 cache=0 abort=0 saved=0 eval=4294967295 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > adv 3001
 < ok t=4294973297
 > cli add action=ban
-< ok Err - action must be drop|forward
+< ok Err - value
+! PARITY#15 ok Err - action must be drop|forward
 > dump
 < ok enabled=1 rl=90 lim=0 cache=0 abort=0 saved=0 eval=4294967295 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > rx hex=1101ee323c39e4d31a4737dec544f56217ad8b5b09fde1be659902bb48ef23142bed531a8843fb9cdb896d739ad1ad73e03f9c978bb801d908bf769a2988fb45910b365a2443ebb78e5e106f43dc65537357a942bcacaa3d4780abb94974dd9164b86ee50440601304cf14a867cfbbd7c74d21cf8b222d0950abe10acac4e7fca6f603e6961b34 snr=23 region=* air=3838 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli ratelimit bogus
-< ok Err - usage: ratelimit [advert <hours>|clear]
+< ok Err - usage
+! PARITY#15 ok Err - usage: ratelimit [advert <hours>|clear]
 > dump
 < ok enabled=1 rl=90 lim=0 cache=1 abort=0 saved=0 eval=4294971133 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > adv 10
 < ok t=4294973307
 > cli get 0 1
-< ok Err - no such rule
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
 > cli del 0
-< ok Err - no such rule
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
 > dump
 < ok enabled=1 rl=90 lim=0 cache=1 abort=0 saved=0 eval=4294971133 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 #! parity6load len=5 k=0 n=4
@@ -91,7 +98,8 @@
 > rx hex=1502c4eeb823e0bc9f7b301816abf203202b618f635048 snr=-4 region=* air=190014281 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > cli enable 4294967296
-< ok Err - no such rule
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=3672538325 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > time 323939999
@@ -131,7 +139,8 @@
 > adv 10
 < ok t=4881486008
 > cli chan add Public
-< ok Err - channel exists
+< ok Err - exists
+! PARITY#15 ok Err - channel exists
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=3672538325 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > time 5205486007
@@ -141,7 +150,7 @@
 > rx hex=1a31eea1eea510ebeeee081030eea10430eeeeeea10dee1010971f721030f0f63030864ceea1eeee30ee303056ee30303010b6114d02ca9333d4ac9fb694d78e09cdf5529a07985e5e75355373c65a203acf3c94f8a881b918bf00f791358e6d519052c6cb4f888719ca8bfead403971b6f81f3c16a3 snr=-11 region=Bar air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli   
-< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > cfg get
 < ok hex=070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
 > rx hex=2605ee7130304611d0acc17d0c7bdea04ab26303 snr=-25 region=* air=1247703624 stock=1
@@ -191,7 +200,8 @@
 > rx hex=8ae8c367138751022430f10eead0a88e5cf1895f19b813e23a0c18ddf04ddd64176d8d87f1c7a7c68f5e9aa00a8bceefd450f70c5f6ff4c9e8a44febca4992119117692b8189336da4b5daf154bdfc82228fedc5ea7c370bde248a944aa2aeaf4e99988f6ca9680a3bea565ddcbfbf3535506639a570b2e7d0af3962d90a9d8c280bbf1d09d13578f87f7719152d67408476858e1b5877233375e1304c2324a6630eefb9cb004b951403ff1183a7cb020a9691ee82a1fc9c43a26b5199623a00fc46ae153a3817b433cf8820e0b62e snr=-17 region=none air=120 stock=1
 < ok badpkt
 > cli enable 0
-< ok Err - no such rule
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=7967508172 rules=0 chans=3 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
 > flush
@@ -227,25 +237,29 @@
 > rx hex=17000087c3416bdb116c3d1bef831b6816ea679ce9a2ff02f28d9f snr=-52 region=none air=4294967295 stock=1
 < ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > cli move 0 0
-< ok Err - move: source and target are the same rule
+< ok Err - value
+! PARITY#15 ok Err - move: source and target are the same rule
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=4294969954 eval=12262478126 rules=1 chans=3 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=3 air=4294969954 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
 > cli del 32
-< ok Err - no such rule
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=4294969954 eval=12262478126 rules=1 chans=3 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=3 air=4294969954 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
 > cli get 0
 < ok drop hits=3 air=4294969s
 > cli get 4294967296
-< ok Err - no such rule
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
 > rx hex=170000fc760130cc9e3247529ae2ce1db2b156078864e5d2c5eaa8fee6438cbbbcdb3ff9c33cbe260a1e90b2ba4aab9059e0867859d2fab7ee6ef3978c25c2f4efdc7403e207c448d2029f8c99e363dd5365d3f0d2720855acd62d244ff934700e5382f553bed63392b0ae5069fda7003ac553fb062992decae72e9fa9172d731c5fa463afa24c3e9dd39020375d252fbafa7b4815fb1ce619f55cccb8ccf38409211741852e80f2a19671f0b0f5ab553dd714868d31f0ffa9f5fe09618bacac2fb281124996bb7bd94c190fb41b278111c70ae69729706f92 snr=90 region=none air=3252822994 stock=1
 < ok badpkt
 > cli ratelimit
-< ok ratelimit advert 0h; cache 0/512
+< ok ratelimit advert 0h; cache 0
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=4294969954 eval=12262478126 rules=1 chans=3 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=3 air=4294969954 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
 > cli add xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd xadd x
-< ok Err - command too long
+< ok Err - usage
+! PARITY#15 ok Err - command too long
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=4294969954 eval=12262478126 rules=1 chans=3 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=3 air=4294969954 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=two\x20words secret=d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1 slen=32 hash=d3 chan=2 name=#memes secret=5b36bb8722a8c1741127266299439cdd00000000000000000000000000000000 slen=16 hash=1f
 > rx hex=270000a58c0830303010a1a1e8eeff29ee033558b26111562f014e2d snr=50 region=none air=1 stock=1

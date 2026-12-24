@@ -1,13 +1,14 @@
 # The keyed channel store (FILTER.md: Channels): derived and explicit keys, shared
 # tags, the 4-key limit, deleting channels, the 32-channel store and its paginated listing.
-#! capacity 32 32 512
+#! capacity 32 32 512 128 1
 # The filter starts off here and on in the reference (PARITY.md #13): switch it on.
 > cli on
 < ok OK - filter on
 > cli chan add #test
 < ok OK - chan #test h=D9 (derived)
 > cli chan add #test
-< ok Err - channel exists
+< ok Err - exists
+! PARITY#15 ok Err - channel exists
 > cli chan add priv 00112233445566778899aabbccddeeff
 < ok OK - chan priv h=A8
 > cli chan add k32 aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899
@@ -17,37 +18,51 @@
 > cli chan add #x
 < ok OK - chan #x h=4C (derived)
 > cli chan add #
-< ok Err - empty chan name
+< ok Err - name
+! PARITY#15 ok Err - empty chan name
 > cli chan add bad
-< ok Err - psk required for non-# names
+< ok Err - psk
+! PARITY#15 ok Err - psk required for non-# names
 > cli chan add short 0011
-< ok Err - psk must be 32 or 64 hex chars
+< ok Err - psk
+! PARITY#15 ok Err - psk must be 32 or 64 hex chars
 > cli chan add a,b 00112233445566778899aabbccddeeff
-< ok Err - chan name must not contain , = " or control chars
+< ok Err - name
+! PARITY#15 ok Err - chan name must not contain , = " or control chars
 > cli chan add x=y 00112233445566778899aabbccddeeff
-< ok Err - chan name must not contain , = " or control chars
+< ok Err - name
+! PARITY#15 ok Err - chan name must not contain , = " or control chars
 > cli chan add "two words" 00112233445566778899aabbccddeeff
 < ok OK - chan two words h=A8
 > cli chan add nnnnnnnnnnnnnnnn 00112233445566778899aabbccddeeff
-< ok Err - name too long
+< ok Err - name
+! PARITY#15 ok Err - name too long
 > cli chan add nnnnnnnnnnnnnnn 00112233445566778899aabbccddeeff
 < ok OK - chan nnnnnnnnnnnnnnn h=A8
 > cli chan add #h #other
-< ok Err - psk must be 32 or 64 hex chars
+< ok Err - psk
+! PARITY#15 ok Err - psk must be 32 or 64 hex chars
 > cli chan add #y zz
-< ok Err - psk must be 32 or 64 hex chars
+< ok Err - psk
+! PARITY#15 ok Err - psk must be 32 or 64 hex chars
 > cli chan add
-< ok Err - usage: filter chan add <name> [<psk-hex>]
+< ok Err - usage
+! PARITY#15 ok Err - usage: filter chan add <name> [<psk-hex>]
 > cli chan del
-< ok Err - usage: filter chan del <name>
+< ok Err - usage
+! PARITY#15 ok Err - usage: filter chan del <name>
 > cli chan del nosuch
-< ok Err - unknown channel
+< ok Err - not found
+! PARITY#15 ok Err - unknown channel
 > cli chan bogus
-< ok Err - usage: chan list [<start-idx>]|add <name> [<psk-hex>]|del <name>
+< ok Err - usage
+! PARITY#15 ok Err - usage: chan list [<start-idx>]|add <name> [<psk-hex>]|del <name>
 > cli chan list x
-< ok Err - chan list start index must be 0..31
+< ok Err - range
+! PARITY#15 ok Err - chan list start index must be 0..31
 > cli chan list 99
-< ok Err - chan list start index must be 0..31
+< ok Err - range
+! PARITY#15 ok Err - chan list start index must be 0..31
 > cli chan list
 < ok 0:Public:11 1:#test:D9 2:priv:A8 3:k32:13 4:k32b:13 5:#x:4C 6:two words:A8 7:nnnnnnnnnnnnnnn:A8
 > cli chan
@@ -172,21 +187,29 @@
 > cli chan add #c23
 < ok OK - chan #c23 h=94 (derived)
 > cli chan add #c24
-< ok Err - bad psk or store full
+< ok Err - value
+! PARITY#15 ok Err - bad psk or store full
 > cli chan add #c25
-< ok Err - bad psk or store full
+< ok Err - value
+! PARITY#15 ok Err - bad psk or store full
 > cli chan add #c26
-< ok Err - bad psk or store full
+< ok Err - value
+! PARITY#15 ok Err - bad psk or store full
 > cli chan add #c27
-< ok Err - bad psk or store full
+< ok Err - value
+! PARITY#15 ok Err - bad psk or store full
 > cli chan add #c28
-< ok Err - bad psk or store full
+< ok Err - value
+! PARITY#15 ok Err - bad psk or store full
 > cli chan add #c29
-< ok Err - bad psk or store full
+< ok Err - value
+! PARITY#15 ok Err - bad psk or store full
 > cli chan add #c30
-< ok Err - bad psk or store full
+< ok Err - value
+! PARITY#15 ok Err - bad psk or store full
 > cli chan add #c31
-< ok Err - bad psk or store full
+< ok Err - value
+! PARITY#15 ok Err - bad psk or store full
 > cli chan list
 < ok 0:Public:11 1:k32:13 2:k32b:13 3:#x:4C 4:two words:A8 5:nnnnnnnnnnnnnnn:A8 6:col2:11 7:col4:11 8:#c00:21 9:#c01:2A 10:#c02:5B 11:#c03:36; next=12
 > cli chan list 7
@@ -196,10 +219,12 @@
 > cli chan list 31
 < ok 31:#c23:94
 > cli chan list 32
-< ok Err - chan list start index must be 0..31
+< ok Err - range
+! PARITY#15 ok Err - chan list start index must be 0..31
 > cli add chan=#new
-< ok Err - chan store full
+< ok Err - full
+! PARITY#15 ok Err - chan store full
 > cli 
-< ok on; rules 2/32; chans 32/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+< ok on; rules 2/32; chans 32/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=2 chans=32 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=1 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=1 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=k32 secret=aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899 slen=32 hash=13 chan=2 name=k32b secret=aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899 slen=32 hash=13 chan=3 name=#x secret=acfa92747bb3b6fcdd0e61da682d2fc400000000000000000000000000000000 slen=16 hash=4c chan=4 name=two\x20words secret=00112233445566778899aabbccddeeff00000000000000000000000000000000 slen=16 hash=a8 chan=5 name=nnnnnnnnnnnnnnn secret=00112233445566778899aabbccddeeff00000000000000000000000000000000 slen=16 hash=a8 chan=6 name=col2 secret=13904a3781e3652822eaf846f66d36ed00000000000000000000000000000000 slen=16 hash=11 chan=7 name=col4 secret=1b7acd786c531ab83157933338bfefd100000000000000000000000000000000 slen=16 hash=11 chan=8 name=#c00 secret=ccc83a67b33b448403fe86c7e7caf6d800000000000000000000000000000000 slen=16 hash=21 chan=9 name=#c01 secret=7c0a3a2376c97fa360cb3ae91ec3bc1a00000000000000000000000000000000 slen=16 hash=2a chan=10 name=#c02 secret=7252c8977eb7519a5bbcdc7474e41bee00000000000000000000000000000000 slen=16 hash=5b chan=11 name=#c03 secret=4dd4e923a5fb5b82f39b4fa10c031d6f00000000000000000000000000000000 slen=16 hash=36 chan=12 name=#c04 secret=2d4193a67cdb48cc05db0fb4979a2a9000000000000000000000000000000000 slen=16 hash=34 chan=13 name=#c05 secret=5d880b937e0f176322eb754a6f4069db00000000000000000000000000000000 slen=16 hash=0b chan=14 name=#c06 secret=52405208bbaa31ec45acd58dd8f0a1bf00000000000000000000000000000000 slen=16 hash=ed chan=15 name=#c07 secret=6e7050aeec2240bd5aa27309536896f800000000000000000000000000000000 slen=16 hash=db chan=16 name=#c08 secret=a0c2136453dd316534ce3594755948ea00000000000000000000000000000000 slen=16 hash=5c chan=17 name=#c09 secret=c2a7de2e9f75c122595033a6269c8a3200000000000000000000000000000000 slen=16 hash=b1 chan=18 name=#c10 secret=4f5df5962a7cbcda32480206fe51f2d900000000000000000000000000000000 slen=16 hash=98 chan=19 name=#c11 secret=df0cfa4986b0d46385a4e1b654d49d3e00000000000000000000000000000000 slen=16 hash=12 chan=20 name=#c12 secret=428a1d45d21ec04c77125223243104aa00000000000000000000000000000000 slen=16 hash=7b chan=21 name=#c13 secret=56fe7e17445f6241d032c952d701d1f000000000000000000000000000000000 slen=16 hash=cd chan=22 name=#c14 secret=b959b6f27a41491f09bd43d428bb35fb00000000000000000000000000000000 slen=16 hash=1d chan=23 name=#c15 secret=d725e73d408301a65c5e61585696c6d000000000000000000000000000000000 slen=16 hash=68 chan=24 name=#c16 secret=0d773ff2d7991dcab7fb35ba1bda2cd800000000000000000000000000000000 slen=16 hash=5c chan=25 name=#c17 secret=3b721e07651eabb4693cfe0a89677c3900000000000000000000000000000000 slen=16 hash=10 chan=26 name=#c18 secret=3ed040984119e84d2795bd9a4539a24100000000000000000000000000000000 slen=16 hash=bc chan=27 name=#c19 secret=daf717a84b49e91b08b1938faa0e58dd00000000000000000000000000000000 slen=16 hash=38 chan=28 name=#c20 secret=c1f7f8d2336be8d787eafd72f14aa5c300000000000000000000000000000000 slen=16 hash=ce chan=29 name=#c21 secret=51e34877aa47f483aaa5759401374d9400000000000000000000000000000000 slen=16 hash=c2 chan=30 name=#c22 secret=acad65b747737b75ab421115dc2c1a5500000000000000000000000000000000 slen=16 hash=52 chan=31 name=#c23 secret=7cd6fecbfab6eea8c6ff7ddf0faeac7400000000000000000000000000000000 slen=16 hash=94

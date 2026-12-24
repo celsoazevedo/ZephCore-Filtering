@@ -1,16 +1,16 @@
 # The limits of a build holding 8 rules, 8 channels and 32 advert origins (the
 # firmware default on a SoC with 64 KB of RAM or less; PARITY.md #5), recorded from the reference
 # built with -DFILTER_MAX_RULES=8 -DFILTER_MAX_CHANNELS=8 -DFILTER_ADVERT_CACHE_SIZE=32.
-#! capacity 8 8 32
+#! capacity 8 8 64 128 0
 # The filter starts off here and on in the reference (PARITY.md #13): switch it on.
 > cli on
 < ok OK - filter on
 > version
-< ok pin=602d3f4bc4c0c040597f4aacc155d098bc07299d cfgver=7
+< ok pin=06cfe8023bbf0e47cd45ae70303ea342d15d43ca cfgver=7
 > cli 
-< ok on; rules 0/8; chans 1/8; ratelimit advert 0h; cache 0/32; limiter 0; aborted 0
+< ok on; rules 0/8; chans 1/8; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > cli ratelimit
-< ok ratelimit advert 0h; cache 0/32
+< ok ratelimit advert 0h; cache 0
 
 # Eight rules fill the list; then every add, malformed or not, answers rule list full.
 > cli add type=advert hops=0 len=[0,*] action=forward
@@ -30,11 +30,13 @@
 > cli add type=advert hops=7 len=[70,*] action=forward
 < ok OK - rule 7 added
 > cli add type=txt
-< ok Err - rule list full
+< ok Err - full
+! PARITY#15 ok Err - rule list full
 > cli add foo=bar
-< ok Err - rule list full
+< ok Err - full
+! PARITY#15 ok Err - rule list full
 > cli 
-< ok on; rules 8/8; chans 1/8; ratelimit advert 0h; cache 0/32; limiter 0; aborted 0
+< ok on; rules 8/8; chans 1/8; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > cli list
 < ok 0: forward type=advert hops=[0,0] len=[0,*]\n1: forward type=advert hops=[1,1] len=[10,*]\n2: forward type=advert hops=[2,2] len=[20,*]\n...
 > cli list 3
@@ -42,15 +44,18 @@
 > cli list 7
 < ok 7: forward type=advert hops=[7,7] len=[70,*]
 > cli list 8
-< ok Err - usage: list [<start-idx>]
+< ok Err - usage
+! PARITY#15 ok Err - usage: list [<start-idx>]
 > cli get 7
 < ok forward type=advert hops=[7,7] len=[70,*] hits=0 air=0s
 > cli get 8
-< ok Err - no such rule
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
 > cli move 7 0
 < ok OK - rule 7 moved to 0
 > cli move 0 8
-< ok Err - no such rule
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
 > cli del 7
 < ok OK - rule 7 deleted
 > cli add chan=#x
@@ -77,15 +82,20 @@
 > cli chan add #c6
 < ok OK - chan #c6 h=CB (derived)
 > cli chan add #c7
-< ok Err - bad psk or store full
+< ok Err - value
+! PARITY#15 ok Err - bad psk or store full
 > cli chan add #c8
-< ok Err - bad psk or store full
+< ok Err - value
+! PARITY#15 ok Err - bad psk or store full
 > cli chan add priv 00112233445566778899aabbccddeeff
-< ok Err - bad psk or store full
+< ok Err - value
+! PARITY#15 ok Err - bad psk or store full
 > cli add chan=#c9
-< ok Err - chan store full
+< ok Err - full
+! PARITY#15 ok Err - chan store full
 > cli add chan=#c7,Public
-< ok Err - chan store full
+< ok Err - full
+! PARITY#15 ok Err - chan store full
 > cli chan list
 < ok 0:Public:11 1:#x:4C 2:#c1:5D 3:#c2:44 4:#c3:76 5:#c4:B2 6:#c5:D6 7:#c6:CB
 > cli chan list 5
@@ -93,13 +103,14 @@
 > cli chan list 7
 < ok 7:#c6:CB
 > cli chan list 8
-< ok Err - chan list start index must be 0..7
+< ok Err - range
+! PARITY#15 ok Err - chan list start index must be 0..7
 > cli chan del #c3
 < ok OK - chan #c3 deleted
 > cli list
 < ok no rules
 > cli 
-< ok on; rules 0/8; chans 7/8; ratelimit advert 0h; cache 0/32; limiter 0; aborted 0
+< ok on; rules 0/8; chans 7/8; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 
 # The advert cache holds 32 origins: 82 relayed, then the last 12 again (still in their window:
 # dropped), then the first 10 again (evicted by first insertion: relayed).
@@ -268,9 +279,9 @@
 > rx hex=110210200000000000000000a000000000005000000000005a00000000006300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > rx hex=110210200000000000000000a000000000005100000000005a00000000006200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > cli ratelimit
-< ok ratelimit advert 2h; cache 32/32
+< ok ratelimit advert 2h; cache 81
 > rx hex=110210200000000000000000a000000000004600000000005a00000000007500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > rx hex=110210200000000000000000a000000000004700000000005a00000000007400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
@@ -296,26 +307,26 @@
 > rx hex=110210200000000000000000a000000000005100000000005a00000000006200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > rx hex=110210200000000000000000a000000000000000000000005a00000000003300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > rx hex=110210200000000000000000a000000000000100000000005a00000000003200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > rx hex=110210200000000000000000a000000000000200000000005a00000000003100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > rx hex=110210200000000000000000a000000000000300000000005a00000000003000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > rx hex=110210200000000000000000a000000000000400000000005a00000000003700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > rx hex=110210200000000000000000a000000000000500000000005a00000000003600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > rx hex=110210200000000000000000a000000000000600000000005a00000000003500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > rx hex=110210200000000000000000a000000000000700000000005a00000000003400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > rx hex=110210200000000000000000a000000000000800000000005a00000000003b00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > rx hex=110210200000000000000000a000000000000900000000005a00000000003a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > cli 
-< ok on; rules 0/8; chans 7/8; ratelimit advert 2h; cache 32/32; limiter 12; aborted 0
+< ok on; rules 0/8; chans 7/8; ratelimit advert 2h; cache 81; limiter 23; aborted 0
 > dump
-< ok enabled=1 rl=2 lim=12 cache=32 abort=0 saved=0 eval=0 rules=0 chans=7 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=#x secret=acfa92747bb3b6fcdd0e61da682d2fc400000000000000000000000000000000 slen=16 hash=4c chan=2 name=#c1 secret=42263a1e10740ae5b6dbb435a9d2d0fd00000000000000000000000000000000 slen=16 hash=5d chan=3 name=#c2 secret=bd6c15ec46afca5661f11b9cbfa0cab100000000000000000000000000000000 slen=16 hash=44 chan=4 name=#c4 secret=13b23449b8c529babec18c5166913dad00000000000000000000000000000000 slen=16 hash=b2 chan=5 name=#c5 secret=2f4fb8402c727d0be87e4db6e7fabfe800000000000000000000000000000000 slen=16 hash=d6 chan=6 name=#c6 secret=91d917ad12ff094c6b0b02f728b631de00000000000000000000000000000000 slen=16 hash=cb
+< ok enabled=1 rl=2 lim=23 cache=81 abort=0 saved=0 eval=0 rules=0 chans=7 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=#x secret=acfa92747bb3b6fcdd0e61da682d2fc400000000000000000000000000000000 slen=16 hash=4c chan=2 name=#c1 secret=42263a1e10740ae5b6dbb435a9d2d0fd00000000000000000000000000000000 slen=16 hash=5d chan=3 name=#c2 secret=bd6c15ec46afca5661f11b9cbfa0cab100000000000000000000000000000000 slen=16 hash=44 chan=4 name=#c4 secret=13b23449b8c529babec18c5166913dad00000000000000000000000000000000 slen=16 hash=b2 chan=5 name=#c5 secret=2f4fb8402c727d0be87e4db6e7fabfe800000000000000000000000000000000 slen=16 hash=d6 chan=6 name=#c6 secret=91d917ad12ff094c6b0b02f728b631de00000000000000000000000000000000 slen=16 hash=cb

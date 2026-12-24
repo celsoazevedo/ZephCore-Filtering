@@ -1,6 +1,6 @@
 # Shadow mode (action=forward), hit counters and the airtime estimate
 # (FILTER.md: Trying a rule before enforcing it). air= is the radio's estimate per packet.
-#! capacity 32 32 512
+#! capacity 32 32 512 128 1
 # The filter starts off here and on in the reference (PARITY.md #13): switch it on.
 > cli on
 < ok OK - filter on
@@ -62,7 +62,8 @@
 > cli stats
 < ok lim:0 abort:0 air:0s:0%; hits: 0:0 1:0
 > cli stats reset now
-< ok Err - usage: stats [reset]
+< ok Err - usage
+! PARITY#15 ok Err - usage: stats [reset]
 
 # Air figures with the filter off are not evaluated at all.
 > cli off
