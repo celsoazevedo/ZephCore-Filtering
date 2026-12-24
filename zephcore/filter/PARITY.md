@@ -96,8 +96,9 @@ And one more in the filter:
 
 27. **Scorer after `filter on`.** His: the scorer's warm-up runs while his filter is off, so after `filter off`,
     `filter spam drop`, 6 hours, and `filter on`, it counts as warmed up without knowing anybody, and can drop ordinary
-    messages that arrive close together. Here: `filter on` starts the scorer afresh, as switching the scorer on does.
-    Why: our filter starts off (#13), so that order of commands is a natural one.
+    messages that arrive close together. Here: `filter on` starts the scorer afresh, as switching the scorer on does, so
+    even a short `filter off` makes it forget what it learned and warm up again; the counts stay. Why: our filter starts
+    off (#13), so that order of commands is a natural one.
 
 ## Same on purpose
 
