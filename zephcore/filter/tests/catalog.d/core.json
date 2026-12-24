@@ -478,6 +478,56 @@
       "source": "zephcore/filter/tests/unit/core_cov_tests.cpp"
     },
     {
+      "id": "FILT-CORE-140",
+      "name": "Any file 1.18.2-f1 to 1.19.1-f1 can write loads whole, with every field, and saves back byte for byte",
+      "source": "zephcore/filter/tests/unit/core_storage_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-141",
+      "name": "Only a new setting that is not at its default adds a block; set back, the file is the old one again",
+      "source": "zephcore/filter/tests/unit/core_storage_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-142",
+      "name": "Dead pairs, scorer mode and threshold, and every form of src= and rssi= survive save and load, on or off",
+      "source": "zephcore/filter/tests/unit/core_storage_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-143",
+      "name": "A file with a block cut at any length: no rule enabled without its conditions, and rules before the cut kept",
+      "source": "zephcore/filter/tests/unit/core_storage_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-144",
+      "name": "A file with a block, any one byte changed to any value: no rule enabled without its conditions",
+      "source": "zephcore/filter/tests/unit/core_storage_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-145",
+      "name": "1.19.1-f1 reads a file with a block: every rule in its place, those with src= or rssi= disabled; after it has saved, they stay disabled here",
+      "source": "zephcore/filter/tests/unit/core_storage_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-146",
+      "name": "Fields of a later version: unknown ones are skipped and the known ones around them hold",
+      "source": "zephcore/filter/tests/unit/core_storage_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-147",
+      "name": "A rule field that is not wholly understood, or that names a rule a second time, leaves that rule disabled",
+      "source": "zephcore/filter/tests/unit/core_storage_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-148",
+      "name": "A file of 32 rules and channels, a condition on each rule: a smaller build keeps the first ones with theirs",
+      "source": "zephcore/filter/tests/unit/core_storage_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-149",
+      "name": "A block that cannot be read, or written, whole: the load keeps the records, the save reports failure",
+      "source": "zephcore/filter/tests/unit/core_storage_tests.cpp"
+    },
+    {
       "id": "FILT-CORE-180",
       "name": "Dead pairs in PacketFilter: off at first, gated by both switches, refusals billed, counters reset with the stats",
       "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"

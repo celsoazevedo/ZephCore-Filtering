@@ -55,8 +55,8 @@ private:
 
 } /* namespace */
 
-/* This filter's file; the one of 1.18.3-f1 to 1.19.0-f1; and the one of f1 and f2, which upstream's FwdFilter
- * now saves to. */
+/* This filter's file; the one of 1.18.3-f1 to 1.19.0-f1; and the one of 1.18.2-f1 and -f2, a name ZephCore's own
+ * filter saves to as well. */
 #define FILTER_FILE_NAME        "jfilter"
 #define FILTER_PREV_FILE_NAME   "filter_cfg"
 #define FILTER_LEGACY_FILE_NAME "filter"
@@ -115,9 +115,8 @@ static void removePrev(const char *base_path)
 	LOG_INF("Removed %s", path);
 }
 
-/* An older file `name`: loaded, then written to the new name; then deleted, unless it is the old file of f1
- * and f2 (`legacy`). False when there is none, or a legacy one is not this filter's (upstream's FwdFilter table
- * starts with 'F'). */
+/* An older file `name`: loaded, then written to the new name; then deleted, unless it is the one of 1.18.2-f1
+ * and -f2 (`legacy`). False when there is none, or a legacy one is ZephCore's (its table starts with 'F'). */
 static bool migrateFrom(PacketFilter &filter, const char *base_path, const char *name, bool legacy)
 {
 	char path[48];
