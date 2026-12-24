@@ -28,22 +28,30 @@
 
 namespace {
 
+/* capacity.py's five numbers. */
 struct Capacity {
-	int rules, channels, origins;
+	int rules, channels, bucket, pairs, spam;
 
 	bool operator==(const Capacity &o) const
 	{
-		return rules == o.rules && channels == o.channels && origins == o.origins;
+		return rules == o.rules && channels == o.channels && bucket == o.bucket && pairs == o.pairs &&
+		       spam == o.spam;
 	}
 	std::string text() const
 	{
-		return std::to_string(rules) + "/" + std::to_string(channels) + "/" + std::to_string(origins);
+		return std::to_string(rules) + "/" + std::to_string(channels) + "/" + std::to_string(bucket) + "/" +
+		       std::to_string(pairs) + "/" + std::to_string(spam);
 	}
 };
 
-const Capacity BUILD = { FILTER_MAX_RULES, FILTER_MAX_CHANNELS, FILTER_ADVERT_CACHE_SIZE };
-const Capacity DEFAULT_CAPACITY = { 32, 32, 512 };
-const Capacity SMALL_CAPACITY = { 8, 8, 32 };
+#ifndef FILTER_TEST_SMALL_CAPACITY
+#error "configure with run.py: it passes the small preset of capacity.py"
+#endif
+
+const Capacity BUILD = { FILTER_MAX_RULES, FILTER_MAX_CHANNELS, FILTER_ADVERT_BUCKET_BYTES, FILTER_DEADPAIR_SLOTS,
+			 FILTER_SPAM };
+const Capacity DEFAULT_CAPACITY = { 32, 32, 512, 128, 1 };
+const Capacity SMALL_CAPACITY = { FILTER_TEST_SMALL_CAPACITY };
 
 struct Step {
 	int line = 0;
@@ -64,14 +72,14 @@ std::string sessionsDir()
 }
 
 struct Session {
-	Capacity capacity = { 0, 0, 0 };
+	Capacity capacity = { 0, 0, 0, 0, 0 };
 	std::vector<Step> steps;
 };
 
 Session parseSession(const std::string &where, const std::string &text)
 {
 	static const std::regex tag_re("^(PARITY#[0-9]+|CORE#[0-9]+)$");
-	static const std::regex cap_re("^#! capacity ([0-9]+) ([0-9]+) ([0-9]+)$");
+	static const std::regex cap_re("^#! capacity ([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+) ([01])$");
 	Session session;
 	std::vector<Step> &steps = session.steps;
 	size_t pos = 0;
@@ -88,7 +96,8 @@ Session parseSession(const std::string &where, const std::string &text)
 			if (session.capacity.rules != 0 || !std::regex_match(line, m, cap_re)) {
 				throw std::runtime_error(at + "bad or second capacity line");
 			}
-			session.capacity = { std::stoi(m[1]), std::stoi(m[2]), std::stoi(m[3]) };
+			session.capacity = { std::stoi(m[1]), std::stoi(m[2]), std::stoi(m[3]), std::stoi(m[4]),
+					     std::stoi(m[5]) };
 			continue;
 		}
 		if (line.empty() || line[0] == '#') continue;
@@ -116,7 +125,7 @@ Session parseSession(const std::string &where, const std::string &text)
 	for (const Step &s : steps) {
 		if (!s.has_ref) throw std::runtime_error(where + ":" + std::to_string(s.line) + ": command without '<'");
 	}
-	if (session.capacity.rules == 0) throw std::runtime_error(where + ": no '#! capacity R C O' line");
+	if (session.capacity.rules == 0) throw std::runtime_error(where + ": no '#! capacity R C B P S' line");
 	return session;
 }
 
@@ -295,7 +304,7 @@ TEST(vectors_replayer_rejects, "FILT-VECTORS-016", "The replayer fails on a wron
 {
 	/* section 8: an err response compares the token; anything else exactly. The replies used here are the
 	 * same at every capacity. */
-	const std::string cap = "#! capacity 2 2 1\n";
+	const std::string cap = "#! capacity 2 2 16 16 1\n";
 	CHECK(replaySteps("t", parseSession("t", cap + "> bogus\n< err anything\n> cli on\n< ok OK - filter on\n").steps)
 		      .empty());
 	CHECK(!replaySteps("t", parseSession("t", cap + "> cli on\n< ok OK - filter off\n").steps).empty());
@@ -305,10 +314,10 @@ TEST(vectors_replayer_rejects, "FILT-VECTORS-016", "The replayer fails on a wron
 	/* a '!' line is compared exactly, and replaces the recorded response */
 	CHECK(replaySteps("t", parseSession("t", cap + "> cli on\n< ok X\n! PARITY#1 ok OK - filter on\n").steps).empty());
 	CHECK(!replaySteps("t", parseSession("t", cap + "> cli on\n< ok OK - filter on\n! PARITY#1 ok Y\n").steps).empty());
-	CHECK(parseSession("t", "#! capacity 8 8 32\n> cli on\n< ok\n").capacity == SMALL_CAPACITY);
-	for (const char *bad : { "#! capacity 2 2 1\n> cli on\n< ok\n! PARITY ok\n", "#! capacity 2 2 1\n> cli on\n",
-				 "> cli on\n< ok\n", "#! capacity 8 8\n> cli on\n< ok\n",
-				 "#! capacity 2 2 1\n#! capacity 2 2 1\n> cli on\n< ok\n" }) {
+	CHECK((parseSession("t", "#! capacity 8 7 64 128 0\n> cli on\n< ok\n").capacity == Capacity{ 8, 7, 64, 128, 0 }));
+	for (const std::string &bad : { cap + "> cli on\n< ok\n! PARITY ok\n", cap + "> cli on\n",
+					std::string("> cli on\n< ok\n"), std::string("#! capacity 8 8 32\n> cli on\n< ok\n"),
+					cap + cap + "> cli on\n< ok\n" }) {
 		bool threw = false;
 		try {
 			parseSession("t", bad);

@@ -74,15 +74,25 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 add_compile_options(-funsigned-char)
 
 # Filter capacities, as Kconfig would set them (FilterConfig.h). Empty: the
-# header's fallbacks, which are the firmware defaults (32 / 32 / 512).
+# header's fallbacks, which are the firmware defaults (capacity.py).
 set(FILTER_TEST_MAX_RULES "" CACHE STRING "CONFIG_ZEPHCORE_FILTER_MAX_RULES; empty for the default")
 set(FILTER_TEST_MAX_CHANNELS "" CACHE STRING "CONFIG_ZEPHCORE_FILTER_MAX_CHANNELS; empty for the default")
-set(FILTER_TEST_ADVERT_CACHE_SIZE "" CACHE STRING "CONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE; empty for the default")
-foreach(cap MAX_RULES MAX_CHANNELS ADVERT_CACHE_SIZE)
+set(FILTER_TEST_ADVERT_BUCKET_BYTES "" CACHE STRING "CONFIG_ZEPHCORE_FILTER_ADVERT_BUCKET_BYTES; empty for the default")
+set(FILTER_TEST_DEADPAIR_SLOTS "" CACHE STRING "CONFIG_ZEPHCORE_FILTER_DEADPAIR_SLOTS; empty for the default")
+set(FILTER_TEST_SPAM "" CACHE STRING "1 or 0, as CONFIG_ZEPHCORE_FILTER_SPAM=y or n; empty for the default")
+set(FILTER_TEST_SMALL_CAPACITY "" CACHE STRING "The small preset of capacity.py, which run.py passes")
+foreach(cap MAX_RULES MAX_CHANNELS ADVERT_BUCKET_BYTES DEADPAIR_SLOTS)
   if(NOT "${FILTER_TEST_${cap}}" STREQUAL "")
     add_compile_definitions(CONFIG_ZEPHCORE_FILTER_${cap}=${FILTER_TEST_${cap}})
   endif()
 endforeach()
+if("${FILTER_TEST_SPAM}" STREQUAL "0")
+  # A Kconfig build whose CONFIG_ZEPHCORE_FILTER_SPAM is n leaves that symbol undefined.
+  add_compile_definitions(CONFIG_ZEPHCORE_PACKET_FILTER=1)
+endif()
+if(NOT "${FILTER_TEST_SMALL_CAPACITY}" STREQUAL "")
+  add_compile_definitions("FILTER_TEST_SMALL_CAPACITY=${FILTER_TEST_SMALL_CAPACITY}")
+endif()
 
 if(FILTER_TEST_SANITIZERS)
   add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all
