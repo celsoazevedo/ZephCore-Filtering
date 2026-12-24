@@ -83,8 +83,9 @@ not every packet that arrives.
   rule's action.
 - If no rule matches, the packet goes on to the repeater's normal forwarding checks, exactly as without the
   filter. Rules only remove traffic you explicitly target.
-- The [advert limit](#cutting-advert-noise-rate-limiter), [dead pairs](#holding-back-requests-nobody-answers-dead-pairs),
-  and the [spam scorer](#spotting-message-floods-spam-scorer) are separate from the rules, and all off by default.
+- The [advert limit](#cutting-advert-noise-rate-limiter),
+  [dead pairs](#holding-back-requests-nobody-answers-dead-pairs), and the
+  [spam scorer](#spotting-message-floods-spam-scorer) are separate from the rules, and all off by default.
 - Rules that match on channel name, sender or message text look at the *decrypted* message, so they only fire
   on traffic the repeater can read with a channel key it stores. The other conditions (type, route, hops,
   signal strength, ...) work on every packet.
@@ -383,8 +384,8 @@ spam shadow; threshold 80; scored 412; flagged 3; dropped 0; warming up 4h
 ```
 
 - **Warm-up.** After a reboot the scorer knows nobody, so every name looks new. It drops nothing for the first 6 hours,
-  or until it has learned 128 names, and then shows `warmed up`. Switching it from `off` to `shadow` or `drop` starts the
-  same warm-up; going from `shadow` to `drop` does not. Messages can be flagged during the warm-up.
+  or until it has learned 128 names, and then shows `warmed up`. Switching it from `off` to `shadow` or `drop` starts
+  the same warm-up; going from `shadow` to `drop` does not. Messages can be flagged during the warm-up.
 - **What it sees.** Group text on channels the repeater can decrypt: `Public` and any other channel in the store, a
   private one included if you added its key. Direct messages and channels without a key are never scored.
 - **Rules win.** When a rule decides a message, the scorer does not. To exempt a channel or a sender, add a `forward`
@@ -405,7 +406,8 @@ These always score 100, whatever the threshold:
 | Random-looking new names at once | 2 in 10 minutes, on one channel and through the same first repeater |
 
 Numbers, punctuation, and word order do not make a line different: **a weather bot that posts the same words every half
-hour reaches 10 copies in 6 hours**, and is then caught for a week. Give such bots a `forward` rule before you use `drop`.
+hour reaches 10 copies in 6 hours**, and is then caught for a week. Give such bots a `forward` rule before you use
+`drop`.
 
 Short messages, with fewer than four words of three letters or more, such as `test` or `ping`, only count for the
 last three rows. Longer ones that fit no row get a score that rises with the same signals, and the threshold decides:
@@ -982,8 +984,8 @@ The format is in [DESIGN.md](../DESIGN.md) and `FilterCodec.h`.
 
 **Upgrading keeps everything**, from every earlier release: rules and their order, which ones are switched off, channels
 and keys, the advert window, and the on/off switch. There is nothing to do. <CHECK: confirmed by the upgrade runs from
-1.18.2-f1, 1.18.2-f2, 1.18.3-f1, 1.19.0-f1, and 1.19.1-f1, power cuts included.> If the flash fails while the
-settings are being moved, nothing is deleted, and the next boot tries again. <CHECK: also for 1.18.2-f1 and 1.18.2-f2, whose file
+1.18.2-f1, 1.18.2-f2, 1.18.3-f1, 1.19.0-f1, and 1.19.1-f1, power cuts included.> If the flash fails while the settings
+are being moved, nothing is deleted, and the next boot tries again. <CHECK: also for 1.18.2-f1 and 1.18.2-f2, whose file
 ZephCore used to overwrite; then the "update to 1.19.0-f1 first" advice of 1.19.1-f1 is gone.>
 
 **Coming from ZephCore 1.19.1 or `1.19.1-zephcore-f1`**, note that the protection against unanswered requests, which
