@@ -10,8 +10,9 @@
 
 > [!IMPORTANT]
 > **From `1.19.1-zephcore-f2` the command is `filter` again.** `jfilter`, the command of `1.19.1-zephcore-f1`, still
-> works. ZephCore's own filter is no longer in this firmware: `filter off` and `filter clear` act on this one, and
-> `filter clear` deletes your rules.
+> works. `filter on`, `filter off`, and `filter clear` now act on this filter, not on ZephCore's, which is no longer in
+> this firmware: `filter on` switches your stored rules on, and `filter clear` deletes them. Check your scripts and
+> notes.
 
 This repository forks a ZephCore release and adds the filter. A repeater can:
 
@@ -41,7 +42,8 @@ For the filter, see the [guide](zephcore/filter/docs/FILTER.md), the
 - Versions read `1.19.1-zephcore-f2`: the ZephCore base, then this fork's revision.
 - ZephCore's own request filter, on by default since 1.19.1, is left out. `filter deadpair` does the same job, but you
   switch it on yourself: `filter on`, then `filter deadpair on`.
-- The filter costs about <CHECK: 13> KB of RAM and <CHECK: 18> KB of flash.
+- The filter costs about <CHECK: 17> KB of RAM and <CHECK: 24> KB of flash more than ZephCore's repeater, less on
+  small-RAM boards.
 - To build it, follow ZephCore's [build guide](https://github.com/liquidraver/ZephCore/blob/master/docs/BUILDING.md)
   in this repository.
 

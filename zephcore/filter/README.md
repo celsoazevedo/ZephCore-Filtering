@@ -1,9 +1,10 @@
 # Packet filter for ZephCore repeaters
 
 Lets a repeater choose what it relays. Rules match on packet type, route, hop count, size, signal, path, region,
-channel, sender, and text, and either drop or only count. Three more parts limit how often each node's advert is
-relayed, hold back requests nobody answers, and spot message floods. Everything is set with `filter ...` commands, over
-serial or as a remote admin, and survives reboots. The filter is off until `filter on`.
+channel, sender, and text. A `drop` rule stops a packet; a `forward` rule counts it, and exempts it from the later rules
+and from the spam scorer. Three more parts limit how often each node's advert is relayed, hold back requests nobody
+answers, and spot message floods. Everything is set with `filter ...` commands, over serial or as a remote admin, and
+survives reboots. The filter is off until `filter on`.
 
 `jfilter`, the command of `1.19.1-zephcore-f1`, still works. ZephCore's own request filter is left out of these builds;
 `filter deadpair` does the same job.
@@ -20,7 +21,7 @@ Guide: [docs/FILTER.md](docs/FILTER.md).
 
 ## Testing
 
-<CHECK: every row below, against the final runs for 1.19.1-zephcore-f2.>
+<CHECK: the host test, fuzzing, and Linux process rows, against the final runs for 1.19.1-zephcore-f2.>
 
 | What | Result |
 |---|---|

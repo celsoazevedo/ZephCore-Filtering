@@ -34,8 +34,9 @@ documents and in test comments; `git grep` for it when changing the pin.
 | `TinyRegex.{h,cpp}` | `third_party/tinyregex/` | Verbatim (third-party, public domain) |
 | `MyMesh.{h,cpp}` filter hooks | `RepeaterFilter.cpp` and the hooks in `app/RepeaterMesh.{h,cpp}` | Rewritten |
 | `FILTER.md`, `DEADPAIR.md`, `SPAM.md` | `docs/FILTER.md` | Adapted, as one guide |
-| `test/test_packet_filter/`, `test/test_dead_pair/` | `tests/unit/*_reference_tests.cpp` and the reference-derived cases in `core_*` <CHECK: and the dead-pair cases> | Expectations transcribed |
-| `test/test_spam_scorer/` | <CHECK: where the scorer's vectors and benchmark went> | <CHECK> |
+| `test/test_packet_filter/` | `tests/unit/*_reference_tests.cpp`, and the reference-derived cases in `core_*` and `cli_*` | Expectations transcribed |
+| `test/test_dead_pair/` | `tests/unit/deadpair_*_tests.cpp` | Not transcribed: they check the same rule from `DEADPAIR.md` and ZephCore's own tests |
+| `test/test_spam_scorer/` | `tests/unit/spam_reference_tests.cpp`, `spam_vectors.h`, and `spam_bench_tests.cpp` | Vectors and benchmark bounds transcribed |
 
 ## Credits
 
