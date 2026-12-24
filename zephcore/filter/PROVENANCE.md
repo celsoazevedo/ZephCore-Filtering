@@ -64,18 +64,15 @@ new filter features before every release.
 
 ## How our guide differs from jhuebert's
 
-[docs/FILTER.md](docs/FILTER.md) follows jhuebert's `FILTER.md`, `DEADPAIR.md`, and `SPAM.md` at commit `06cfe802`.
-Changes:
+[docs/FILTER.md](docs/FILTER.md) is a shorter guide, written from jhuebert's `FILTER.md`, `DEADPAIR.md`, and `SPAM.md`
+at commit `06cfe802`. Changes:
 
+- **Order:** the four filters first, then setups, all commands in one table, each condition once, and patterns. His
+  three pages are one here.
 - **Removed:** features not ported (prebuilt firmware, chat bot, fleet replies, battery gate, his shared configuration
-  file), history that never applied here (the `logonly` rename, the October 2026 format changes, two-pass evaluation,
-  old config versions), the scorer's internals, and the unverified `meshcore_py` example.
-- **Rewritten:** saving, limits, the config format, the dead-pair and scorer guides, now sections of that page, and two
-  setups ("Cutting advert noise" and "Turning a rule off"), now pointers.
-- **Added:** building, switching the filter on, capacity per board, cost, failed saves, damaged files, factory
-  reset, upgrades, the per-alternative pattern limit, and the differences from his firmware.
-- **Changed because the filter starts off:** `filter on` is a required quick-start step (optional in his), a
-  fresh node's status line shows `off;`, and troubleshooting has a row for a filter that is off.
+  file), history that never applied here, the scorer's internals, the file format, and most edge cases.
+- **Added:** capacity per board, failed saves, damaged files, factory reset, upgrades, what `filter spam drop` gets
+  wrong, and that everything starts off.
 - **Examples:** command blocks have no `# comments` (pasted, they are refused), and replies are quoted as the
   repeater prints them.
 - **Corrections** (his text, then the fact):

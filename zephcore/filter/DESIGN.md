@@ -171,6 +171,22 @@ Decisions that shape the code:
   tightest board is `lora_e5_mini` (64 KB): 764 bytes of heap are spare there after one 280-byte allocation,
   and it must not fall below 600.
 
+### Measured side effects
+
+The guide describes these in words. The figures come from simulations, not from a live mesh.
+
+- **Advert limit, 4 KB record.** Share of the adverts that were due but held back by mistake, with a 48-hour window:
+  with an advert every 47 hours, about 1 in 650 with 2,000 nodes, and almost none with 1,000. With an advert every 12
+  hours, 1 in 90 with 1,000 nodes and 1 in 6 with 2,000; there, 1 node in 20 was not relayed for a whole week.
+- **Advert limit, 512-byte record** (boards with 64 KB of RAM or less): at most about 1 in 50, with up to 2,000 nodes.
+  Nodes past about 220 per window are not limited.
+- **Scorer, `drop`.** In a mesh of 200 people over two weeks, 86 of 14,000 genuine messages were lost behind one first
+  repeater, and none behind eight.
+- **Scorer, after a warm-up during which hardly anybody wrote.** 35 of 40 regulars lost their first message, with one
+  message a minute behind one first repeater.
+- **Patterns.** A pathological pattern can stall the repeater for about a tenth of a second per check on an nRF52. This
+  is an estimate, not a measurement.
+
 ## 4. Hook surface
 
 Everything outside `zephcore/filter/`. Each site in the role's source is guarded by
