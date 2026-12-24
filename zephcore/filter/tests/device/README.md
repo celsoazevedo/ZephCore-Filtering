@@ -81,7 +81,7 @@ about 15 minutes, longer on a slow USB-serial bridge. While it runs it:
 
 The checks follow the capacity the board reports in `filter`, `filter deadpair`, and `filter spam`: the
 capacity test fills exactly that many rules and channels, and only recorded sessions made at that capacity are
-replayed (18 sessions exist for the default and 5 for the small one; the rest are counted as "recorded at
+replayed (25 sessions exist for the default and 6 for the small one; the rest are counted as "recorded at
 another capacity", not as failures). The generated sequences need `filter_native` built at the same capacity,
 otherwise they are skipped:
 

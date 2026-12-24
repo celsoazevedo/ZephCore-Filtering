@@ -38,9 +38,12 @@ Send `filter` to check. A new install answers:
 off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 ```
 
-`off` means built in but switched off. The numbers after the slashes are what the build can hold (see
-[Limits and capacity](#limits-and-capacity)). Any other answer, such as `Unknown command` or a line that starts
-`> on, pairs` or `> off, pairs`, comes from firmware without this filter.
+`off` means built in but switched off. A repeater that already has rules shows its own numbers, and `on` if it is on.
+The numbers after the slashes are what the build can hold (see [Limits and capacity](#limits-and-capacity)).
+
+`Unknown command` comes from firmware without this filter. A line that starts `> on, pairs` or `> off, pairs` is
+ZephCore's own filter: the node runs ZephCore, or `1.19.1-zephcore-f1`, where this filter's command is `jfilter`. Send
+`ver` to see which.
 
 **ZephCore's own filter is not in this firmware.** ZephCore 1.19.1 has a request filter that also answers `filter`;
 here [`filter deadpair`](#holding-back-requests-nobody-answers-dead-pairs) does the same job, and you switch it on
@@ -64,6 +67,8 @@ rules and only `Public` stored. One whose filter file cannot be read also starts
   messages, and counts nothing. The repeater relays as without the filter.
 - **Rules, channels, and settings** changed while off are saved, but do nothing until `filter on`.
 - **Dead pairs and the spam scorer have their own switches**, off by default. They need `filter on` as well.
+  `filter deadpair` and `filter spam` show their own switch only, so they can say `on` or `warmed up` while the filter
+  is off and they do nothing: check `filter` too.
 - **`filter on` is saved** and survives reboots. `filter off` keeps the rules; `erase` returns the filter to off.
 - **On with no rules**, and with the advert limit, dead pairs, and the scorer off, everything is relayed.
 
@@ -123,6 +128,8 @@ with a dropping one:
 ```text
 filter replace 0 chan=#memes
 ```
+
+Use the number the repeater printed when it added the rule: `replace` overwrites whatever rule has that number.
 
 Rules drop unless they say `action=forward`. `filter on` is saved, so the filter stays on after a reboot;
 `filter off` switches the whole filter off again and keeps the rules. Rules are numbered **from 0**, and the
@@ -301,12 +308,14 @@ forgets the history (`OK - advert cache cleared`); the third shows the window an
   after 48 h 4 min at the earliest and 54 h 56 min at the latest. MeshCore repeaters send a flood advert every 47
   hours by default: a window of 40 hours or less relays them all, and 48 relays every second one.
 - **It can hold back a node it has never relayed.** The repeater keeps a compact record instead of a list of nodes,
-  and now and then two nodes look the same in it, sometimes several times in a row. In a simulation with a 48-hour
-  window and an advert from each node every 47 hours, it hit about 1 advert in 1,000 with 2,000 nodes, and almost none
-  with 1,000. With an advert every 12 hours, it hit about 1 in 13 with 2,000 nodes, and 1 in 140 with 1,000.
+  and now and then two nodes look the same in it. The more nodes it hears, and the more often they send, the more it
+  happens, and one node can be held back for days. In a simulation with a 48-hour window and an advert every 47 hours,
+  about 1 in 650 of the adverts that were due was held back with 2,000 nodes, and almost none with 1,000. With an advert
+  every 12 hours, it was 1 in 90 with 1,000 nodes, but 1 in 6 with 2,000: there, 1 node in 20 was not relayed for a
+  whole week.
 - **Boards with 64 KB of RAM or less** have a smaller record. They limit about 220 nodes per window, fewer when many new
-  ones appear at once; the adverts of any others are relayed as if there were no limit. In the same simulation, the
-  mix-ups stayed below 1 advert in 150, whatever the number of nodes up to 2,000.
+  ones appear at once; the adverts of any others are relayed as if there were no limit. In the same simulation, at most
+  about 1 in 50 of the adverts that were due was held back by mistake, with up to 2,000 nodes.
 - The window counts adverts this repeater actually **relayed**, not every advert it heard. An advert refused
   after the filter (by `set repeat off`, a hop limit, a region rule, or loop detection) does not use up the
   node's window; one queued for sending that never makes it onto the air does.
@@ -390,14 +399,16 @@ the threshold. It is off by default and needs `filter on` as well.
    ```
 
 3. **Clear the count after 6 hours** with `filter spam reset`: during the [warm-up](#how-it-works) everybody looks new.
+   Until then `filter spam` ends in `warming up` and the hours left.
 4. **Look now and then**, for at least two weeks. Send `filter spam`:
 
    ```text
    spam shadow; threshold 80; scored 412; flagged 3; dropped 0; warmed up
    ```
 
-   `flagged` is what `drop` would have discarded, plus flagged messages from the bots you exempted. It does not say
-   which messages they were. If you saw no spam in that time, they were genuine.
+   `flagged` is what `drop` would have discarded, plus flagged messages that a rule had already decided, such as those
+   from the bots you exempted. It does not say which messages they were. If you saw no spam in that time, they were
+   genuine.
 5. **Decide.** If you can live with that number, send `filter spam drop`. If people then miss messages, go back with
    `filter spam shadow`. Expect more losses after a reboot before a quiet time, such as the night: many people can
    then lose their first message of the morning. See [warm-up](#how-it-works).
@@ -411,7 +422,7 @@ These are genuine messages it discards, the most likely first:
 - **The same line sent to several people**, from the fifth copy in 15 minutes. Another name in front (`@[Anna]`), other
   numbers, or other punctuation do not make it a different line.
 - **A greeting that newcomers share**, such as "Hello, can anyone hear me?": the third newcomer's, and then that of
-  every newcomer who uses it for 7 days.
+  every newcomer who uses it for 7 days. In the first 6 hours, a regular who sends the same line loses it too.
 - **New names that look random**, from the second one: the first message of `HeltecV3`, `iPhone12`, `RAK4631A`, or
   `KD9XYZ12`. `Heltec V3`, `KD9XYZ`, and `KD9XYZ-1` are fine.
 - **Many newcomers at once**: the first message of the sixth in 10 minutes. Text without `name: ` in front counts as a
@@ -448,8 +459,8 @@ counts as repeated, so the scorer does not catch repeated spam in it either.
   private one included if you added its key. Direct messages and channels without a key are never scored.
 - **Rules win.** When a rule decides a message, `drop` or `forward`, the scorer does not. The message is still scored
   and counted.
-- **Threshold.** `filter spam threshold <1-100>`, 80 by default. A higher one rarely saves the messages above: most of
-  them score 100. The exact limits are in jhuebert's
+- **Threshold.** `filter spam threshold <1-100>`, 80 by default. Raising it rarely saves the genuine messages listed
+  above: most of them score 100. The exact limits are in jhuebert's
   [SPAM.md](https://github.com/jhuebert/MeshCore/blob/06cfe8023bbf0e47cd45ae70303ea342d15d43ca/SPAM.md).
 - **What is kept.** The mode and the threshold are saved. What the scorer has learned is in RAM only: `filter spam off`
   forgets it, and so does switching the whole filter off and on. `filter spam reset` zeroes the three counts and keeps
@@ -589,8 +600,9 @@ requests per hour and drops the rest:
 filter add type=req src=A7 throttle=3600
 ```
 
-About one node in 256 shares those two digits, so check the count with `action=forward` first. If the requests are
-never answered, [`filter deadpair on`](#holding-back-requests-nobody-answers-dead-pairs) does this without a rule.
+About one node in 256 shares those two digits, and all of them then share that one request per hour. The count with
+`action=forward` shows how many requests match, not whose they are. If the requests are never answered,
+[`filter deadpair on`](#holding-back-requests-nobody-answers-dead-pairs) does this without a rule.
 
 ### Isolating one upstream repeater
 
@@ -1027,10 +1039,11 @@ The format is in [DESIGN.md](../DESIGN.md) and `FilterCodec.h`.
 
 ## Upgrading and going back
 
-**Upgrading keeps everything**, from every earlier release: rules and their order, which ones are switched off, channels
-and keys, the advert window, and the on/off switch. There is nothing to do. <CHECK: the final upgrade runs from
-1.18.2-f1, 1.18.2-f2, 1.18.3-f1, 1.19.0-f1, and 1.19.1-f1, power cuts included.> If the flash fails while the settings
-are being moved, nothing is deleted, and the next boot tries again.
+**Upgrading keeps everything**, from every earlier release of this fork: rules and their order, which ones are switched
+off, channels and keys, the advert window, and the on/off switch. There is nothing to do. <CHECK: the final upgrade runs
+from 1.18.2-f1, 1.18.2-f2, 1.18.3-f1, 1.19.0-f1, and 1.19.1-f1, power cuts included.> The exception is a node that went
+from a 1.18.2 release to ZephCore 1.19.1 and then here: ZephCore replaced the old file, so the filter starts fresh. If
+the flash fails while the settings are being moved, nothing is deleted, and the next boot tries again.
 
 **Coming from ZephCore 1.19.1 or `1.19.1-zephcore-f1`**, two things change:
 
@@ -1046,8 +1059,8 @@ are being moved, nothing is deleted, and the next boot tries again.
 |---|---|
 | `1.19.1-zephcore-f1` | Your rules, channels, and settings. Rules with `src=` or `rssi=` are switched off and have lost that condition: **do not switch them on there**, or they match far more than you meant. A `forward` rule among them no longer protects its packets from a broader drop rule below it. The dead-pair and scorer settings are not used. The command there is `jfilter`; `filter` is ZephCore's own filter, as you left it |
 | `1.19.0-zephcore-f1` or `1.18.3-zephcore-f1` | A fresh filter: off, no rules, only `Public`. **Or old settings**, see below |
-| `1.18.2-zephcore-f2` | An empty filter: off, no rules, no channels. **Or old settings**, see below |
-| `1.18.2-zephcore-f1` | An empty filter that is **on**. **Or old settings**, see below |
+| `1.18.2-zephcore-f2` | Off, no rules, at most `Public`. **Or old settings**, see below |
+| `1.18.2-zephcore-f1` | The same, but **on**. **Or old settings**, see below |
 | ZephCore | No filter from this fork. ZephCore's own works as before, with the settings it had |
 
 **Old settings can come back** on a node that once ran a 1.18.2 release of this fork, and has run neither ZephCore
@@ -1245,7 +1258,7 @@ filter stats
 
 | Symptom | Check |
 |---|---|
-| `filter` answers `Unknown command`, or a status starting `> on, pairs` or `> off, pairs` | The firmware is not this fork's repeater build (see [Getting the filter](#getting-the-filter)) |
+| `filter` answers `Unknown command`, or a status starting `> on, pairs` or `> off, pairs` | `Unknown command`: firmware without this filter. `> on, pairs` or `> off, pairs`: ZephCore, or `1.19.1-zephcore-f1`, where this filter's command is `jfilter`. Send `ver` to see which |
 | `filter dead`, `filter top`, or `filter status` answers `Err - usage: ...` | Those are commands of ZephCore's own filter, which is not in this firmware. Use `filter deadpair` |
 | A counting rule on `req` or `anonreq` shows more hits than requests relayed, or requests pass less often than a `throttle=` allows | `filter deadpair` is on and holds back requests nobody answers, after the rules have counted them |
 | `filter deadpair` is on and holds back nothing | It needs `filter on` too, and 8 unanswered requests over at least 2 hours. It starts again after every reboot |
@@ -1284,38 +1297,3 @@ filter is ported, up to his `v1.19.0-dev.6`. Differences you could notice:
 - **The scorer's memory is always reserved**, where his is taken when it is switched on.
 
 The full list is in [PARITY.md](../PARITY.md).
-
-## Differences from jhuebert's guides
-
-This page follows jhuebert's `FILTER.md`, `DEADPAIR.md`, and `SPAM.md` at commit `06cfe802`. Changes:
-
-- **Removed:** features not ported (prebuilt firmware, chat bot, fleet replies, battery gate, his shared configuration
-  file), history that never applied here (the `logonly` rename, the October 2026 format changes, two-pass evaluation,
-  old config versions), the scorer's internals, and the unverified `meshcore_py` example.
-- **Rewritten:** saving, limits, the config format, the dead-pair and scorer guides, now sections of this page, and two
-  setups ("Cutting advert noise" and "Turning a rule off"), now pointers.
-- **Added:** building, switching the filter on, capacity per board, cost, failed saves, damaged files, factory
-  reset, upgrades, the per-alternative pattern limit, and the differences from his firmware.
-- **Changed because the filter starts off:** `filter on` is a required quick-start step (optional in his), a
-  fresh node's status line shows `off;`, and troubleshooting has a row for a filter that is off.
-- **Examples:** command blocks have no `# comments` (pasted, they are refused), and replies are quoted as the
-  repeater prints them.
-- **Corrections** (his text, then the fact):
-  - `^Alice$|^Bob$|^Carol$|^Dan$` is "28 of 31 characters": it is 27.
-  - "What doesn't work" says `^(Alice|Bob)$` matches names ending with `Bot)`: it is `Bob)`.
-  - Troubleshooting suggests `filter status`: there is no such command; the status is plain `filter`.
-  - `set off` stops relaying: the command is `set repeat off`.
-  - Bob is throttled with `sender="^bob"`: matching is case-sensitive, so `sender=^Bob`.
-  - `hops=0` is traffic "originated here": it was heard straight from the sender.
-  - Direct ACKs never reach a repeater: direct packets this repeater relays, ACKs included, pass the filter.
-  - `hsize=3,4` compares full IDs: `hsize=3` does; without it a long `path=` ID is compared over the packet's ID
-    size only, so `^A1B2C3` matches any 1-byte ID `A1`.
-  - A `chan=` rule keeps remote admin reachable: admin traffic never uses a channel; forward its packet types.
-  - "Flip the probe's action": no command changes only the action; write the rule again with `filter replace`.
-  - `filter list` shows conditions "in evaluation order": in a fixed order.
-  - Commands are limited to "about 180 characters": 184 after `filter `.
-  - The scorer only sees `Public` and `#` channels: it sees every channel in the store, private ones included.
-  - The scorer's 10-minute counts fade "smoothly": they round up at every message, so on a busy channel they hardly
-    fade.
-  - `filter stats` was listed twice in the command reference, and a link to an "Upgrading from earlier
-    firmware" section pointed nowhere.
