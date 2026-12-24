@@ -63,8 +63,8 @@ class HarnessError(Exception):
 # ---------------------------------------------------------------- shared checks
 
 def check_boot(con, t, model, full, mark=0):
-	"""The state the firmware loaded is the model's: status line always, every rule and channel when full.
-	Returns a failure text or None."""
+	"""The state the firmware loaded is the model's: status line always; every rule, channel, and setting when
+	full, and the file then holds them (devlib.file_errors). Returns a failure text or None."""
 	got = con.cmd(pl.W).s
 	want = model.cmd(pl.W)
 	if got != want:
@@ -73,12 +73,15 @@ def check_boot(con, t, model, full, mark=0):
 	if bad:
 		return "boot logged %r" % bad[:2]
 	if full:
-		sd = pl.snapshot(pl.con_cmd(con))
+		sd = devlib.filter_snapshot(con)
 		sm = pl.snapshot(model.cmd)
 		if sd != sm:
 			diff = [k for k in sd if sd[k] != sm[k]]
 			return "boot snapshot differs in %s: got %r, want %r" % (diff, {k: sd[k] for k in diff},
 										   {k: sm[k] for k in diff})
+		wrong = devlib.file_errors(model.saved(), sd)
+		if wrong:
+			return "the file is not what the console shows: %s" % "; ".join(wrong)
 	return None
 
 
@@ -147,7 +150,8 @@ class Worker:
 		cmds = self.gen.fill_cmds(rt, ct)
 		if self.rng.random() < 0.5:
 			cmds.append(("filter on", self.model.cmd("filter on")))
-		cmds.append(("filter ratelimit advert 48", self.model.cmd("filter ratelimit advert 48")))
+		for c in ("filter deadpair on", "filter spam drop", "filter ratelimit advert 48"):
+			cmds.append((c, self.model.cmd(c)))
 		mark = self.t.out_mark()
 		for line, want in cmds:
 			send(con, line, want)
@@ -286,8 +290,9 @@ class Worker:
 
 	def mig_image(self, source):
 		"""The image of a node that last ran f2 (source "legacy": only the old file) or 1.18.3-f1 to 1.19.0-f1
-		("prev": filter_cfg, beside ZephCore's table or nothing at the old name)."""
-		data = self.saved
+		("prev": filter_cfg, beside ZephCore's table or nothing at the old name). Neither wrote an extension
+		block."""
+		data = self.saved = devlib.cfgcodec.split(self.saved)[0]
 		for p in (pl.CFG, pl.TMP, pl.PREV, pl.OLD):
 			self.img.rm(p)
 		if source == "legacy":
@@ -664,6 +669,7 @@ class Precise:
 		self.trigger_line = None
 		if self.target == "migrate":
 			img = pl.Image(self.a.lfsimg, self.base)
+			self.s_old = devlib.cfgcodec.split(self.s_old)[0]      # f2 wrote no extension block
 			img.put(pl.OLD, self.s_old)
 			img.rm(pl.CFG)
 		elif self.target == "erase":

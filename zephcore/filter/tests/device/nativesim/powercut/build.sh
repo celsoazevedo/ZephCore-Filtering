@@ -7,9 +7,9 @@
 #   build.sh [variant ...]        default: every variant
 #
 # Variants (output in $OUT/<variant>/zephyr/zephcore_native_linux.exe):
-#   tools          lfsimg, filter_native (32/32/512) and filter_native-8x8x32
+#   tools          lfsimg, filter_native, and filter_native-small
 #   rep            repeater with lora_inject (../build.sh rep-inject)
-#   rep-small      the same at 8 rules, 8 channels, 32 advert origins
+#   rep-small      the same at the small-RAM capacities (8 rules, 8 channels, no spam scorer)
 #   rep-slow       rep with the flash simulator's timing on: every erase and write waits, so a save lasts
 #                  long enough on the wall clock for a timed cut to land inside it
 #   rep-small-slow rep-small with the same timing
@@ -34,7 +34,7 @@ variants=("$@")
 [ ${#variants[@]} -eq 0 ] && variants=(tools rep rep-small rep-slow rep-small-slow rep-cycles)
 
 SMALL=(-DCONFIG_ZEPHCORE_FILTER_MAX_RULES=8 -DCONFIG_ZEPHCORE_FILTER_MAX_CHANNELS=8
-	-DCONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE=32)
+	-DCONFIG_ZEPHCORE_FILTER_ADVERT_BUCKET_BYTES=64 -DCONFIG_ZEPHCORE_FILTER_SPAM=n)
 SLOW=(-DCONFIG_FLASH_SIMULATOR_SIMULATE_TIMING=y -DCONFIG_FLASH_SIMULATOR_MIN_ERASE_TIME_US=$ERASE_US
 	-DCONFIG_FLASH_SIMULATOR_MIN_WRITE_TIME_US=$WRITE_US -DCONFIG_FLASH_SIMULATOR_MIN_READ_TIME_US=$READ_US)
 
@@ -61,9 +61,9 @@ for v in "${variants[@]}"; do
 		python3 "$WS/zephcore/filter/tests/differential/build.py" --build-dir "$OUT/filter_native-build" \
 			> "$OUT/filter_native.log" 2>&1 || { echo "filter_native build failed"; rc=1; }
 		python3 "$WS/zephcore/filter/tests/differential/build.py" --capacity small \
-			--build-dir "$OUT/filter_native-8x8x32" > "$OUT/filter_native-8x8x32.log" 2>&1 \
-			|| { echo "filter_native (8x8x32) build failed"; rc=1; }
-		echo "=== tools: $OUT/lfsimg $OUT/filter_native-build/filter_native $OUT/filter_native-8x8x32/filter_native"
+			--build-dir "$OUT/filter_native-small" > "$OUT/filter_native-small.log" 2>&1 \
+			|| { echo "filter_native-small build failed"; rc=1; }
+		echo "=== tools: $OUT/lfsimg $OUT/filter_native-build/filter_native $OUT/filter_native-small/filter_native"
 		;;
 	rep) wb rep || rc=1 ;;
 	rep-small) wb rep-small "${SMALL[@]}" || rc=1 ;;

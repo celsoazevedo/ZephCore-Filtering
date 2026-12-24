@@ -21,8 +21,11 @@ radio logs for every reception:
   rule 0  type=data chanhash=5A throttle=600 action=forward   hits and throttle passes
   rule 1  type=data chanhash=5B throttle=60 (drop)            hits, passes, and no relay of a hit
   rule 2  chan=Public text=^LR action=forward                 hits (content rule, decrypted)
-  advert window 1 h, signed adverts from --origins nodes       limiter count, cache size, no relay of a drop
-                                                              (the cache's ring eviction is modelled)
+  rule 3  src=A7 rssi=[*,-100) (drop)                         hits, and no relay of a hit
+  advert window --hours, signed adverts from --origins nodes   limiter count, cache size, no relay of a drop: the
+                                                              time-bucketed Bloom filter, false positives included
+  spam shadow (a build with the scorer)                       the counts of filter_native, given the same texts at
+                                                              the same uptimes
 Every --check-hours (hourly within a day of the wrap) it also checks: the console answers; an edit is saved
 3.0 s (+ at most 100 ms) after the command on the firmware's clock, once; RSS and simulated speed. At each
 reboot and at the end the filter must reload to what the console showed. Exit 0 when nothing was found.
@@ -47,7 +50,8 @@ WRAP_MS = 1 << 32
 DAY_MS = 86400000
 RULES = ["filter add type=data chanhash=5A throttle=600 action=forward",
          "filter add type=data chanhash=5B throttle=60",
-         "filter add chan=Public text=^LR action=forward"]
+         "filter add chan=Public text=^LR action=forward",
+         "filter add src=A7 rssi=[*,-100)"]
 THROTTLE = {0: 600, 1: 60}
 GET_RE = re.compile(r"hits=(\d+)(?: pass=(\d+))? air=(\d+)s$")
 LOGTS_RE = re.compile(r"^\[(\d+):(\d+):(\d+)\.(\d+),(\d+)\]")
@@ -62,24 +66,71 @@ def log_us(line):
     return (((h * 60 + mi) * 60 + s) * 1000 + ms) * 1000 + us
 
 
+class AdvertHistory:
+    """The advert limiter as the reference's AdvertRateLimiter.cpp describes it: 8 buckets of a Bloom filter over
+    the origin's public key, 8 bits each origin; a bucket takes the origins relayed in one seventh of the window
+    and is forgotten 8 slices after its start."""
+
+    M64 = (1 << 64) - 1
+
+    def __init__(self, hours, bucket_bytes):
+        self.slice_min = -(-hours * 60 // 7)
+        self.nbits = bucket_bytes * 8
+        self.buckets = {}                # slice number -> [bits, origins]
+        self.relayed = {}                # origin -> slice it was last admitted in
+
+    def mix(self, z):
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9 & self.M64
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EB & self.M64
+        return z ^ (z >> 31)
+
+    def mask(self, pub):
+        h = 0xCBF29CE484222325
+        for b in pub:
+            h = (h ^ b) * 0x100000001B3 & self.M64
+        h = self.mix(h)
+        out = 0
+        for _ in range(8):
+            h = (h + 0x9E3779B97F4A7C15) & self.M64
+            out |= 1 << self.mix(h) % self.nbits
+        return out
+
+    def live(self, t):
+        s = t // 60000 // self.slice_min
+        return [self.buckets[k] for k in range(s - 7, s + 1) if k in self.buckets]
+
+    def admit(self, pub, t):
+        """None when the advert may be relayed, and its origin is recorded; else why not."""
+        s, m = t // 60000 // self.slice_min, self.mask(pub)
+        if any(b[0] & m == m for b in self.live(t)):
+            return "within the window" if s - self.relayed.get(pub, s - 8) < 8 else "false positive"
+        b = self.buckets.setdefault(s, [0, 0])
+        b[0] |= m
+        b[1] += 1
+        self.relayed[pub] = s
+        return None
+
+    def count(self, t):
+        return sum(b[1] for b in self.live(t))
+
+
 class Model:
     """What the filter's counters must read, from the receptions the radio log shows."""
 
-    def __init__(self, hours=1, cap=512):
+    def __init__(self, hours=1, bucket_bytes=512):
         self.hours = hours
-        self.cap = cap
+        self.bucket_bytes = bucket_bytes
+        self.counts = collections.Counter()
         self.reset_boot()
 
     def reset_boot(self):
         self.thr = {i: {"seen": False, "last": 0, "pass": 0, "hits": 0} for i in THROTTLE}
         self.content_hits = 0
-        self.cache = {}                  # origin key -> stamp (minutes)
-        self.slots = []                  # AdvertLimiter's entries in slot order, replaced from head when full
-        self.head = 0
+        self.weak_hits = 0
+        self.history = AdvertHistory(self.hours, self.bucket_bytes)
         self.drops = 0
-        self.pending = {}                # advert payload -> (key, minute, uptime) awaiting its relay
+        self.pending = {}                # admitted advert's payload -> uptime, until its relay
         self.no_relay = {}               # payload -> why it must not be relayed
-        self.counts = collections.Counter()
 
     def on_rx(self, info, t):
         kind = info["kind"]
@@ -96,35 +147,27 @@ class Model:
                     self.no_relay[info["payload"]] = ("rule 1 throttle hit (drop) at %d" % t, t)
         elif kind == "lr":
             self.content_hits += 1
+        elif kind == "weak":
+            self.weak_hits += 1
+            self.no_relay[info["payload"]] = ("rssi= rule hit at %d" % t, t)
         elif kind == "adv":
-            key, mnow = info["key"], t // 60000
-            st = self.cache.get(key)
-            if self.hours and st is not None and not (mnow >= st and mnow - st >= self.hours * 60):
+            why = self.history.admit(info["key"], t)
+            if why:
                 self.drops += 1
-                self.no_relay[info["payload"]] = ("advert window drop at %d (stamp %d min)" % (t, st), t)
+                self.counts["adv_dropped, " + why] += 1
+                self.no_relay[info["payload"]] = ("advert limiter drop at %d (%s)" % (t, why), t)
             else:
-                self.pending[info["payload"]] = (key, mnow, t)
+                self.pending[info["payload"]] = t
 
     def on_tx(self, payload, t):
         why = self.no_relay.pop(payload, None)
         if why:
             raise Finding("relayed a packet the filter must drop: %s; relay at %d" % (why[0], t))
-        p = self.pending.pop(payload, None)
-        if p:
-            key = p[0]                    # stamped when relayed (onForwardAllowed)
-            if key not in self.cache:
-                if len(self.slots) < self.cap:
-                    self.slots.append(key)
-                else:
-                    del self.cache[self.slots[self.head]]
-                    self.slots[self.head] = key
-                    self.head = (self.head + 1) % self.cap
-                    self.counts["adv_evicted"] += 1
-            self.cache[key] = p[1]
+        if self.pending.pop(payload, None) is not None:
             self.counts["adv_relayed"] += 1
 
     def expire(self, t):
-        for pl, (key, m, t0) in list(self.pending.items()):
+        for pl, t0 in list(self.pending.items()):
             if t - t0 > 120000:
                 del self.pending[pl]
                 self.counts["adv_not_relayed"] += 1
@@ -145,7 +188,8 @@ class LongRun:
         self.fw = rlib.Firmware(args.exe, self.wd / "fw", self.log, args.lfsimg, extra=extra, san_dir=args.san_dir,
                                 cpu=args.cpu)
         self.fn = devlib.FilterNative(args.filter_native)
-        self.model = Model(cap=args.cache)
+        self.model = Model(args.hours, args.bucket_bytes)
+        self.scorer = False               # the build has the spam scorer: self.fn is fed every text
         self.counts = collections.Counter()
         self.inj = {}                     # wire -> info, until its reception is logged
         self.up = 0                       # latest firmware uptime seen (ms), and when it was read
@@ -250,6 +294,9 @@ class LongRun:
                 self.counts["rx_" + (status or "?")] += 1
                 if info and status == "ok":
                     self.model.on_rx(info, up)
+                    if self.scorer and info["kind"] in ("lr", "txt"):
+                        self.fn.raw("time %d" % up)
+                        self.fn.raw("rx hex=%s snr=0 region=* air=0 stock=1" % wire.hex())
             elif kind == "tx":
                 self.counts["tx"] += 1
                 p = rlib.parse_wire(wire)
@@ -270,7 +317,7 @@ class LongRun:
         p = rlib.parse_wire(wire)
         info["payload"] = p[3] if p else b""
         self.inj[wire] = info
-        self.fw.inject_many([wire], snr=self.rng.randint(-20, 20), rssi=-80)
+        self.fw.inject_many([wire], snr=self.rng.randint(-20, 20), rssi=info.get("rssi", -80))
         self.counts["inj_" + kind] += 1
 
     def marker(self):
@@ -287,9 +334,14 @@ class LongRun:
             ch = g.choice([0x5A, 0x5B])
             wire = oc.packet(rlib.ROUTE_FLOOD, 6, bytes([ch]) + self.unique(40))
             self.inject("thr0" if ch == 0x5A else "thr1", wire)
+        elif x < 0.30:
+            dbm = g.choice([-128, -101, -100, -99, -60])
+            wire = oc.packet(rlib.ROUTE_FLOOD, 0, bytes([(self.self_hash or 0) ^ 1, 0xA7]) + self.unique(18))
+            self.inject("weak" if dbm < -100 else "strong", wire, rssi=dbm)
         elif x < 0.45:
-            text = "LR %d" % self.seq if g.random() < 0.6 else "hello %d" % self.seq
-            pl = oc.group_payload(rlib.PUBLIC_PSK, oc.group_text("Lr", text, ts=1800000000 + self.seq))
+            text = "LR %d" % self.seq if g.random() < 0.6 else "hello %d" % self.seq if g.random() < 0.5 else "hello"
+            name = "Lr%d" % g.randrange(5 if g.random() < 0.7 else 4000)
+            pl = oc.group_payload(rlib.PUBLIC_PSK, oc.group_text(name, text, ts=1800000000 + self.seq))
             self.seq += 1
             self.inject("lr" if text.startswith("LR") else "txt", oc.packet(rlib.ROUTE_FLOOD, 5, pl))
         elif x < 0.70:
@@ -313,8 +365,7 @@ class LongRun:
             i = g.randrange(len(self.signer.keys))
         self.adv_ts += g.randint(1, 50)
         pl = self.signer.advert(i, self.adv_ts)
-        key = bytes(pl[k] for k in (8, 14, 20, 26))
-        self.inject("adv", oc.packet(rlib.ROUTE_FLOOD, 4, pl), key=key)
+        self.inject("adv", oc.packet(rlib.ROUTE_FLOOD, 4, pl), key=pl[:32])
 
     # ------------------------------------------------------------ checks
 
@@ -347,8 +398,9 @@ class LongRun:
 
     def check_counters(self, label):
         self.barrier()
+        up0 = self.up
         st = rlib.probe(self.con, self.fw, label)
-        self.pump()
+        self.barrier()
         m = self.model
         errs = []
         for i in THROTTLE:
@@ -356,13 +408,21 @@ class LongRun:
             if hits != m.thr[i]["hits"] or passes != m.thr[i]["pass"]:
                 errs.append("rule %d: firmware hits=%d pass=%s, model hits=%d pass=%d (%s)" %
                             (i, hits, passes, m.thr[i]["hits"], m.thr[i]["pass"], s))
-        hits, _, s = self.rule_counts(2)
-        if hits != m.content_hits:
-            errs.append("rule 2: firmware hits=%d, model %d" % (hits, m.content_hits))
+        for i, want in ((2, m.content_hits), (3, m.weak_hits)):
+            hits, _, s = self.rule_counts(i)
+            if hits != want:
+                errs.append("rule %d: firmware hits=%d, model %d" % (i, hits, want))
         if st["limiter"] != m.drops:
             errs.append("limiter: firmware %d, model %d" % (st["limiter"], m.drops))
-        if st["cache"] != len(m.cache):
-            errs.append("advert cache: firmware %d, model %d" % (st["cache"], len(m.cache)))
+        cached = {m.history.count(t) for t in [*range(up0, self.up, 60000), self.up]}   # while the probe ran
+        if st["cache"] not in cached:
+            errs.append("advert cache: firmware %d, model %s" % (st["cache"], sorted(cached)))
+        if self.scorer:
+            got, want = ((r or "").split("; warm")[0] for r in (self.cmd("filter spam").s,
+                                                               self.fn.cli(b"spam").decode("latin-1")))
+            self.counts["spam_scored"] = int(devlib.SPAM_RE.match(got).group(3))
+            if got != want:
+                errs.append("spam scorer: firmware %r, filter_native %r" % (got, want))
         if errs:
             raise Finding("%s at uptime %d ms: %s" % (label, self.up, "; ".join(errs)))
         return st
@@ -455,8 +515,13 @@ class LongRun:
             rep = c.cmd(r).s or ""
             if not rep.startswith("OK"):
                 raise CheckError("%r -> %r" % (r, rep))
-        c.cmd("filter ratelimit advert 1")
+        c.cmd("filter ratelimit advert %d" % self.a.hours)
         c.cmd("filter on")
+        self.scorer = c.cmd("filter spam shadow").s == "OK - spam shadow"
+        if self.scorer:
+            for line in (b"on", b"spam shadow"):
+                self.fn.cli(line)
+            self.fn.raw("flush")
 
     def run_boot(self, until_ms, label):
         """Traffic and checkpoints until the firmware's uptime reaches until_ms."""
@@ -516,6 +581,7 @@ class LongRun:
                 raise Finding("`reboot` did not end the process")
             self.boot()
             self.model.reset_boot()
+            self.fn.raw("reboot")
             after = devlib.filter_snapshot(self.con)
             if not rlib.same_state(before, after):
                 raise Finding("reboot %d: state differs: %s" % (n - 1, rlib.state_diff(before, after)))
@@ -571,7 +637,8 @@ def main():
     ap.add_argument("--check-hours", type=float, default=6)
     ap.add_argument("--traffic-mean-s", type=float, default=30)
     ap.add_argument("--origins", type=int, default=40, help="advertising nodes")
-    ap.add_argument("--cache", type=int, default=512, help="the build's advert cache size")
+    ap.add_argument("--hours", type=int, default=1, help="the advert window")
+    ap.add_argument("--bucket-bytes", type=int, default=512, help="the build's ZEPHCORE_FILTER_ADVERT_BUCKET_BYTES")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--san-dir")
     ap.add_argument("--cpu", type=int, help="pin the firmware to this host CPU: about 12 times faster (plain), "

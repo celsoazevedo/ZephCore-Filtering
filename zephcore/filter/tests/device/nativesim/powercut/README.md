@@ -7,8 +7,10 @@ after it.
 
 **The invariant**, checked after every cut: `<base>/jfilter` holds exactly the bytes last saved before the
 edits or exactly the bytes of the state after them (filter_native, built from the same filter code, computes
-both), the next boot shows that state in full (status, every rule, and every channel), the volume mounts, and
-identity and prefs are still there. Which of the two it was is recorded. Anything else is a violation.
+both), the next boot shows that state in full (status, every rule, every channel, the dead-pair and spam
+settings), the file holds what the boot shows (extension block, and rules with `src=` or `rssi=` disabled in
+their own records), the volume mounts, and identity and prefs are still there. Which of the two it was is
+recorded. Anything else is a violation.
 
 ## One command
 
@@ -29,8 +31,8 @@ changes every random choice. `SKIP_BUILD=1` reuses the builds. Results: `$OUT/re
 
 | Step | Build | What it cuts |
 |---|---|---|
-| save | rep | ordinary saves near capacity (32/32/512): random edit bursts, cut 2.9 to 3.3 s after the last edit (the save is due at 3 s) or at any moment from the first command to 4 s after the last |
-| small | rep-small | the same at 8/8/32 |
+| save | rep | ordinary saves near capacity (32 rules, 32 channels): random edit bursts, cut 2.9 to 3.3 s after the last edit (the save is due at 3 s) or at any moment from the first command to 4 s after the last |
+| small | rep-small | the same at 8 rules and 8 channels, without the spam scorer |
 | slow | rep-slow | the same with the flash simulator's timing on (an erase takes 40 ms, a write 0.3 ms), so a save lasts about 120 ms and timed cuts land inside it |
 | cycles | rep-cycles | the same with littlefs `block-cycles = 2`, so metadata pairs relocate every few dozen saves |
 | others | rep | filter edits mixed with `setperm` (the ACL write falls due with the filter save) and `set name` typed just before the save; the node name is checked as well |

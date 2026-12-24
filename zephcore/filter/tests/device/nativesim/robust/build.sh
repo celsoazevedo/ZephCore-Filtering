@@ -7,7 +7,7 @@
 # Variants (output in $OUT/<variant>/zephyr/zephcore_native_linux.exe):
 #   tools       lfsimg and filter_native (both capacities), by ../build.sh into $OUT
 #   asan        ../build.sh's rep-inject with ASan + UBSan (sanitize.conf), halting on the first report
-#   asan-small  asan at the small-RAM capacities (8 rules, 8 channels, 32 advert origins)
+#   asan-small  asan at the small-RAM capacities (8 rules, 8 channels, 64-byte advert buckets, no spam scorer)
 #   asan-log    asan + packet logging + printk on the console (../build.sh's rep-inject-log)
 #   fast        rep-inject run with a longer receive poll period (--lora-inject-poll-ms), for long runs
 #   fast-asan   fast with ASan + UBSan
@@ -24,7 +24,7 @@ REP=boards/common/repeater.conf
 SAN="$HERE/sanitize.conf"
 SANFLAGS="-DEXTRA_CPPFLAGS=-fno-sanitize-recover=undefined -fno-omit-frame-pointer"
 SMALL=(-DCONFIG_ZEPHCORE_FILTER_MAX_RULES=8 -DCONFIG_ZEPHCORE_FILTER_MAX_CHANNELS=8
-	-DCONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE=32)
+	-DCONFIG_ZEPHCORE_FILTER_ADVERT_BUCKET_BYTES=64 -DCONFIG_ZEPHCORE_FILTER_SPAM=n)
 mkdir -p "$OUT"
 cd "$WS" || exit 1
 
