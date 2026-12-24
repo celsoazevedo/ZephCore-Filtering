@@ -69,13 +69,15 @@ def log_us(line):
 class AdvertHistory:
     """The advert limiter as the reference's AdvertRateLimiter.cpp describes it: 8 buckets of a Bloom filter over
     the origin's public key, 8 bits each origin; a bucket takes the origins relayed in one seventh of the window
-    and is forgotten 8 slices after its start."""
+    and is forgotten 8 slices after its start. Ours (PARITY #19): a bucket below 512 bytes takes half as many
+    origins as it has bytes; the adverts of others are relayed and not remembered."""
 
     M64 = (1 << 64) - 1
 
     def __init__(self, hours, bucket_bytes):
         self.slice_min = -(-hours * 60 // 7)
         self.nbits = bucket_bytes * 8
+        self.max_origins = bucket_bytes // 2 if bucket_bytes < 512 else 0xFFFF
         self.buckets = {}                # slice number -> [bits, origins]
         self.relayed = {}                # origin -> slice it was last admitted in
 
@@ -100,14 +102,15 @@ class AdvertHistory:
         return [self.buckets[k] for k in range(s - 7, s + 1) if k in self.buckets]
 
     def admit(self, pub, t):
-        """None when the advert may be relayed, and its origin is recorded; else why not."""
+        """None when the advert may be relayed, and its origin is recorded if there is room; else why not."""
         s, m = t // 60000 // self.slice_min, self.mask(pub)
         if any(b[0] & m == m for b in self.live(t)):
             return "within the window" if s - self.relayed.get(pub, s - 8) < 8 else "false positive"
         b = self.buckets.setdefault(s, [0, 0])
-        b[0] |= m
-        b[1] += 1
-        self.relayed[pub] = s
+        if b[1] < self.max_origins:
+            b[0] |= m
+            b[1] += 1
+            self.relayed[pub] = s
         return None
 
     def count(self, t):

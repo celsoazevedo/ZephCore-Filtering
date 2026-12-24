@@ -112,6 +112,13 @@ step replies-cli-reset python3 check.py --native "$OUT/rep-inject/$EXE" --inject
 step shadow-selftest python3 shadow.py --native "$OUT/rep-inject-log/$EXE" --selftest --filter-native "$FN" \
 	--workdir "$RES/work-shadow" --capture "$RES/shadow-selftest.json" --log "$RES/shadow-selftest.log"
 step roles python3 "$HERE/roles.py" --out "$OUT" --log "$RES/roles.log"
+if [ -x "$OUT/up-inject/$EXE" ]; then
+	step dead-pairs python3 "$HERE/deadpairs.py" --new "$OUT/rep-inject/$EXE" --upstream "$OUT/up-inject/$EXE" \
+		--filter-native "$FN" --lfsimg "$OUT/lfsimg" --cpu 0 --workdir "$RES/work-deadpairs" \
+		--log "$RES/dead-pairs.log" --json "$RES/dead-pairs.json"
+else
+	skip dead-pairs "no build of up-inject (build.sh needs \$PRISTINE for it)"
+fi
 upgrade_step
 
 # check.py's serial-port path, against the native build behind a PTY symlink that follows reboots
