@@ -168,7 +168,7 @@ Decisions that shape the code:
 
   The scorer is also left out by default of builds with the MQTT uplink (`CONFIG_ZEPHCORE_REPEATER_UPLINK`), which have
   no RAM to spare on ESP32-S3; this fork publishes none. Leaving out upstream's `FwdFilter` gives back about 2 KB. The
-  tightest board is `lora_e5_mini` (64 KB): <CHECK: 764> bytes of heap are spare there after one 280-byte allocation,
+  tightest board is `lora_e5_mini` (64 KB): 764 bytes of heap are spare there after one 280-byte allocation,
   and it must not fall below 600.
 
 ## 4. Hook surface

@@ -133,6 +133,30 @@
 > cli on
 < ok OK - filter on
 
+# PARITY #9: a wrong channel hash in the file is loaded as it is by both. At the boot after a save the
+# reference has worked it out again; ours still has the file's.
+#! parity9 hash=1 len=9
+> cfg put 0701000100000077726f6e670000000000000000000000000102030405060708090a0b0c0d0e0f000000000000000000000000000000001041
+< ok
+> reboot
+< ok
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=wrong secret=000102030405060708090a0b0c0d0e0f00000000000000000000000000000000 slen=16 hash=41
+> cli ratelimit advert 3
+< ok OK - advert ratelimit 3h
+> flush
+< ok t=3000 save=1
+> reboot
+< ok
+> dump
+< ok enabled=1 rl=3 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=wrong secret=000102030405060708090a0b0c0d0e0f00000000000000000000000000000000 slen=16 hash=be
+! PARITY#9 ok enabled=1 rl=3 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=wrong secret=000102030405060708090a0b0c0d0e0f00000000000000000000000000000000 slen=16 hash=41
+> wipe
+< ok
+# A first boot again: switch the filter on (PARITY.md #13).
+> cli on
+< ok OK - filter on
+
 # PARITY #10: an snr endpoint that is not a finite number is refused here; the reference's
 # result is platform-dependent (on this host snr=nan becomes 0 dB).
 #! parity10 len=2
