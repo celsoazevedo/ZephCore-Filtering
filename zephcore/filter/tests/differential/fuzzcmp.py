@@ -62,6 +62,12 @@ Rules (each names its source):
                 sound block says (cfgcodec.ext_loaded); no rule may load enabled without its conditions.
   PARITY#18     A build without the spam scorer refuses every `filter spam` command. When the reference
                 accepted it the states differ until a resync.
+  PARITY#20     Ours offers the core no channel keys while nothing could use the content: the scorer is off and
+                no enabled rule can match a group packet. The rx then says content=- cand=0 dec=0 where the
+                reference offered keys and, if one fitted, let the content pass; every other field must agree.
+                Only while the latest dump and more show that state, with no command since that could have
+                changed it (a recording has no dumps: fuzz.states() gives them). selftest() pins what this
+                does not excuse.
 """
 
 import collections
@@ -85,6 +91,9 @@ P13_RX_OURS = "ok relay=1 hook=1 check=allow content=- cand=0 dec=0"
 # cli commands that never edit the filter.
 READ_ONLY_CLI = ("", "list", "chan list", "stats", "ratelimit", "deadpair", "deadpair status", "spam")
 NO_SCORER = "ok Err - no spam scorer in this build"
+# cli commands that can change the rules, and the rule type bits of the packets that carry channel content.
+RULE_CLI = ("add", "insert", "replace", "del", "clear", "move", "enable", "disable")
+GROUP_TYPES = 1 << 5 | 1 << 6
 
 
 class Mismatch(Exception):
@@ -510,6 +519,9 @@ class Comparator:
     def __init__(self, scorer=True):
         """scorer: the native driver has the spam scorer (capacity.py's fifth number)."""
         self.scorer = scorer
+        self.rules = []                        # those of the latest dump, None once they may have changed; a
+        self.scoring = False                   # driver starts with none. Whether the latest more shows the
+                                               # scorer on, likewise
         self.excused = collections.Counter()   # rule tag -> differences excused
         self.skipped = 0                       # commands not compared while the states differ
         self.skipped_by = collections.Counter()  # the same, by the rule whose difference made them differ
@@ -644,6 +656,9 @@ class Comparator:
         if verb == "more" and ref != ours:
             key, x, y = dump_diff(ref, ours)
             self.fail(i, cmd, ref, ours, "more differs at %s: %r vs %r" % (key, x, y), "more:" + key.split(".")[-1])
+        if verb == "rx" and ref != ours and self.keys_not_needed(ref, ours):
+            self.excuse(i, "PARITY#20")
+            return
         if verb == "rx" and ref != ours:
             a, b = rx_fields(ref), rx_fields(ours)
             diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
@@ -653,6 +668,20 @@ class Comparator:
             if verb == "cli":
                 sub = ":" + (cli_text(cmd).strip().split(" ") or [""])[0][:12]
             self.fail(i, cmd, ref, ours, "responses differ", verb + sub)
+
+    def keys_not_needed(self, ref, ours):
+        """PARITY#20: an rx that differs only because ours offered no keys, in a state where no rule and no
+        scorer could have used the content."""
+        if self.rules is None or (self.scorer and self.scoring is not False):
+            return False
+        for r in self.rules:
+            types = int(r["type"], 16)
+            if r["en"] == "1" and (types == 0 or types & GROUP_TYPES):
+                return False
+        a = rx_fields(ref)
+        return (a.get("cand", "-") not in ("-", "0") and
+                (a.get("content"), a.get("dec")) in (("allow", "1"), ("-", "0")) and
+                rx_fields(ours) == dict(a, content="-", cand="0", dec="0"))
 
     def as_reference(self, i, cmd, ref, ours):
         """Our file as the reference's `cfg get` would answer it (PARITY#16)."""
@@ -748,7 +777,7 @@ class Comparator:
             self.saved_since_edit = False
         if verb in ("loop", "flush") and self.t - self.last_edit_t >= 3000:
             self.saved_since_edit = True
-        self.watch_rules(verb, ours)
+        self.watch_rules(cmd, verb, ours)
         if cmd.startswith("cfg put") or cmd == "cfg rm":
             if ref == "ok" and ours == "ok":
                 self.files_differ = False
@@ -769,13 +798,30 @@ class Comparator:
             self.resync()
         self.p13_after(i, cmd, verb, ref, ours)
 
-    def watch_rules(self, verb, ours):
-        """Whether the rule list holds a rule the reference cannot load again (PARITY#6)."""
+    def learn_state(self, dump, more):
+        """Our rules, and whether the scorer is on (PARITY#20)."""
+        if dump is not None:
+            self.rules = parse_dump(dump)[1]
+        if more is not None:
+            self.scoring = not parse_more(more)[0]["spam"].startswith("0:")
+
+    def watch_rules(self, cmd, verb, ours):
+        """What the rules and the scorer are (PARITY#20), and whether the rule list holds a rule the reference
+        cannot load again (PARITY#6)."""
         if verb == "dump" and ours.startswith("ok"):
-            self.dump_inverted = any(rule_inverted(r) for r in parse_dump(ours)[1])
+            self.learn_state(ours, None)
+            self.dump_inverted = any(rule_inverted(r) for r in self.rules)
         if verb == "more" and ours.startswith("ok"):
+            self.learn_state(None, ours)
             self.more_inverted = any(rule_inverted(r) for r in parse_more(ours)[1].values())
+        if verb == "cli" and ours.startswith("ok"):
+            word = (errkinds.tokens(decoded("ok " + cli_text(cmd))) or [""])[0]
+            if word in RULE_CLI:
+                self.rules = None
+            if word == "spam":
+                self.scoring = None
         if verb in ("reboot", "wipe"):
+            self.rules = self.scoring = None
             self.dump_inverted = self.more_inverted = False
 
     def p13_after(self, i, cmd, verb, ref, ours):
@@ -816,7 +862,7 @@ class Comparator:
             self.div_files_equal = False
         if both_ok and (verb == "wipe" or (verb == "reboot" and self.div_files_equal)):
             self.resync()
-        self.watch_rules(verb, ours)
+        self.watch_rules(cmd, verb, ours)
         if verb == "cli":
             self.last_edit_t = self.t
             self.saved_since_edit = False
@@ -1037,3 +1083,53 @@ class Comparator:
         if verb == "more":
             self.diverge("PARITY#16")   # until the probe's wipe
         return True
+
+
+# ---------------------------------------------------------------- self-test of PARITY#20
+
+def selftest():
+    """Problems found: PARITY#20 must excuse a decryption nothing could have used, and nothing more."""
+    known, missing = "allow cand=1 dec=1", "- cand=0 dec=0"
+    rx = "ok relay=1 hook=1 check=allow content="
+    rule = "rule=0 en=%d act=drop type=%s route=0 hops=1:1:03"
+
+    def outcome(rules, ref=rx + known, ours=rx + missing, spam=0, scorer=True, late=None):
+        c = Comparator(scorer=scorer)
+        steps = [("dump", " ".join(["ok enabled=1 rules=%d chans=0" % len(rules)] + rules)),
+                 ("more", "ok dp=0 spam=%d:80" % spam)]
+        c.p13.check_shown = lambda *_: None   # no boot to predict here
+        for i, (cmd, resp) in enumerate(steps + ([late] if late else [])):
+            c.feed(i, cmd, resp, resp)
+        try:
+            c.feed(9, "rx hex=15001100", ref, ours)
+        except Mismatch as m:
+            return m.signature
+        return c.excusals.get(9)
+
+    excused, caught = "PARITY#20", "rx:cand,content,dec"
+    cases = [
+        ("no rules", excused, outcome([])),
+        ("a rule for adverts", excused, outcome([rule % (1, "0010")])),
+        ("a disabled rule for every type", excused, outcome([rule % (0, "0000")])),
+        ("no key fitted", excused, outcome([], ref=rx + "- cand=2 dec=0")),
+        ("the scorer on in a build without it", excused, outcome([], spam=2, scorer=False)),
+        ("a rule for every type", caught, outcome([rule % (1, "0000")])),
+        ("a rule for channel messages", caught, outcome([rule % (1, "0020")])),
+        ("a rule for channel data", caught, outcome([rule % (1, "0050")])),
+        ("the second rule", caught, outcome([rule % (1, "0010"), rule % (1, "0000")])),
+        ("shadow mode", caught, outcome([], spam=1)),
+        ("drop mode", caught, outcome([], spam=2)),
+        ("the reference dropped it", "rx:cand,check,content,dec,hook,relay",
+         outcome([], ref="ok relay=0 hook=- check=- content=drop cand=1 dec=1")),
+        ("a rule forwarded it there", "rx:cand,check,content,dec",
+         outcome([], ref="ok relay=1 hook=1 check=forward content=forward cand=1 dec=1")),
+        ("ours did not relay it", "rx:cand,content,dec,relay",
+         outcome([], ours="ok relay=0 hook=1 check=allow content=" + missing)),
+        ("ours says 0 keys, yet decrypted", "rx:cand", outcome([], ours=rx + "allow cand=0 dec=1")),
+        ("ours found keys, none fitted", "rx:content,dec", outcome([], ours=rx + "- cand=1 dec=0")),
+        ("rules changed since the dump", caught, outcome([], late=("cli add hops=1", "ok OK - rule 0 added"))),
+        ("the same by the old word", caught, outcome([], late=('jcli "add" hops=1', "ok OK - rule 0 added"))),
+        ("scorer changed since the more", caught, outcome([], late=("cli spam drop", "ok OK - spam drop"))),
+        ("booted since", caught, outcome([], late=("reboot", "ok"))),
+    ]
+    return ["comparator: %s: %s, expected %s" % (name, got, want) for name, want, got in cases if got != want]
