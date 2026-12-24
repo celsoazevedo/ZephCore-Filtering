@@ -530,6 +530,12 @@ class Gen:
                 self.emit(self.pick(["more", self.cli("spam")]))
             if g.random() < 0.01:
                 self.emit(self.cli("spam " + self.pick(["off", "shadow", "drop", "reset", "threshold 40"])))
+            if g.random() < 0.01:   # switched off and on again it starts to learn again (PARITY #27)
+                self.emit(self.cli("off"))
+                if g.random() < 0.5:
+                    self.step(g.choice([1000, 3600000, 6 * 3600000]))
+            if g.random() < 0.03:   # a second `on` changes nothing
+                self.emit("cli on")
         self.emit("more", "dump")
         if g.random() < 0.5:   # mode and threshold are kept, what was learned is not
             self.emit("flush", "reboot", "cli on", self.cli("spam"), "cfg get")

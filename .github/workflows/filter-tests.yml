@@ -57,6 +57,8 @@ jobs:
           python-version: '3.12'
       - name: Install host build tools
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build g++
+      - name: Self-tests of the comparison
+        run: python3 zephcore/filter/tests/differential/fuzz.py selfcheck
       - name: Default capacity
         run: python3 zephcore/filter/tests/differential/fuzz.py run --seconds 300
       - name: Small-RAM capacity

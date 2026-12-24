@@ -68,6 +68,8 @@ Rules (each names its source):
                 Only while the latest dump and more show that state, with no command since that could have
                 changed it (a recording has no dumps: fuzz.states() gives them). selftest() pins what this
                 does not excuse.
+  PARITY#27     An `on` that switches the filter on starts our scorer afresh. Nothing is excused: the executor sends
+                the reference `spam off` and `spam <mode>` right after such an `on` (fuzz.restarts()).
 """
 
 import collections
@@ -246,14 +248,15 @@ class Parity13:
 
     # ---- cli
 
-    def cli(self, t, text, ref, ours):
-        """Update after a cli command both sides answered alike."""
+    def cli(self, t, text, ref, ours, restarted=False):
+        """Update after a cli command both sides answered alike. restarted: PARITY#27's commands were further edits
+        in the reference."""
         if ref in ("ok OK - filter on", "ok OK - filter off") and ref == ours:
             on = ref.endswith(" on")
             changed = [s for s in self.SIDES if self.en[s] != on]
             if None in self.en.values():
                 self.unmodelled = True
-            elif len(changed) == 2:
+            elif len(changed) == 2 or restarted:
                 self.dl = {"ours": t + 3000, "ref": t + 3000}   # an edit on both sides
             elif len(changed) == 1:
                 if self.maybe_edit:
@@ -586,8 +589,10 @@ class Comparator:
 
     # ---------------------------------------------------------------- one command
 
-    def feed(self, i, cmd, ref, ours, aux=False):
-        """One command and both responses; aux marks a dump or more the executor inserted."""
+    def feed(self, i, cmd, ref, ours, aux=False, restarted=False):
+        """One command and both responses. aux marks a dump or more the executor inserted, restarted an `on` after
+        which it told the reference to start its scorer afresh (PARITY#27)."""
+        self.restarted = restarted
         verb = cmd.split(" ", 1)[0]
         if verb == "jcli":   # the same command by its old name (PARITY #14)
             verb = "cli"
@@ -829,7 +834,7 @@ class Comparator:
         m = self.p13
         m.learn(shown_enabled(verb, ref), shown_enabled(verb, ours))
         if verb == "cli" and ref.startswith("ok") and ours.startswith("ok"):
-            m.cli(self.t, cli_text(cmd), ref, ours)
+            m.cli(self.t, cli_text(cmd), ref, ours, self.restarted)
         elif verb in ("loop", "flush") and ref.startswith("ok") and ours.startswith("ok"):
             m.saved(self.t, ref.endswith("save=1"), ours.endswith("save=1"), self.excusals.get(i))
             if (not self.diverged and self.excusals.get(i) == "PARITY#4" and ref.endswith("save=1") and
