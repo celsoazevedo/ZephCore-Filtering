@@ -1,0 +1,344 @@
+# Kept by `fuzz.py keep 1173 --length 12` (the file is the record: a later generator may not reproduce it
+# from the seed). The dumps the fuzzer inserts are written out as commands.
+# A conversation with spam in it, through spam drop.
+#! capacity 32 32 512 128 1
+> cli on
+< ok OK - filter on
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> region AbC
+< ok
+> cli move 0 +1
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> cli 
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
+> rx hex=19056f30301010e66d75f7 snr=6 region=* air=2500 stock=1 rssi=-420
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> rx hex=19056f30301010e66d75f7 snr=-103 region=* air=4294967295 stock=1 rssi=-127
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> wipe
+< ok
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+! PARITY#13 ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
+> cli on
+< ok OK - filter on
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> cli chan add #test
+< ok OK - chan #test h=D9 (derived)
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=2 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=#test secret=9cd8fcf22a47333b591d96a2b848b73f00000000000000000000000000000000 slen=16 hash=d9
+> jcli spam drop
+< ok OK - spam drop
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:80 scored=0 flagged=0 dropped=0 warm=21600
+> cli spam threshold 35
+< ok OK - spam threshold 35
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=0 flagged=0 dropped=0 warm=21600
+> cli add type=txt prob=50
+< ok OK - rule 0 added
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=2 rule=0 en=1 act=drop type=0020 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=50 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=#test secret=9cd8fcf22a47333b591d96a2b848b73f00000000000000000000000000000000 slen=16 hash=d9
+> adv 76799
+< ok t=76799
+> rx hex=1502d579d9054e8a5b90ef878fefedd1f06c26c4208cdfafe9585a7caa4c40c5986aa0c5f50d0d4e471efde31e07b61f389348e38dea9859cf0457431795f0aae7a0a761300462 snr=0 region=* air=200 stock=1 rssi=-70
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 523301
+< ok t=600100
+> rx hex=1503344d9ad97d3141ec077798430860c46b4f8ebac8e05d0392221eefe2652c2de11bfc6f6a5bf5fd2677a444753dac225cfbde57af2f80f74ad28796c964b3315eb0564b0435eaedbc6d990e89f118649af82d2642ba5d41446be3a77c62b2bdb8f4628a782e698f69af067b7676dcc4a77ab44f00b186 snr=0 region=* air=0 stock=1 rssi=131068
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 121311
+< ok t=721411
+> rx hex=150134d96d7eceda7887c1b311a54d0595d54d1ab910d5dfebfff47eb0a4e3891bebd53542e8 snr=0 region=* air=200 stock=1 rssi=-271
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> time 1129608
+< ok t=1129608
+> rx hex=150418a22c50d92dc4cac64f1e19219d517a0821aebb71d492a5c6996c2aa91739a67c5b2f066004d4 snr=0 region=* air=0 stock=1 rssi=-328
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 219391
+< ok t=1348999
+> rx hex=150218acd92c6394a115d8734f89d3c78539362982b2e573f8a1822a24ddab6c4213d4b1524be80b5f51ccd53dec21d0f05feb983916956a6099ce31d5c2dcdc65a1a4db3c834b snr=0 region=* air=0 stock=1 rssi=-316
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 460101
+< ok t=1809100
+> rx hex=15031819f6d9758076f975f2edc15f91f3ff8cae38a078b539b7ea4c9010f0a04b8cbd17546f01cb snr=0 region=* air=200 stock=1 rssi=-96
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 409307
+< ok t=2218407
+> rx hex=150318eb24d9254d934f107d3abecfc1da0502331a505f389d435a9fb2ce1274745d93b07263bfc3e3717a2a36dcad630cdd887ec696932f snr=0 region=* air=0 stock=1 rssi=83
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 415106
+< ok t=2633513
+> rx hex=1503696588d90500a4d033976316d807d76be5f74df64463e24e57ac0fc034dd8e7c16e84d8cbb8a1c3615c6752727cce8c3bcb2134057ead694fa021580a003c55a912504bd3d958a6a4a67ab0b6fa0dd76df5933f94facb64d17782c9ad6a0549749d91c3ba6ee snr=0 region=* air=0 stock=1 rssi=-154
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=8 flagged=0 dropped=0 warm=18967
+> adv 3562
+< ok t=2637075
+> rx hex=1500d9e373b78eda84e9a0cc3696e0c78f9360d20e snr=0 region=* air=200 stock=1 rssi=-62
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=9 flagged=0 dropped=0 warm=18963
+> time 607436035
+< ok t=607436035
+> rx hex=150469d3af05d931cb873a7523230019caa8152bfecbc7fb1f473b46fc7d648b233403c87943dedd1934147be1fa03f28a601116970a26fe8b01301f0996dcd265d2d02376414ac5fbc3f8ca7ed4a957c09bc49eebcb3d40425f6c039f079a43540c45d6957fafbf2f snr=0 region=* air=200 stock=1 rssi=-319
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 490545
+< ok t=607926580
+> rx hex=15041a409183d9184c49683ccf155a7b4d9fa882b626a514936774e54eb6c5db792a2cbc30a387af85 snr=0 region=* air=200 stock=1 rssi=-273
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli spam
+< ok spam drop; threshold 35; scored 11; flagged 0; dropped 0; warmed up
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=11 flagged=0 dropped=0 warm=0
+> adv 463058
+< ok t=608389638
+> rx hex=150318a608d97b763c817d0b9a8fb467ffdbf621c6ac9da18a17bace8e7d6cab493bc1d00f769d25 snr=0 region=* air=200 stock=1 rssi=-403
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 1000
+< ok t=608390638
+> rx hex=150434d237e5d9989309cab09ddbae760dbc2379993db7ce3b40f119a9721133c0b44dfe5dde4de3098e78dd406652d9e2b30ad32436b5c059ddbac71b4cebe3734e0818bf6dd99ade snr=0 region=* air=0 stock=1 rssi=-394
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 1000
+< ok t=608391638
+> rx hex=150334c39cd95c31dc4dd32d4b49c3b0f873806bef1b05f07c4a04fe0cfd6c6b574085d33d709d8bcfe7fda0d68d034e402a4f97078ea4a299b7746dcf71fc0a76e0df251cb25b75 snr=0 region=* air=200 stock=1 rssi=-451
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 1000
+< ok t=608392638
+> rx hex=150134d9e275c691eece041f90433269dd430a801fa640f119a9721133c0b44dfe5dde4de3098e78dd406652d9e2b30ad32436b5c059ddbac71b4cebe3734e0818bf6dd99ade snr=0 region=* air=200 stock=1 rssi=8
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 1000
+< ok t=608393638
+> rx hex=150334591bd9639829e325ef0e13134cb6b1c23d598a2916f10237e02bf7f18cade5d99bf235c10351ed997c141d98afe9b126ef0c72dd7ac07d0a27b75dc108e90fbaf79b2df914 snr=0 region=* air=200 stock=1 rssi=-208
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 1000
+< ok t=608394638
+> rx hex=150234bfd9dafbe841060dc37d12a77cf6bb566bafc143f5155f8a2f6883d59836d74662b9605e036bb1b41c65abcbdcb2bfa7d05e7bf30b93f34ca772b34c9bd7294dce715e9322137b405c19207e2502e8da54a901475593b187004739a143eeac6303b8be22488264b20fa8b9763d115fa24f5c11940027b9be1e6bc5726abafc633e7d3f292201890224cfc6d671144d941c7ceb98 snr=0 region=* air=0 stock=1 rssi=-131074
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 1000
+< ok t=608395638
+> rx hex=150334c219d93d81f8f42042073f4a27228c5b171886832da9ae96c5e4feb7d2ed8c35a8430b61975c1240432c3fb07831e5310b360b3c6dd178d61974ea4fad36c0d4d6fef157a8 snr=0 region=* air=0 stock=1 rssi=-423
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 1000
+< ok t=608396638
+> rx hex=150134d9a69d1668788f95df7d7cf9bafb1f37605f25379fb39ceb464036af62f9e809ccfc3c0027b9be1e6bc5726abafc633e7d3f292201890224cfc6d671144d941c7ceb98 snr=0 region=* air=200 stock=1 rssi=-522
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> time 608397638
+< ok t=608397638
+> rx hex=15041800d0dad93a8918b4c051600ac8def99b3eea083867687efad6bb0f8c026284bafe6b66b5d57ca20d08ab0bb7929af98874cbb35d3566fc02530c80143f23476233f4beb2e211 snr=0 region=* air=200 stock=1 rssi=-368
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> time 608398638
+< ok t=608398638
+> rx hex=1501b1d915434d7b77e4c0ca6c4b96afd956cbdf7152379fb39ceb464036af62f9e809ccfc3c0027b9be1e6bc5726abafc633e7d3f292201890224cfc6d671144d941c7ceb98 snr=0 region=* air=200 stock=1 rssi=-115
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 1000
+< ok t=608399638
+> rx hex=160134d9f43476e8f51595cc71f4c800e65cbba6af8602080e5aebb6aef8fd166d818af566156f60f5be8e459191391e466d69fc3619ea2c24b8a3df262b2539284721057590 snr=0 region=* air=0 stock=1 rssi=-221
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+> cli spam
+< ok spam drop; threshold 35; scored 21; flagged 6; dropped 0; warmed up
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=21 flagged=6 dropped=0 warm=0
+> adv 1000
+< ok t=608400638
+> rx hex=150234bfd97ab128aff33b696649ab261eceb7023c7d7102080e5aebb6aef8fd166d818af566156f60f5be8e459191391e466d69fc3619ea2c24b8a3df262b2539284721057590 snr=0 region=* air=200 stock=1 rssi=-379
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli spam
+< ok spam drop; threshold 35; scored 22; flagged 7; dropped 0; warmed up
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=22 flagged=7 dropped=0 warm=0
+> adv 1000
+< ok t=608401638
+> rx hex=150334868ad9e4a6c9c499503e120e8663efa644317c8832a94545feb3a9fe2e63e0248d9fa240b0f51a031d5bc4e4d74cf3d8041f614417727d1595ceb9839b7deef52ae6f83362 snr=0 region=* air=200 stock=1 rssi=-283
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> time 608402638
+< ok t=608402638
+> rx hex=15023456d9f17cb0a30e106c1a2cf87ac7ddca81f24088dc6a21503e1270c22ce235406489a5f574870ebd5935fafad353cddd3182390cc2be3155fbb5292125c4b2dc0ab9fdf2 snr=0 region=* air=200 stock=1 rssi=-459
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 60000
+< ok t=608462638
+> rx hex=150138d91f9e83d3e9b274c9595d042c80b2cad87a95fe1c8765974ec1d81e58234b30b53adf snr=0 region=* air=200 stock=1 rssi=-184
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 60000
+< ok t=608522638
+> rx hex=150238bdd9ff56801a85ca6d7d5f6060ad38a26bd000302a9d501063ff5e997cf1f565d3da92ca snr=0 region=* air=0 stock=1 rssi=-253
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> time 608582638
+< ok t=608582638
+> rx hex=150338415fd9b6bb8e7ec3f73ef3e8b666e2cb5dbe961fe8fe1c8765974ec1d81e58234b30b53adf snr=0 region=* air=0 stock=1 rssi=-70
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 60000
+< ok t=608642638
+> rx hex=15043876f8cbd98591e42961c81b8d8616daf75cee4459b33d549700ae9a82b337df957764dcc58105 snr=0 region=* air=0 stock=1 rssi=-167
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 60000
+< ok t=608702638
+> rx hex=150338ddb6d90c815feafc427f2a5ef8fbacd29df24b45e69765a34dccca75d75df8d3fae3e14e25 snr=0 region=* air=0 stock=1 rssi=-453
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli spam
+< ok spam drop; threshold 35; scored 29; flagged 9; dropped 1; warmed up
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=29 flagged=9 dropped=1 warm=0
+> adv 60000
+< ok t=608762638
+> rx hex=1504383db2fbd940ce1f054e5910a99f9d31218796912a44401b33c6e387c1ddc813cf68ef793f8356 snr=0 region=* air=0 stock=1 rssi=-143
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli spam
+< ok spam drop; threshold 35; scored 30; flagged 10; dropped 1; warmed up
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=30 flagged=10 dropped=1 warm=0
+> adv 60000
+< ok t=608822638
+> rx hex=15043851d326d95c913989c2509a65ba7a04bbb8bc447e28209765a34dccca75d75df8d3fae3e14e25 snr=0 region=* air=0 stock=1 rssi=-300
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli spam
+< ok spam drop; threshold 35; scored 31; flagged 11; dropped 1; warmed up
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=31 flagged=11 dropped=1 warm=0
+> adv 60000
+< ok t=608882638
+> rx hex=150138d92068d6351ba2f0ff148cae1d94f0d4d7eccd7ecc8c7e9f7130669bf06da3b3f529f5 snr=0 region=* air=200 stock=1 rssi=-529
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=32 flagged=12 dropped=2 warm=0
+> adv 60000
+< ok t=608942638
+> rx hex=15033859f3d94c3ab73c2d401292d25f13321cc542c13fee38153e642fe0dcddc8c8e7dbaf3fe06febde8c2d6d61da0cc23dfdc1da4f26a2e7ac54ad20acfb95eec2654477bc2095 snr=0 region=* air=0 stock=1 rssi=-400
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli spam
+< ok spam drop; threshold 35; scored 33; flagged 13; dropped 3; warmed up
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=33 flagged=13 dropped=3 warm=0
+> time 609002638
+< ok t=609002638
+> rx hex=15033860d0d9b8a365b52067cefffd75bff70d6b6d00c74a62410fcb7488d89dc3d0eefa2276ca837df55dd4afceb2b9a87a8eb9f7b0e05d677d516794431fca37097a4a1dc22525 snr=0 region=* air=200 stock=1 rssi=-417
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 60000
+< ok t=609062638
+> rx hex=1504387a095bd9e94ca50319b3035e9a8f5914b5e7c4ca1d90 snr=0 region=* air=0 stock=1 rssi=-310
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 60000
+< ok t=609122638
+> rx hex=150238e1d9fb14b17265f717e8d6f7daab79655030c6f79aa899d7efdcecb5cacc7148ca2fc053 snr=0 region=* air=200 stock=1 rssi=-287
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 60000
+< ok t=609182638
+> rx hex=150338cb4cd9f477eeec55491a81baa2e8a4ccb82bd855934c10a6640005959166a5864e15422b84 snr=0 region=* air=0 stock=1 rssi=2
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli spam
+< ok spam drop; threshold 35; scored 37; flagged 17; dropped 6; warmed up
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=37 flagged=17 dropped=6 warm=0
+> adv 60000
+< ok t=609242638
+> rx hex=1504d596e110d9bb00a2c5e7fa988bf58f652d7b8fb5d6ef284c10a6640005959166a5864e15422b84 snr=0 region=* air=200 stock=1 rssi=-107
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> time 609244111
+< ok t=609244111
+> rx hex=15031a1391d9fff5922050909720b26c22e5c36e76be543e991d7d52b797a952a6004d35624f3924ed5f6f867490eaaddd520534069315b807605ae4ee009de2f2f99044f3aa0a7c snr=0 region=* air=200 stock=1 rssi=-337
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=39 flagged=18 dropped=7 warm=0
+> time 609245953
+< ok t=609245953
+> rx hex=15011ad928cb6808a9f7891fb6650cdb16c4e05a983d991d7d52b797a952a6004d35624f3924ed5f6f867490eaaddd520534069315b807605ae4ee009de2f2f99044f3aa0a7c snr=0 region=* air=0 stock=1 rssi=-475
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=40 flagged=19 dropped=8 warm=0
+> time 609247307
+< ok t=609247307
+> rx hex=15021a0ed9c4cf0d61556f9f2d1c634440e1bc749f3b50c83a3f5559c2fa334c103f95434746f3c89700545c205306259c8247691f8741bc6348700e456c79b82f4e01a7908ed914b203e4e8f0b9b945f55ec50fda81b5 snr=0 region=* air=200 stock=1 rssi=-264
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> time 609249294
+< ok t=609249294
+> rx hex=15021a24d9062722b3e9eae5833361c31c450d50bb1fdd991d7d52b797a952a6004d35624f3924ed5f6f867490eaaddd520534069315b807605ae4ee009de2f2f99044f3aa0a7c snr=0 region=* air=0 stock=1 rssi=-230
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 945
+< ok t=609250239
+> rx hex=15041af64a2cd95022036ffeae1f992715bedb6600a632e183c244cb81bed4943bf401f752c43e2ca974c6a562cd970966e9f4e732e13fdd5789bca7d74f634546b1391e739016f4de snr=0 region=* air=0 stock=1 rssi=-533
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 628
+< ok t=609250867
+> rx hex=15031ad386d9fa59a7a81b238fbfed39044c3bde883a88a1991d7d52b797a952a6004d35624f3924ed5f6f867490eaaddd520534069315b807605ae4ee009de2f2f99044f3aa0a7c snr=0 region=* air=0 stock=1 rssi=-156
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 809
+< ok t=609251676
+> rx hex=15011ad9178ab8c52c53e875bc9661bfc49a47201144991d7d52b797a952a6004d35624f3924ed5f6f867490eaaddd520534069315b807605ae4ee009de2f2f99044f3aa0a7c snr=0 region=* air=0 stock=1 rssi=-464
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=45 flagged=24 dropped=9 warm=0
+> time 609253177
+< ok t=609253177
+> rx hex=15011ad9e198a20f9b8138969567c132db318316e2a364123d8f322cc26b2a10489bce2145595d68cb47a41a23bb967aba83a82fc1b7d68d29f16dd6909091ad5acfd09dc1061de15eb5d082b3c264fd046484c61b55a20d08ab0bb7929af98874cbb35d3566fc02530c80143f23476233f4beb2e211 snr=0 region=* air=0 stock=1 rssi=-535
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 845
+< ok t=609254022
+> rx hex=15011ad9aa1c2662867477203b9ed3a6a8329b3aa81417009788ed36d322464cc12b0b0becfc860d14375bf660f8b26904dc9543a6631de15eb5d082b3c264fd046484c61b55a20d08ab0bb7929af98874cbb35d3566fc02530c80143f23476233f4beb2e211 snr=0 region=* air=0 stock=1 rssi=-332
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 1171
+< ok t=609255193
+> rx hex=15021a6ed9a72416f319c1ebf09ff96ba1d35548288342991d7d52b797a952a6004d35624f3924ed5f6f867490eaaddd520534069315b807605ae4ee009de2f2f99044f3aa0a7c snr=0 region=* air=0 stock=1 rssi=-446
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=48 flagged=25 dropped=9 warm=0
+> time 609256412
+< ok t=609256412
+> rx hex=15031a43ded96bdd29a7352dc8f57e7925ea12f335be5d13113eada1850fa80901541145daf9522cf10237e02bf7f18cade5d99bf235c10351ed997c141d98afe9b126ef0c72dd7ac07d0a27b75dc108e90fbaf79b2df914 snr=0 region=* air=200 stock=1 rssi=-387
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 12634
+< ok t=609269046
+> rx hex=150011198e8a0580bce330f2576d4e00d40495ea665e5225f6e9f27d7e0407b0ea005de39d9372a75accb16527f3c9691be452a42c02cd5832253712a4fc68a03c38f9ad98c0b800af2973b78a67ed76045e3bf27357b3c9273e40df9dc3ce1bed2fea681ab36ce496f868239df28b7b4151fbef75 snr=0 region=* air=0 stock=1 rssi=-274
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> time 609284459
+< ok t=609284459
+> rx hex=15001190d1969b533e65fe198b3a230f7a783b35c1d96e2f6164e44ed37bfed62669e740becdbbdb4e95bc9e4a572bb5fd1d6bff53333d65d5acd2e84e3654cdeccc93899895c7d53f0b09a954314123e6167a255e0cf5925f53cd9c47500b5bcdd28455e4dfece48f44745e4c654974f8c1edabc1 snr=0 region=* air=200 stock=1 rssi=-230
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 21805
+< ok t=609306264
+> rx hex=150011abfd24a776cecebf34bca9de6f85a357a9860f30e4287f9bd70dbf03b0afec70f3a2 snr=0 region=* air=0 stock=1 rssi=-379
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> time 609332542
+< ok t=609332542
+> rx hex=15001129081041b875bb2789ac50ee94d75a6ffd45 snr=0 region=* air=0 stock=1 rssi=-439
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 39620
+< ok t=609372162
+> rx hex=150011ae69b0a896955258a2222eb0c5e572d369c3b9a5b17aff744932fb1f042fa0b4e637467f9b1482025671a554fc6258de03675d4343231e604fa1fc24ede3e0608094073df1ea58934ba3b7a69bba95695c8074078c5454b352d0e18867741abe05f2586e196ad66ece4075e71dd171cbbbd8 snr=0 region=* air=200 stock=1 rssi=-192
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 38701
+< ok t=609410863
+> rx hex=150011a0dabb735be8b01fb8ad69ee9c194b62d36e312927d4dda1332c12ba06f6108811a8c41cba6b025fa9f4d2fed6e6231faafbd51051cb18f54ffc0246c9cd0b50296d7ec77aabde096fdac974e86e1171d7a10f1a8291799853cc5b5186ec83de5807bc5ddaaf3f9dcba1571301863608270a snr=0 region=* air=200 stock=1 rssi=-320
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 14230
+< ok t=609425093
+> rx hex=1500113df21bda7bb86d7b5fda5f77012bee9f77f6b9fd48d8996e347635d1d204585cf3d7 snr=0 region=* air=0 stock=1 rssi=-188
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 26604
+< ok t=609451697
+> rx hex=150011f380db7ea0d8e98fd300323e69416046b1a61f4e4fe83fc8ea7fa7c96f4d0d94ee33029db64f7d5fc622cac1e24db1027ec6236f1e6ea590de2072803e1c69477d3b snr=0 region=* air=0 stock=1 rssi=-532
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> time 609484110
+< ok t=609484110
+> rx hex=1500110ad005030a04b17d0d2b8b9837aa86b86954b5aa18cb3d8f6d0c426cd8e2ed1264c4 snr=0 region=* air=0 stock=1 rssi=-405
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli spam
+< ok spam drop; threshold 35; scored 58; flagged 30; dropped 12; warmed up
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=58 flagged=30 dropped=12 warm=0
+> adv 28430
+< ok t=609512540
+> rx hex=15001106c317fff1af6e96f6610e09ddd30cdc702f658115c07d4a7346baac4c5dbdc7ded6 snr=0 region=* air=200 stock=1 rssi=-77
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=59 flagged=31 dropped=12 warm=0
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:35 scored=59 flagged=31 dropped=12 warm=0
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=3800 eval=5600 rules=1 chans=2 rule=0 en=1 act=drop type=0020 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=50 thr=0 hits=30 air=2600 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=#test secret=9cd8fcf22a47333b591d96a2b848b73f00000000000000000000000000000000 slen=16 hash=d9

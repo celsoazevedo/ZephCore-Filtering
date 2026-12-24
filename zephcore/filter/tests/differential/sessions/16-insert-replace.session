@@ -1,0 +1,230 @@
+# insert and replace.
+#! capacity 32 32 512 128 1
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
+# insert puts a rule at an index and moves the later ones, which keep their counters.
+> cli add hops=3
+< ok OK - rule 0 added
+> cli add hops=7
+< ok OK - rule 1 added
+> rx hex=19071020304050607000000000000000000000 snr=0 region=* air=100 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=0 dec=0
+> cli insert 1 hops=5
+< ok OK - rule 1 inserted
+> cli insert 3 hops=9
+< ok OK - rule 3 inserted
+> cli insert 0 hops=7 action=forward
+< ok OK - rule 0 inserted
+> cli list
+< ok 0: forward hops=[7,7]\n1: drop hops=[3,3]\n2: drop hops=[5,5]\n3: drop hops=[7,7]\n4: drop hops=[9,9]
+> cli stats
+< ok lim:0 abort:0 air:0s:100%; hits: 0:0 1:0 2:0 3:1 4:0
+> rx hex=19071020304050607000000000000000000000 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=forward content=- cand=0 dec=0
+> cli stats
+< ok lim:0 abort:0 air:0s:50%; hits: 0:1 1:0 2:0 3:1 4:0
+
+# The index is 0 to the number of rules; a refused insert changes nothing, not even the channels.
+> cli insert
+< ok Err - value
+! PARITY#15 ok Err - rule index required
+> cli insert x hops=1
+< ok Err - value
+! PARITY#15 ok Err - rule index required
+> cli insert -1 hops=1
+< ok Err - value
+! PARITY#15 ok Err - rule index required
+> cli insert 0x1 hops=1
+< ok Err - value
+! PARITY#15 ok Err - insert index must be 0..5
+> cli insert 1.5 hops=1
+< ok Err - value
+! PARITY#15 ok Err - insert index must be 0..5
+> cli insert 6 hops=1
+< ok Err - range
+! PARITY#15 ok Err - insert index must be 0..5
+> cli insert 99999999999 hops=1
+< ok Err - range
+! PARITY#15 ok Err - insert index must be 0..5
+> cli insert 0 hops=1 junk
+< ok Err - value
+! PARITY#15 ok Err - expected key=value, got 'junk'
+> cli insert 0 chan=#new type=wat
+< ok Err - not found
+! PARITY#15 ok Err - unknown type 'wat'
+> cli chan list
+< ok 0:Public:11
+> cli list
+< ok 0: forward hops=[7,7]\n1: drop hops=[3,3]\n2: drop hops=[5,5]\n3: drop hops=[7,7]\n4: drop hops=[9,9]
+> cli insert 5
+< ok OK - rule 5 inserted
+> cli list
+< ok 0: forward hops=[7,7]\n1: drop hops=[3,3]\n2: drop hops=[5,5]\n3: drop hops=[7,7]\n4: drop hops=[9,9]\n5: drop
+
+# replace puts a new rule in the place of one: enabled, with no counters, nothing kept from the old one.
+> cli disable 5
+< ok OK - rule 5 disabled
+> cli replace 5 type=advert
+< ok OK - rule 5 replaced
+> cli replace 0 chan=#new sender=^Bob$ throttle=30
+< ok OK - rule 0 replaced
+> cli get 0
+< ok drop chan=#new sender=^Bob$ throttle=30 hits=0 pass=0 air=0s
+> cli get 5
+< ok drop type=advert hits=0 air=0s
+> cli stats
+< ok lim:0 abort:0 air:0s:50%; hits: 0:0 1:0 2:0 3:1 4:0 5:0
+> cli chan list
+< ok 0:Public:11 1:#new:B1
+> rx hex=150133b1f93a8dc0e048999622be03ccec712168da19 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> rx hex=150133b117e51b3363bf35342f1bad54072d4007c7e4e4c890f163be2f1eb6c60cc0ab522055 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli get 0
+< ok drop chan=#new sender=^Bob$ throttle=30 hits=1 pass=1 air=0s
+> cli replace 0 chan=#new sender=^Bob$ throttle=30
+< ok OK - rule 0 replaced
+> rx hex=150133b19a98fe0712db29f254068fc4193efd96b77bc57082911d26c6c09ed1706f46490da5 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli replace
+< ok Err - value
+! PARITY#15 ok Err - rule index required
+> cli replace x hops=1
+< ok Err - value
+! PARITY#15 ok Err - rule index required
+> cli replace -1 hops=1
+< ok Err - value
+! PARITY#15 ok Err - rule index required
+> cli replace 6 hops=1
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
+> cli replace 1.0 hops=1
+< ok Err - value
+! PARITY#15 ok Err - no such rule
+> cli replace 1 hops=1 junk
+< ok Err - value
+! PARITY#15 ok Err - expected key=value, got 'junk'
+> cli replace 1 chan=#other type=wat
+< ok Err - not found
+! PARITY#15 ok Err - unknown type 'wat'
+> cli chan list
+< ok 0:Public:11 1:#new:B1
+> cli list
+< ok 0: drop chan=#new sender=^Bob$ throttle=30\n1: drop hops=[3,3]\n2: drop hops=[5,5]\n3: drop hops=[7,7]\n4: drop hops=[9,9]\n5: drop type=advert
+
+# In a full list insert is refused and replace is not.
+> cli clear
+< ok OK - rules cleared (chans kept)
+> cli add hops=0
+< ok OK - rule 0 added
+> cli add hops=1
+< ok OK - rule 1 added
+> cli add hops=2
+< ok OK - rule 2 added
+> cli add hops=3
+< ok OK - rule 3 added
+> cli add hops=4
+< ok OK - rule 4 added
+> cli add hops=5
+< ok OK - rule 5 added
+> cli add hops=6
+< ok OK - rule 6 added
+> cli add hops=7
+< ok OK - rule 7 added
+> cli add hops=8
+< ok OK - rule 8 added
+> cli add hops=9
+< ok OK - rule 9 added
+> cli add hops=10
+< ok OK - rule 10 added
+> cli add hops=11
+< ok OK - rule 11 added
+> cli add hops=12
+< ok OK - rule 12 added
+> cli add hops=13
+< ok OK - rule 13 added
+> cli add hops=14
+< ok OK - rule 14 added
+> cli add hops=15
+< ok OK - rule 15 added
+> cli add hops=16
+< ok OK - rule 16 added
+> cli add hops=17
+< ok OK - rule 17 added
+> cli add hops=18
+< ok OK - rule 18 added
+> cli add hops=19
+< ok OK - rule 19 added
+> cli add hops=20
+< ok OK - rule 20 added
+> cli add hops=21
+< ok OK - rule 21 added
+> cli add hops=22
+< ok OK - rule 22 added
+> cli add hops=23
+< ok OK - rule 23 added
+> cli add hops=24
+< ok OK - rule 24 added
+> cli add hops=25
+< ok OK - rule 25 added
+> cli add hops=26
+< ok OK - rule 26 added
+> cli add hops=27
+< ok OK - rule 27 added
+> cli add hops=28
+< ok OK - rule 28 added
+> cli add hops=29
+< ok OK - rule 29 added
+> cli add hops=30
+< ok OK - rule 30 added
+> cli add hops=31
+< ok OK - rule 31 added
+> cli insert 0 hops=1
+< ok Err - full
+! PARITY#15 ok Err - rule list full
+> cli insert 32 hops=1
+< ok Err - full
+! PARITY#15 ok Err - rule list full
+> cli replace 31 hops=61
+< ok OK - rule 31 replaced
+> cli get 31
+< ok drop hops=[61,61] hits=0 air=0s
+> cli replace 32 hops=1
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
+> cli 
+< ok on; rules 32/32; chans 2/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
+
+# Kept over a restart.
+> cli clear
+< ok OK - rules cleared (chans kept)
+> cli add hops=1
+< ok OK - rule 0 added
+> cli insert 0 hops=2
+< ok OK - rule 0 inserted
+> cli insert 2 hops=3
+< ok OK - rule 2 inserted
+> cli replace 1 hops=4
+< ok OK - rule 1 replaced
+> flush
+< ok t=3000 save=1
+> cfg get
+< ok hex=070103020000000101000002000200030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000683d01010000040004000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000d8f010100000300030003000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000069825075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011236e6577000000000000000000000000d65983f7582ee69db119b175e4482c1e0000000000000000000000000000000010b1
+> reboot
+< ok
+> cli list
+< ok 0: drop hops=[2,2]\n1: drop hops=[4,4]\n2: drop hops=[3,3]
+
+# The old command word does the same.
+> jcli insert 1 hops=6
+< ok OK - rule 1 inserted
+> jcli replace 0 hops=7
+< ok OK - rule 0 replaced
+> jcli insert 9 hops=1
+< ok Err - range
+! PARITY#15 ok Err - insert index must be 0..4
+> jcli list
+< ok 0: drop hops=[7,7]\n1: drop hops=[6,6]\n2: drop hops=[4,4]\n3: drop hops=[3,3]
+> cli list
+< ok 0: drop hops=[7,7]\n1: drop hops=[6,6]\n2: drop hops=[4,4]\n3: drop hops=[3,3]

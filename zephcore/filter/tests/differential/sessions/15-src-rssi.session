@@ -1,0 +1,212 @@
+# The src= and rssi= conditions: what they match, what they refuse, and that they are kept over a restart.
+#! capacity 32 32 512 128 1
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
+# src=: the source hash byte of a request, response, message or path packet.
+> cli add src=a7,11
+< ok OK - rule 0 added
+> cli get 0
+< ok drop src=A7,11 hits=0 air=0s
+> rx hex=01013301a70000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> rx hex=05013301110000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> rx hex=09013301a70000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> rx hex=21013301110000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# another source
+> rx hex=09013301220000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# a login and group data have no source byte: the second byte is not one
+> rx hex=1d013301a700000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=19013301a70000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# Up to 4 entries; a repeated src= replaces the list; it needs a type that has a source.
+> cli add src=01,02,03,04 type=msg,req
+< ok OK - rule 0 added
+> cli add src=01,02 src=03
+< ok OK - rule 1 added
+> cli get 0
+< ok drop type=req,msg src=01,02,03,04 hits=0 air=0s
+> cli get 1
+< ok drop src=03 hits=0 air=0s
+> cli add src=01,02,03,04,05
+< ok Err - range
+! PARITY#15 ok Err - src takes at most 4 entries
+> cli add src=1
+< ok Err - value
+! PARITY#15 ok Err - src entries must be 2 hex chars
+> cli add src=
+< ok Err - value
+! PARITY#15 ok Err - src entries must be 2 hex chars
+> cli add src=zz
+< ok Err - value
+! PARITY#15 ok Err - src entries must be 2 hex chars
+> cli add src=01,
+< ok Err - value
+! PARITY#15 ok Err - src entries must be 2 hex chars
+> cli add src=01 type=advert
+< ok Err - value
+! PARITY#15 ok Err - src= only matches req/response/msg/path traffic
+> cli add src=01 type=advert,req
+< ok OK - rule 2 added
+> cli add src=01 type=txt
+< ok Err - value
+! PARITY#15 ok Err - src= only matches req/response/msg/path traffic
+> cli add src=01 chan=Public
+< ok Err - value
+! PARITY#15 ok Err - src= only matches req/response/msg/path traffic
+> cli add src=01 sender=a
+< ok Err - value
+! PARITY#15 ok Err - src= only matches req/response/msg/path traffic
+> cli add src=01 chanhash=11
+< ok Err - value
+! PARITY#15 ok Err - src= only matches req/response/msg/path traffic
+> cli list
+< ok 0: drop type=req,msg src=01,02,03,04\n1: drop src=03\n2: drop type=advert,req src=01
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# rssi=: whole dBm of the packet's own reading, given here in quarters of a dBm.
+> cli add rssi=-50
+< ok OK - rule 0 added
+> cli get 0
+< ok drop rssi=[-50,-50] hits=0 air=0s
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-200
+< ok relay=0 hook=0 check=drop content=- cand=0 dec=0
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-196
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-204
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+# rounded to the nearest, a half away from zero: -50.25, -49.75, -50.5, -49.5
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-201
+< ok relay=0 hook=0 check=drop content=- cand=0 dec=0
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-199
+< ok relay=0 hook=0 check=drop content=- cand=0 dec=0
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-202
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-198
+< ok relay=0 hook=0 check=drop content=- cand=0 dec=0
+> cli clear
+< ok OK - rules cleared (chans kept)
+> cli add rssi=[*,-70]
+< ok OK - rule 0 added
+> cli add rssi=(-60,-40)
+< ok OK - rule 1 added
+> cli add rssi=(0,*]
+< ok OK - rule 2 added
+> cli list
+< ok 0: drop rssi=[*,-70]\n1: drop rssi=(-60,-40)\n2: drop rssi=(0,*]
+# -70, -69, -60, -59, -41, -40, 0, 1 dBm, and a reading far below any radio's
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-280
+< ok relay=0 hook=0 check=drop content=- cand=0 dec=0
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-276
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-240
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-236
+< ok relay=0 hook=0 check=drop content=- cand=0 dec=0
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-164
+< ok relay=0 hook=0 check=drop content=- cand=0 dec=0
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-160
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=0
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=4
+< ok relay=0 hook=0 check=drop content=- cand=0 dec=0
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-160000
+< ok relay=0 hook=0 check=drop content=- cand=0 dec=0
+# the same bytes again, heard at another strength
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-320
+< ok relay=0 hook=0 check=drop content=- cand=0 dec=0
+> rx hex=19013300000000000000000000 snr=0 region=* air=0 stock=1 rssi=-260
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> cli clear
+< ok OK - rules cleared (chans kept)
+> cli add rssi=abc
+< ok Err - value
+! PARITY#15 ok Err - bad rssi interval
+> cli add rssi=
+< ok Err - value
+! PARITY#15 ok Err - bad rssi interval
+> cli add rssi=[-40,-70]
+< ok OK - rule 0 added
+> cli add rssi=[-70
+< ok Err - value
+! PARITY#15 ok Err - bad rssi interval
+> cli add rssi=-32769
+< ok Err - value
+! PARITY#15 ok Err - bad rssi interval
+> cli add rssi=32767
+< ok OK - rule 1 added
+> cli add rssi=-70.5
+< ok Err - value
+! PARITY#15 ok Err - bad rssi interval
+> cli add rssi=[*,*]
+< ok OK - rule 2 added
+> cli list
+< ok 0: drop rssi=[-40,-70]\n1: drop rssi=[32767,32767]\n2: drop
+> cli clear
+< ok OK - rules cleared (chans kept)
+
+# With a content condition: decided when the message has been decrypted, on the same reading.
+> cli add text=hello rssi=[*,-70]
+< ok OK - rule 0 added
+> rx hex=15013311458966ec853a729a732b58af51a15e3fcd214ebb0cb378b879c3246dcdf56fb832d1 snr=0 region=* air=0 stock=1 rssi=-300
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> rx hex=15013311fd541695e7f286cb9d16a3d0c1c343a33b534ebb0cb378b879c3246dcdf56fb832d1 snr=0 region=* air=0 stock=1 rssi=-240
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> rx hex=150133114a99641368e58d828c2aa497306cc49e8a4a18cc92cc69b5b84e54b04698eeaa8382 snr=0 region=* air=0 stock=1 rssi=-300
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+
+# Saved: the reference in its own store, ours in the version 7 file, where such a rule is disabled, and in the block
+# after it, which says that it is enabled (PARITY.md #16). Both have the same rules after a restart.
+> cli add src=A7,11 rssi=(-80,0)
+< ok OK - rule 1 added
+> cli add hops=3
+< ok OK - rule 2 added
+> cli disable 1
+< ok OK - rule 1 disabled
+> cli list
+< ok 0: drop rssi=[*,-70] text=hello\n1: disabled drop src=A7,11 rssi=(-80,0)\n2: drop hops=[3,3]
+> flush
+< ok t=3000 save=1
+> cfg get
+< ok hex=07010301000000010100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000068656c6c6f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c830001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fb33010100000300030003000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000069825075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011 more=0 src= rssi=0:-70:07 more=1 src=a711 rssi=-80:0:10
+! PARITY#16 ok hex=07010301000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000068656c6c6f0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000089fd0001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fb33010100000300030003000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000069825075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd720000000000000000000000000000000010114a46581a011a000309000102050000baff07030d01000102a7110205b0ff00001097ce
+> reboot
+< ok
+> cli list
+< ok 0: drop rssi=[*,-70] text=hello\n1: disabled drop src=A7,11 rssi=(-80,0)\n2: drop hops=[3,3]
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=3 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text=hello region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=0 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=0000 route=0 hops=3:3:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600 rule=0 src= rssi=0:-70:07 rule=1 src=a711 rssi=-80:0:10
+# the enabled rule still works, the disabled one does not
+> rx hex=150133111dfc31da559ab9b52042cb0e35304471823b4ebb0cb378b879c3246dcdf56fb832d1 snr=0 region=* air=0 stock=1 rssi=-300
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> rx hex=01013301a70000000000000000 snr=0 region=* air=0 stock=1 rssi=-160
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli enable 1
+< ok OK - rule 1 enabled
+> rx hex=01013301a70000000000000000 snr=0 region=* air=0 stock=1 rssi=-160
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# without those rules our file is a plain version 7 file again
+> cli del 1
+< ok OK - rule 1 deleted
+> cli del 0
+< ok OK - rule 0 deleted
+> flush
+< ok t=3000 save=1
+> cfg get
+< ok hex=07010101000000010100000300030003000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000069825075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+> reboot
+< ok
+> cli list
+< ok 0: drop hops=[3,3]

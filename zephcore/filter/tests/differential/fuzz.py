@@ -478,7 +478,7 @@ def capacity_executables(args, caps, cache, need_oracle=True):
 
 def cmd_record(args):
     """Re-record each file's `<` lines from the oracle built at the file's capacity. The native driver runs
-    too: a difference the comparator excuses gets a `!` line if it has none, any other is reported."""
+    too, and each `!` line becomes what the comparator excuses there; any other difference is reported."""
     bad = 0
     cache = {}
     for path in session_files(args):
@@ -496,18 +496,16 @@ def cmd_record(args):
         notes = []
         for j, (e, (r, u)) in enumerate(zip(cmds, resp)):
             e.ref = r if r is not None else "(no response)"
-            if e.expect is not None:
-                if u != e.expect[1]:
-                    notes.append("command %d: ours answers %r, the ! line says %r" % (j, u, e.expect[1]))
-                elif sessions.matches(e.text, r or "", u or ""):
-                    notes.append("command %d: ! line no longer needed (ours equals the oracle)" % j)
-            elif not sessions.matches(e.text, r or "", u or ""):
+            was, e.expect = e.expect, None
+            if not sessions.matches(e.text, r or "", u or ""):
                 if j in o.cmp.excusals:
                     e.expect = (o.cmp.excusals[j], u)
-                    notes.append("command %d: added '! %s' (excused by the comparator)" % (j, e.expect[0]))
                 else:
+                    e.expect = was
                     notes.append("command %d: UNEXPLAINED difference: oracle %r, ours %r" % (j, r, u))
                     bad += 1
+            if e.expect != was:
+                notes.append("command %d: ! line was %s, is %s" % (j, was, e.expect))
         if o.mismatch is not None:
             notes.append(o.mismatch.why if o.mismatch.signature == "crash" else
                          "UNEXPLAINED: the comparator stopped at command %d: %s" % (o.mismatch.index, o.mismatch.why))

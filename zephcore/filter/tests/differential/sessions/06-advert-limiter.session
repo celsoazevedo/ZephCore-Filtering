@@ -1,6 +1,7 @@
 # The per-origin advert limiter (FILTER.md: Cutting advert noise).
-# The window starts when an advert is admitted for relay, is minute-granular, and an advert
-# refused by the stock checks (stock=0) does not spend its origin's budget.
+# The window starts when an advert is admitted for relay and is counted in slices of a seventh of it, so an
+# origin is held for the window and up to one slice more. An advert refused by the stock checks (stock=0) does
+# not spend its origin's budget.
 #! capacity 32 32 512 128 1
 # The filter starts off here and on in the reference (PARITY.md #13): switch it on.
 > cli on
@@ -27,11 +28,12 @@
 # same origin 4 s later: dropped (lim 1)
 > rx hex=11031020300000000000000000de0000000000ad0000000000be0000000000ef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=0 hook=0 check=drop content=- cand=- dec=-
-# another origin: relayed
+# another origin, whose key differs in one byte: relayed
 > rx hex=110210200000000000000000de0000000000ad0000000000be0000000000f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 
-# Minute-granular edge: relayed at minute 0 (t=1000); the window is 60 minutes of uptime minutes.
+# The edge: relayed at minute 0 (t=1000), in the first of the slices of 9 minutes a 1 h window has; forgotten
+# when the eighth slice ends, at minute 72.
 > time 3540999
 < ok t=3540999
 # minute 59: dropped
@@ -39,12 +41,12 @@
 < ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > time 3600000
 < ok t=3600000
-# minute 60: relayed again, window restarts
+# minute 60: still dropped
 > rx hex=110210200000000000000000de0000000000ad0000000000be0000000000ef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > time 3600500
 < ok t=3600500
-# dropped
+# half a second later: dropped
 > rx hex=110210200000000000000000de0000000000ad0000000000be0000000000ef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=0 hook=0 check=drop content=- cand=- dec=-
 
@@ -91,13 +93,28 @@
 > rx hex=100000000002102000000000000000005a00000000005b00000000005c00000000005d00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=0 hook=0 check=drop content=- cand=- dec=-
 
-# Status shows cache 0/N while the window is 0; ratelimit shows the real count.
+# The end of the eighth slice for the first origin.
+> time 4319999
+< ok t=4319999
+# its last millisecond: dropped
+> rx hex=110210200000000000000000de0000000000ad0000000000be0000000000ef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> time 4320000
+< ok t=4320000
+# minute 72: relayed again, the window restarts
+> rx hex=110210200000000000000000de0000000000ad0000000000be0000000000ef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# dropped
+> rx hex=110210200000000000000000de0000000000ad0000000000be0000000000ef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+
+# A change of the window forgets every origin; both commands then show cache 0.
 > cli 
-< ok on; rules 1/32; chans 1/32; ratelimit advert 1h; cache 4; limiter 7; aborted 0
+< ok on; rules 1/32; chans 1/32; ratelimit advert 1h; cache 3; limiter 9; aborted 0
 > cli ratelimit advert 0
 < ok OK - advert ratelimit 0h
 > cli 
-< ok on; rules 1/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 7; aborted 0
+< ok on; rules 1/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 9; aborted 0
 > cli ratelimit
 < ok ratelimit advert 0h; cache 0
 # window 0: never dropped
@@ -105,13 +122,20 @@
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli ratelimit advert 48
 < ok OK - advert ratelimit 48h
-# cache kept across window changes: dropped
+# forgotten with the old window: relayed
 > rx hex=110210200000000000000000de0000000000ad0000000000be0000000000ef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli ratelimit clear
 < ok OK - advert cache cleared
 > cli ratelimit
 < ok ratelimit advert 48h; cache 0
+# setting the same window again forgets nothing: dropped
+> cli ratelimit advert 48
+< ok OK - advert ratelimit 48h
+> rx hex=110210200000000000000000de0000000000ad0000000000be0000000000ef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli ratelimit clear
+< ok OK - advert cache cleared
 # cache cleared: relayed
 > rx hex=110210200000000000000000de0000000000ad0000000000be0000000000ef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
@@ -147,4 +171,4 @@
 > rx hex=11011077777777777777777777777777777777777777777777777777777777777777770000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=0 hook=- check=- content=- cand=- dec=-
 > dump
-< ok enabled=1 rl=5 lim=7 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0010 route=0 hops=5:5:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=1 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+< ok enabled=1 rl=5 lim=9 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0010 route=0 hops=5:5:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=1 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11

@@ -2,7 +2,7 @@
 """Recorded session files: protocol commands, each followed by the oracle's response.
 
     # text          a comment, kept as written
-    #! capacity R C O  the rules, channels and advert origins the reference was built with; required
+    #! capacity R C B P S  the capacity.py numbers the drivers were built with; required
     #! name k=v     a comparator directive (fuzzcmp.py), not sent to a driver
     > command       a protocol command line
     < response      what the oracle (the reference at the pinned commit) answered

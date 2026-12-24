@@ -1,0 +1,622 @@
+# The clock of the dead-pair back-off: a pair unheard for seven days is forgotten when the hour ends, counted from the
+# moment the table was switched on or the node started, not from the first request.
+#! capacity 32 32 512 128 1
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
+# An idle node. The hours count from the switch, at minute 0; the last request is at minute 210.
+> cli deadpair on
+< ok OK - deadpair on
+> adv 1800000
+< ok t=1800000
+> rx hex=01013380b100000001 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=3000000
+> rx hex=01013380b100000002 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=4200000
+> rx hex=01013380b100000003 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=5400000
+> rx hex=01013380b100000004 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=6600000
+> rx hex=01013380b100000005 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=7800000
+> rx hex=01013380b100000006 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=9000000
+> rx hex=01013380b100000007 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=10200000
+> rx hex=01013380b100000008 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=11400000
+> rx hex=01013380b100000009 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=12600000
+> rx hex=01013380b10000000a snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=13800000
+> cli deadpair
+< ok on; pairs 1/128; dead 1; refused req 2 anon 0; probes 0; timed out 0
+# Seven days and 20 minutes after it, with nothing heard: the hour that forgets the pair is not over yet, so the
+# first request is a probe and the next ones are refused.
+> adv 604800000
+< ok t=618600000
+> rx hex=01013380b10000000b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=618660000
+> rx hex=01013380b10000000c snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=618720000
+> rx hex=01013380b10000000d snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=618780000
+> rx hex=01013380b10000000e snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=618840000
+> cli deadpair
+< ok on; pairs 1/128; dead 1; refused req 5 anon 0; probes 1; timed out 0
+# The same, 40 minutes after the seven days: forgotten, all relayed.
+> wipe
+< ok
+> cli on
+< ok OK - filter on
+> cli deadpair on
+< ok OK - deadpair on
+> adv 1800000
+< ok t=1800000
+> rx hex=01013380b10000000f snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=3000000
+> rx hex=01013380b100000010 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=4200000
+> rx hex=01013380b100000011 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=5400000
+> rx hex=01013380b100000012 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=6600000
+> rx hex=01013380b100000013 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=7800000
+> rx hex=01013380b100000014 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=9000000
+> rx hex=01013380b100000015 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=10200000
+> rx hex=01013380b100000016 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=11400000
+> rx hex=01013380b100000017 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=12600000
+> rx hex=01013380b100000018 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=13800000
+> adv 606000000
+< ok t=619800000
+> rx hex=01013380b100000019 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=619860000
+> rx hex=01013380b10000001a snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=619920000
+> rx hex=01013380b10000001b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=619980000
+> rx hex=01013380b10000001c snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=620040000
+> cli deadpair
+< ok on; pairs 1/128; dead 0; refused req 2 anon 0; probes 0; timed out 1
+
+# A busy node: another pair is heard every day, and answered. The first request comes 50 minutes after the switch,
+# but the hours count from the switch.
+> wipe
+< ok
+> cli on
+< ok OK - filter on
+> cli deadpair on
+< ok OK - deadpair on
+> adv 3000000
+< ok t=3000000
+> rx hex=01013380b10000001d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=4200000
+> rx hex=01013380b10000001e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=5400000
+> rx hex=01013380b10000001f snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=6600000
+> rx hex=01013380b100000020 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=7800000
+> rx hex=01013380b100000021 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=9000000
+> rx hex=01013380b100000022 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=10200000
+> rx hex=01013380b100000023 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=11400000
+> rx hex=01013380b100000024 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=12600000
+> rx hex=01013380b100000025 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=13800000
+> rx hex=01013380b100000026 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=15000000
+> cli deadpair
+< ok on; pairs 1/128; dead 1; refused req 2 anon 0; probes 0; timed out 0
+# Seven days and 5 minutes after the last request: the pair is still known, one probe, then refused.
+> adv 86400000
+< ok t=101400000
+> rx hex=010133554400000027 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=050133445500000028 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=187800000
+> rx hex=010133554400000029 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=05013344550000002a snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=274200000
+> rx hex=01013355440000002b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=05013344550000002c snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=360600000
+> rx hex=01013355440000002d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=05013344550000002e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=447000000
+> rx hex=01013355440000002f snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=050133445500000030 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=533400000
+> rx hex=010133554400000031 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=050133445500000032 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 85500000
+< ok t=618900000
+> rx hex=01013380b100000033 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=618960000
+> rx hex=01013380b100000034 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=619020000
+> rx hex=01013380b100000035 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=619080000
+> rx hex=01013380b100000036 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=619140000
+> cli deadpair
+< ok on; pairs 2/128; dead 1; refused req 5 anon 0; probes 1; timed out 0
+
+# The other way round: the last request comes 55 minutes past the hour, so the pair is forgotten 5 minutes after the
+# seven days, however late the first request was. Seven days and 10 minutes after it, all are relayed.
+> wipe
+< ok
+> cli on
+< ok OK - filter on
+> cli deadpair on
+< ok OK - deadpair on
+> adv 3000000
+< ok t=3000000
+> rx hex=01013380b100000037 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=4200000
+> rx hex=01013380b100000038 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=5400000
+> rx hex=01013380b100000039 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=6600000
+> rx hex=01013380b10000003a snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=7800000
+> rx hex=01013380b10000003b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=9000000
+> rx hex=01013380b10000003c snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=10200000
+> rx hex=01013380b10000003d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=11400000
+> rx hex=01013380b10000003e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=12600000
+> rx hex=01013380b10000003f snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 1500000
+< ok t=14100000
+> rx hex=01013380b100000040 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 1500000
+< ok t=15600000
+> adv 86400000
+< ok t=102000000
+> rx hex=010133554400000041 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=050133445500000042 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=188400000
+> rx hex=010133554400000043 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=050133445500000044 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=274800000
+> rx hex=010133554400000045 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=050133445500000046 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=361200000
+> rx hex=010133554400000047 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=050133445500000048 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=447600000
+> rx hex=010133554400000049 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=05013344550000004a snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=534000000
+> rx hex=01013355440000004b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=05013344550000004c snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 85500000
+< ok t=619500000
+> rx hex=01013380b10000004d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=619560000
+> rx hex=01013380b10000004e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=619620000
+> rx hex=01013380b10000004f snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=619680000
+> rx hex=01013380b100000050 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=619740000
+> cli deadpair
+< ok on; pairs 2/128; dead 0; refused req 2 anon 0; probes 0; timed out 1
+
+# Kept over a restart, the hours count from the boot.
+> wipe
+< ok
+> cli on
+< ok OK - filter on
+> cli deadpair on
+< ok OK - deadpair on
+> flush
+< ok t=3000 save=1
+> reboot
+< ok
+> adv 3000000
+< ok t=3000000
+> rx hex=01013380b100000051 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=4200000
+> rx hex=01013380b100000052 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=5400000
+> rx hex=01013380b100000053 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=6600000
+> rx hex=01013380b100000054 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=7800000
+> rx hex=01013380b100000055 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=9000000
+> rx hex=01013380b100000056 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=10200000
+> rx hex=01013380b100000057 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=11400000
+> rx hex=01013380b100000058 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=12600000
+> rx hex=01013380b100000059 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=13800000
+> rx hex=01013380b10000005a snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=15000000
+> adv 86400000
+< ok t=101400000
+> rx hex=01013355440000005b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=05013344550000005c snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=187800000
+> rx hex=01013355440000005d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=05013344550000005e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=274200000
+> rx hex=01013355440000005f snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=050133445500000060 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=360600000
+> rx hex=010133554400000061 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=050133445500000062 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=447000000
+> rx hex=010133554400000063 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=050133445500000064 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 86400000
+< ok t=533400000
+> rx hex=010133554400000065 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=050133445500000066 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 85500000
+< ok t=618900000
+> rx hex=01013380b100000067 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=618960000
+> rx hex=01013380b100000068 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=619020000
+> rx hex=01013380b100000069 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=619080000
+> rx hex=01013380b10000006a snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=619140000
+> cli deadpair
+< ok on; pairs 2/128; dead 1; refused req 5 anon 0; probes 1; timed out 0
+
+# Switched off for seven days and 20 minutes: forgotten at once when it is switched on again. For one hour less, the
+# pair is still known.
+> wipe
+< ok
+> cli on
+< ok OK - filter on
+> cli deadpair on
+< ok OK - deadpair on
+> adv 1800000
+< ok t=1800000
+> rx hex=01013380b10000006b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=3000000
+> rx hex=01013380b10000006c snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=4200000
+> rx hex=01013380b10000006d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=5400000
+> rx hex=01013380b10000006e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=6600000
+> rx hex=01013380b10000006f snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=7800000
+> rx hex=01013380b100000070 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=9000000
+> rx hex=01013380b100000071 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=10200000
+> rx hex=01013380b100000072 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=11400000
+> rx hex=01013380b100000073 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=12600000
+> rx hex=01013380b100000074 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=13800000
+> cli deadpair off
+< ok OK - deadpair off
+> adv 604800000
+< ok t=618600000
+> cli deadpair
+< ok off; pairs 1/128; dead 1; refused req 2 anon 0; probes 0; timed out 0
+> cli deadpair on
+< ok OK - deadpair on
+> rx hex=01013380b100000075 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=618660000
+> rx hex=01013380b100000076 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=618720000
+> rx hex=01013380b100000077 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=618780000
+> rx hex=01013380b100000078 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=618840000
+> cli deadpair
+< ok on; pairs 1/128; dead 0; refused req 2 anon 0; probes 0; timed out 1
+> wipe
+< ok
+> cli on
+< ok OK - filter on
+> cli deadpair on
+< ok OK - deadpair on
+> adv 1800000
+< ok t=1800000
+> rx hex=01013380b100000079 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=3000000
+> rx hex=01013380b10000007a snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=4200000
+> rx hex=01013380b10000007b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=5400000
+> rx hex=01013380b10000007c snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=6600000
+> rx hex=01013380b10000007d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=7800000
+> rx hex=01013380b10000007e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=9000000
+> rx hex=01013380b10000007f snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=10200000
+> rx hex=01013380b100000080 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=11400000
+> rx hex=01013380b100000081 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=12600000
+> rx hex=01013380b100000082 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 1200000
+< ok t=13800000
+> cli deadpair off
+< ok OK - deadpair off
+> adv 601200000
+< ok t=615000000
+> cli deadpair
+< ok off; pairs 1/128; dead 1; refused req 2 anon 0; probes 0; timed out 0
+> cli deadpair on
+< ok OK - deadpair on
+> rx hex=01013380b100000083 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=615060000
+> rx hex=01013380b100000084 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=615120000
+> rx hex=01013380b100000085 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=615180000
+> rx hex=01013380b100000086 snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 60000
+< ok t=615240000
+> cli deadpair
+< ok on; pairs 1/128; dead 1; refused req 5 anon 0; probes 1; timed out 0

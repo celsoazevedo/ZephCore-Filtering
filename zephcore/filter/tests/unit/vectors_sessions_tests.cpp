@@ -206,7 +206,8 @@ const char *const CURATED[] = {
 	"01-status-and-usage", "02-add-conditions", "03-matching-packets", "04-content-rules",
 	"05-shadow-mode-airtime", "06-advert-limiter", "07-throttle-prob", "08-channels",
 	"09-list-pagination", "10-persistence", "11-damaged-files", "12-deliberate-differences",
-	"13-core-path", "14-default-off",
+	"13-core-path", "14-default-off", "15-src-rssi", "16-insert-replace",
+	"17-dead-pairs", "18-dead-pair-clock", "19-spam",
 };
 
 }
@@ -281,6 +282,31 @@ TEST(vectors_default_off, "FILT-VECTORS-018", "Recorded session: the filter off 
 	replay(CURATED[13]);
 }
 
+TEST(vectors_src_rssi, "FILT-VECTORS-019", "Recorded session: src= and rssi=, on each packet's own reading, and kept over a restart")
+{
+	replay(CURATED[14]);
+}
+
+TEST(vectors_insert_replace, "FILT-VECTORS-020", "Recorded session: insert and replace, their bounds, and the counters of the rules around them")
+{
+	replay(CURATED[15]);
+}
+
+TEST(vectors_dead_pairs, "FILT-VECTORS-021", "Recorded session: dead pairs are refused, probed once an hour, and revived by an answer")
+{
+	replay(CURATED[16]);
+}
+
+TEST(vectors_dead_pair_clock, "FILT-VECTORS-022", "Recorded session: a dead pair is forgotten on the hour after seven days, idle or busy, and over a restart")
+{
+	replay(CURATED[17]);
+}
+
+TEST(vectors_spam, "FILT-VECTORS-023", "Recorded session: what reaches the spam scorer, and what its verdict does")
+{
+	replay(CURATED[18]);
+}
+
 TEST(vectors_found_sessions, "FILT-VECTORS-014", "Every fuzz-found session in sessions/found/ replays")
 {
 	const std::vector<std::string> files = sessionFiles(sessionsDir() + "/found");
@@ -328,9 +354,9 @@ TEST(vectors_replayer_rejects, "FILT-VECTORS-016", "The replayer fails on a wron
 	}
 }
 
-TEST(vectors_small_capacity, "FILT-VECTORS-017", "Every session recorded at 8/8/32 in sessions/cap-8x8x32/ replays in a build of that capacity")
+TEST(vectors_small_capacity, "FILT-VECTORS-017", "Every session recorded at the small capacity in sessions/cap-small/ replays in a build of that capacity")
 {
-	const std::vector<std::string> files = sessionFiles(sessionsDir() + "/cap-8x8x32");
+	const std::vector<std::string> files = sessionFiles(sessionsDir() + "/cap-small");
 	CHECK(!files.empty());
 	for (const std::string &f : files) replayFile(f, SMALL_CAPACITY);
 }

@@ -8,7 +8,7 @@
 #! parity13 len=3 air=120
 > cli
 < ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
-! PARITY#13 ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 # Public, Alice: hello
 > rx hex=15001147019d386f021e8c2157002b6ac3b761c08ca10f37a224f5064d772354633c4c1f22 snr=0 region=* air=120 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
@@ -75,13 +75,13 @@
 # off with an advert window set: an origin already cached is not limited, and nothing is cached.
 > cli ratelimit advert 1
 < ok OK - advert ratelimit 1h
-# advert, origin 01020304: relayed and cached
+# an advert: relayed and cached
 > rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=300 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli off
 < ok OK - filter off
 # the same origin within the window, off: relayed, the cache unchanged
-> rx hex=1102102001010101010101010101010101010201010101010301010101010401010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101 snr=0 region=* air=300 stock=1
+> rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101 snr=0 region=* air=300 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli ratelimit
 < ok ratelimit advert 1h; cache 1
@@ -90,10 +90,10 @@
 > cli on
 < ok OK - filter on
 # on again: the same origin within the window is dropped
-> rx hex=1102102002020202020202020102020202020202020202020302020202020402020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202 snr=0 region=* air=300 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202 snr=0 region=* air=300 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > cli
-< ok on; rules 1/32; chans 1/32; ratelimit advert 1h; cache 2; limiter 0; aborted 0
+< ok on; rules 1/32; chans 1/32; ratelimit advert 1h; cache 1; limiter 1; aborted 0
 > cli ratelimit advert 0
 < ok OK - advert ratelimit 0h
 
@@ -102,7 +102,7 @@
 < ok
 > cli
 < ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
-! PARITY#13 ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > cli list
 < ok no rules
 
@@ -113,7 +113,7 @@
 < ok
 > cli
 < ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
-! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > cli on
 < ok OK - filter on
 > flush
@@ -147,7 +147,7 @@
 < ok
 > cli
 < ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
-! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > cli off
 < ok OK - filter off
 > flush
