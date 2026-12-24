@@ -11,9 +11,12 @@
 #include <helpers/RegionMap.h>
 
 #include "CliUtil.h"
+#include "DeadPairFilter.h"
+#include "ForkConfig.h"
 #include "KeyedChannel.h"
 #include "PacketFilter.h"
 #include "PersistUtil.h"
+#include "SpamScorer.h"
 
 #include <cinttypes>
 #include <cstdio>
@@ -26,10 +29,19 @@
 #error "ORACLE_PIN must name the pinned reference commit"
 #endif
 
-/* The reference's config file (FILTER_CFG_FILE in PacketFilter.cpp). */
+/* The reference's version 7 file (FILTER_CFG_FILE in PacketFilter.cpp), which it imports at boot, and its
+ * fork store (FORK_CFG_FILE), which it saves to. */
 #define CFG_PATH "/filter_cfg"
-#define CFG_TMP CFG_PATH PERSIST_TMP_SUFFIX
-#define CFG_BAK CFG_PATH PERSIST_BAK_SUFFIX
+
+/* A version 7 file: FILTER_RULE_V7_BYTES and the header, both private to PacketFilter.cpp. */
+#define V7_HEADER 7
+#define V7_RULE 190
+#define V7_RULE_PAYLOAD 188
+
+/* rssi= of an rx without the field, in quarter-dBm. */
+#define RSSI_DEFAULT 0
+/* Beyond the int16 dBm range on both sides, so the clamp can be reached. */
+#define RSSI_LIMIT 400000
 
 /* Reply buffer of the repeater's serial console (main.cpp). */
 #define REPLY_BUF 160
@@ -263,17 +275,25 @@ public:
 	const RegionEntry *region = NULL;
 	uint32_t air = 0;
 	bool stock = true;
+	float rssi = 0;
 
 	/* -1 = not reached */
 	int hook, check, content, cand, dec;
 
-	/* MyMesh::onRecvPacket: one receive, bracketed by verdict clears. */
+	/* MyMesh::logRx, then MyMesh::onRecvPacket: one receive, bracketed by verdict clears. */
 	mesh::DispatcherAction receive(mesh::Packet *pkt)
 	{
 		hook = check = content = cand = dec = -1;
+		if (filter->needsRssi()) {
+			filter->noteRxRssi(pkt, rssi);
+		}
+		if (filter->deadPairActive()) {
+			filter->noteDeadPairReply(pkt, millis());
+		}
 		filter->clearContentVerdict();
 		mesh::DispatcherAction action = mesh::Mesh::onRecvPacket(pkt);
 		filter->clearContentVerdict();
+		filter->clearRxRssi(pkt);
 		return action;
 	}
 
@@ -292,6 +312,10 @@ protected:
 			return false;
 		}
 		if (packet->isRouteFlood() && region == NULL) {
+			return false;
+		}
+		if (filter->deadPairActive() &&
+		    filter->checkDeadPairRequest(packet, millis(), self_id.pub_key[0], filter_air_ms)) {
 			return false;
 		}
 		filter->onForwardAllowed(packet, millis());
@@ -330,8 +354,35 @@ static TransportKeyStore g_keys;
 static RegionMap g_regions(g_keys);
 static uint64_t g_now;
 
-/* Fold every clock step into the reference's 64-bit uptime, 2^31 ms at a time. */
-static void clockTo(uint64_t t)
+/* What the last save stored, in the terms of `cfg get`: the reference's version 7 bytes, and the settings
+ * those bytes have no room for. */
+static std::string g_saved_v7;
+static std::string g_saved_more;
+
+#define HOUR_MS 3600000ull
+#define DAY_MS (24 * HOUR_MS)
+#define PAIR_TIMEOUT_MS (DEADPAIR_TIMEOUT_MIN * 60000ull)
+
+/* The dead-pair table's own clock: running, its latest tick, and its hourly phase (DeadPairFilter::advance). */
+static bool g_pairs_ticked;
+static uint64_t g_pairs_last, g_pairs_phase;
+
+/* One pass of FilterRules::loop()'s dead-pair part. */
+static void tickPairs()
+{
+	if (!g_filter->deadPairActive()) {
+		return;
+	}
+	if (!g_pairs_ticked || g_now - g_pairs_last >= PAIR_TIMEOUT_MS) {
+		g_pairs_phase = g_now % HOUR_MS;
+	}
+	g_pairs_ticked = true;
+	g_pairs_last = g_now;
+	g_filter->deadPairs().loop(g_filter->uptimeMillis(millis()));
+}
+
+/* Fold a clock step into the reference's 64-bit uptime, at most 2^31 ms at a time. */
+static void foldTo(uint64_t t)
 {
 	while (g_now < t) {
 		uint64_t step = t - g_now;
@@ -344,14 +395,165 @@ static void clockTo(uint64_t t)
 	}
 }
 
-/* A power cycle: uptime restarts at 0, the filesystem stays. */
+/*
+ * Move the clock to t as the repeater's main loop would see it pass: the dead-pair table ages every hour, on
+ * the phase it started with. Day-long steps give the same result while it holds pairs; once it is empty, one
+ * jump that lands on the phase does.
+ */
+static void clockTo(uint64_t t)
+{
+	while (g_filter->deadPairActive() && g_filter->deadPairs().numUsed() > 0 && t - g_now > DAY_MS) {
+		foldTo(g_now + DAY_MS);
+		tickPairs();
+	}
+	if (g_filter->deadPairActive() && t - g_now > DAY_MS) {
+		foldTo(t - (t - g_pairs_phase) % HOUR_MS);
+		tickPairs();
+	}
+	foldTo(t);
+	tickPairs();
+}
+
+/* ---- the fork store: ForkConfig's container (ForkConfig.h) holding the filter's message alone */
+
+static bool writeContainer(File &f, void *)
+{
+	ForkSinkWriter size;
+	if (!g_filter->forkWrite(size) || size.count() > 0xFFFF) {
+		return false;
+	}
+	ForkFileWriter head(f);
+	ForkFileWriter body(f);
+	uint8_t crc[2];
+	if (!head.emitRaw((const uint8_t *)"FRK1", 4) ||
+	    !head.header(FORK_FIELD_FILTER, (uint16_t)size.count()) || !g_filter->forkWrite(body)) {
+		return false;
+	}
+	putU16le(crc, body.crc());
+	return f.write(crc, 2) == 2;
+}
+
+static bool readContainer(File &f, FilterRules &into, bool apply)
+{
+	ForkReader in(f);
+	uint8_t head[8], crc[2];
+	if (!in.readRaw(head, sizeof(head)) || memcmp(head, "FRK1", 4) != 0 ||
+	    getU16le(head + 4) != FORK_FIELD_FILTER) {
+		return false;
+	}
+	in.crcBegin();
+	const uint32_t end = in.position() + getU16le(head + 6);
+	const bool ok = into.forkRead(in, end, apply) && in.skipTo(end);
+	in.crcEnd();
+	return ok && in.readRaw(crc, 2) && getU16le(crc) == in.crc();
+}
+
+static bool usableContainer(File &f, void *)
+{
+	static FilterRules scratch;
+	return readContainer(f, scratch, false);
+}
+
+/* A power cycle: uptime restarts at 0, the filesystem stays. ForkConfig::begin(): the fork store when it is
+ * usable, else the version 7 file. */
 static void powerCycle()
 {
 	delete g_filter;
 	g_now = 0;
 	g_mock_millis = 0;
+	g_pairs_ticked = false;
 	g_filter = new FilterRules();
-	g_filter->begin(&g_fs);
+	char path[64];
+	const PersistLoadSource src =
+		chooseConfigToLoad(&g_fs, FORK_CFG_FILE, usableContainer, NULL, path, sizeof(path));
+	if (src == PERSIST_LOAD_NONE) {
+		g_filter->begin(&g_fs);
+	} else {
+		File f = fsOpenRead(&g_fs, path);
+		readContainer(f, *g_filter, true);
+		g_filter->forkClearDirty();
+		if (src == PERSIST_LOAD_RECOVERED) {
+			g_filter->markDirty();
+		}
+	}
+	tickPairs();
+}
+
+/* validRule()'s test of one interval: both ends exclusive, and lo above hi. */
+static bool inverted(const Interval &iv)
+{
+	return !(iv.flags & (FILTER_IV_LO_ANY | FILTER_IV_LO_INC)) &&
+	       !(iv.flags & (FILTER_IV_HI_ANY | FILTER_IV_HI_INC)) && (int16_t)iv.lo > (int16_t)iv.hi;
+}
+
+/* The reference's version 7 bytes for the live state. Its save() refuses a rule with an inverted interval,
+ * so such an interval is written open-ended and its flags are put back afterwards. */
+static std::string v7Image()
+{
+	static const size_t flag_at[3] = { 8, 14, 20 };   /* of hops, len and snr in a rule record */
+	struct Fix {
+		uint8_t *live;
+		uint8_t flags;
+		int rule;
+		size_t at;
+	};
+	std::vector<Fix> fixes;
+	for (int i = 0; i < g_filter->getNumRules(); i++) {
+		FilterRule *r = g_filter->getRule(i);
+		Interval *ivs[3] = { &r->hops, &r->len, &r->snr };
+		for (int k = 0; k < 3; k++) {
+			if (inverted(*ivs[k])) {
+				fixes.push_back({ &ivs[k]->flags, ivs[k]->flags, i, flag_at[k] });
+				ivs[k]->flags |= FILTER_IV_LO_ANY | FILTER_IV_HI_ANY;
+			}
+		}
+	}
+	NativeFS fs;
+	g_filter->save(&fs);
+	std::vector<uint8_t> bytes = fs.files[CFG_PATH];
+	for (const Fix &x : fixes) {
+		*x.live = x.flags;
+		const size_t rec = V7_HEADER + (size_t)x.rule * V7_RULE;
+		bytes[rec + x.at] = x.flags;
+		putU16le(&bytes[rec + V7_RULE_PAYLOAD], crc16_ccitt(&bytes[rec], V7_RULE_PAYLOAD));
+	}
+	return toHex(bytes.data(), bytes.size());
+}
+
+static std::string ivText(const Interval &iv, bool sign)
+{
+	char b[40];
+	if (sign) {
+		snprintf(b, sizeof(b), "%d:%d:%02x", (int16_t)iv.lo, (int16_t)iv.hi, iv.flags);
+	} else {
+		snprintf(b, sizeof(b), "%u:%u:%02x", iv.lo, iv.hi, iv.flags);
+	}
+	return b;
+}
+
+/* ` src=<hex> rssi=<interval>` of a rule. */
+static std::string moreOfRule(const FilterRule &r)
+{
+	return " src=" + toHex(r.src, r.src_count) + " rssi=" + ivText(r.rssi, true);
+}
+
+/* The settings a version 7 file cannot hold, "" when all of them are the defaults. */
+static std::string savedMore()
+{
+	std::string out;
+	if (g_filter->isDeadPairEnabled() || g_filter->getSpamMode() != SpamScorer::defaultMode() ||
+	    g_filter->getSpamThreshold() != SpamScorer::defaultThreshold()) {
+		out = " dp=" + std::to_string(g_filter->isDeadPairEnabled() ? 1 : 0) +
+		      " spam=" + std::to_string(g_filter->getSpamMode()) + ":" +
+		      std::to_string(g_filter->getSpamThreshold());
+	}
+	for (int i = 0; i < g_filter->getNumRules(); i++) {
+		const FilterRule &r = *g_filter->getRule(i);
+		if (r.src_count != 0 || r.rssi.flags != 0) {
+			out += " more=" + std::to_string(i) + moreOfRule(r);
+		}
+	}
+	return out;
 }
 
 /* Config version byte the reference writes, read off a scratch save. */
@@ -515,6 +717,7 @@ static std::string cmdCli(const std::string &rest)
 	if (n >= REPLY_BUF) {
 		fprintf(stderr, "oracle: reply of %zu bytes overruns the %d-byte buffer\n", n, REPLY_BUF);
 	}
+	tickPairs();
 	return "ok " + esc((const uint8_t *)reply, n, false);
 }
 
@@ -547,14 +750,14 @@ static std::string cmdSelf(const Args &a)
 
 static std::string cmdRx(const Args &a)
 {
-	std::string hex, snr, reg, air, stock;
-	std::string *slot[5] = { &hex, &snr, &reg, &air, &stock };
-	static const char *const keys[5] = { "hex", "snr", "region", "air", "stock" };
-	bool seen[5] = { false };
+	std::string hex, snr, reg, air, stock, rssi;
+	std::string *slot[6] = { &hex, &snr, &reg, &air, &stock, &rssi };
+	static const char *const keys[6] = { "hex", "snr", "region", "air", "stock", "rssi" };
+	bool seen[6] = { false };
 	for (size_t i = 1; i < a.size(); i++) {
 		size_t eq = a[i].find('=');
 		int k = -1;
-		for (int j = 0; j < 5 && eq != std::string::npos; j++) {
+		for (int j = 0; j < 6 && eq != std::string::npos; j++) {
 			if (a[i].compare(0, eq, keys[j]) == 0 && eq == strlen(keys[j])) {
 				k = j;
 			}
@@ -565,19 +768,22 @@ static std::string cmdRx(const Args &a)
 		seen[k] = true;
 		*slot[k] = a[i].substr(eq + 1);
 	}
-	for (int j = 0; j < 5; j++) {
+	for (int j = 0; j < 5; j++) {   /* rssi is optional */
 		if (!seen[j]) {
 			return err(std::string("missing ") + keys[j]);
 		}
 	}
 	std::vector<uint8_t> raw;
-	int32_t snr_q;
+	int32_t snr_q, rssi_q = RSSI_DEFAULT;
 	uint64_t air_ms, stock_v;
 	if (!fromHex(hex, raw) || raw.empty() || raw.size() > MAX_TRANS_UNIT) {
 		return err("hex must be 1..255 bytes");
 	}
 	if (!parseInt(snr, -128, 127, &snr_q)) {
 		return err("snr must be -128..127");
+	}
+	if (seen[5] && !parseInt(rssi, -RSSI_LIMIT, RSSI_LIMIT, &rssi_q)) {
+		return err("rssi must be -400000..400000");
 	}
 	if (!parseU64(air, UINT32_MAX, &air_ms)) {
 		return err("air must be 0..4294967295");
@@ -610,6 +816,7 @@ static std::string cmdRx(const Args &a)
 	g_mesh->region = region;
 	g_mesh->air = (uint32_t)air_ms;
 	g_mesh->stock = stock_v != 0;
+	g_mesh->rssi = rssi_q / 4.0f;
 	mesh::DispatcherAction action = g_mesh->receive(&pkt);
 
 	char out[160];
@@ -623,12 +830,33 @@ static std::string cmdRx(const Args &a)
 	return out;
 }
 
-/* filter.loop(); reports whether it wrote the config. */
+static void removeConfigFiles()
+{
+	static const char *const suffixes[3] = { "", PERSIST_TMP_SUFFIX, PERSIST_BAK_SUFFIX };
+	for (const char *suffix : suffixes) {
+		g_fs.files.erase(std::string(CFG_PATH) + suffix);
+		g_fs.files.erase(std::string(FORK_CFG_FILE) + suffix);
+	}
+}
+
+/* filter.loop(); reports whether it wrote the config. Its lazy save writes a version 7 file, here to a scratch
+ * filesystem: only the attempt counts. What it stores is ForkConfig::saveNow()'s container. */
 static std::string runLoop()
 {
-	size_t before = g_fs.write_open_attempts;
-	g_filter->loop(&g_fs);
-	return std::string("save=") + (g_fs.write_open_attempts != before ? "1" : "0");
+	NativeFS scratch;
+	g_filter->loop(&scratch);
+	if (scratch.write_open_attempts == 0) {
+		return "save=0";
+	}
+	g_saved_v7 = v7Image();
+	g_saved_more = savedMore();
+	if (!saveStaged(&g_fs, FORK_CFG_FILE, writeContainer, NULL, usableContainer, NULL, usableContainer, NULL)) {
+		fprintf(stderr, "oracle: the fork store did not save\n");
+		abort();
+	}
+	g_fs.files.erase(CFG_PATH);
+	g_filter->forkClearDirty();
+	return "save=1";
 }
 
 static std::string fileReply(const std::string &path)
@@ -643,12 +871,13 @@ static std::string fileReply(const std::string &path)
 static std::string cmdCfg(const Args &a)
 {
 	if (a.size() == 2 && a[1] == "get") {
+		if (g_fs.exists(FORK_CFG_FILE)) {
+			return "ok hex=" + g_saved_v7 + g_saved_more;
+		}
 		return fileReply(CFG_PATH);
 	}
 	if (a.size() == 2 && a[1] == "rm") {
-		g_fs.files.erase(CFG_PATH);
-		g_fs.files.erase(CFG_TMP);
-		g_fs.files.erase(CFG_BAK);
+		removeConfigFiles();
 		return "ok";
 	}
 	if ((a.size() == 2 || a.size() == 3) && a[1] == "put") {
@@ -656,9 +885,8 @@ static std::string cmdCfg(const Args &a)
 		if (a.size() == 3 && !fromHex(a[2], bytes)) {
 			return err("bad hex");
 		}
+		removeConfigFiles();
 		g_fs.files[CFG_PATH] = bytes;
-		g_fs.files.erase(CFG_TMP);
-		g_fs.files.erase(CFG_BAK);
 		return "ok";
 	}
 	return err("usage: cfg get|put [<hex>]|rm");
@@ -693,17 +921,6 @@ static std::string cmdFs(const Args &a)
 		return "ok";
 	}
 	return err("usage: fs ls|get <path>|put <path> [<hex>]|rm <path>");
-}
-
-static std::string ivText(const Interval &iv, bool sign)
-{
-	char b[40];
-	if (sign) {
-		snprintf(b, sizeof(b), "%d:%d:%02x", (int16_t)iv.lo, (int16_t)iv.hi, iv.flags);
-	} else {
-		snprintf(b, sizeof(b), "%u:%u:%02x", iv.lo, iv.hi, iv.flags);
-	}
-	return b;
 }
 
 static std::string cmdDump()
@@ -752,6 +969,29 @@ static std::string cmdDump()
 	return out;
 }
 
+/* The state of what a version 7 file does not hold: dead pairs, the spam scorer, src= and rssi=. */
+static std::string cmdMore()
+{
+	FilterRules &f = *g_filter;
+	const DeadPairFilter &d = f.deadPairs();
+	char b[256];
+	snprintf(b, sizeof(b),
+		 "ok dp=%d pairs=%d dead=%d refreq=%" PRIu32 " refanon=%" PRIu32 " probes=%" PRIu32
+		 " timedout=%" PRIu32 " spam=%u:%u scored=%" PRIu32 " flagged=%" PRIu32 " dropped=%" PRIu32
+		 " warm=%" PRIu32,
+		 d.isEnabled() ? 1 : 0, d.numUsed(), d.numDead(), d.refusedReq(), d.refusedAnon(), d.probes(),
+		 d.timedOut(), f.getSpamMode(), f.getSpamThreshold(), f.getSpamScored(), f.getSpamFlagged(),
+		 f.getSpamDropped(), f.spamWarmRemaining());
+	std::string out = b;
+	for (int i = 0; i < f.getNumRules(); i++) {
+		const FilterRule &r = *f.getRule(i);
+		if (r.src_count != 0 || r.rssi.flags != 0) {
+			out += " rule=" + std::to_string(i) + moreOfRule(r);
+		}
+	}
+	return out;
+}
+
 static std::string dispatch(const std::string &line)
 {
 	if (line.empty()) {
@@ -764,7 +1004,7 @@ static std::string dispatch(const std::string &line)
 	}
 	size_t sp = line.find(' ');
 	std::string verb = line.substr(0, sp);
-	if (verb == "cli") {
+	if (verb == "cli" || verb == "jcli") {   /* the reference has one command word */
 		return cmdCli(sp == std::string::npos ? "" : line.substr(sp + 1));
 	}
 	Args a;
@@ -830,6 +1070,9 @@ static std::string dispatch(const std::string &line)
 	if (verb == "dump" && a.size() == 1) {
 		return cmdDump();
 	}
+	if (verb == "more" && a.size() == 1) {
+		return cmdMore();
+	}
 	return err("unknown command");
 }
 
@@ -841,8 +1084,8 @@ int main()
 		return 2;
 	}
 	/* The build's capacities (PacketFilterConfig.h), for a harness comparing two drivers. */
-	fprintf(stderr, "capacity rules=%d channels=%d origins=%d\n", FILTER_MAX_RULES, FILTER_MAX_CHANNELS,
-		FILTER_ADVERT_CACHE_SIZE);
+	fprintf(stderr, "capacity rules=%d channels=%d bucket=%d pairs=%d\n", FILTER_MAX_RULES,
+		FILTER_MAX_CHANNELS, FILTER_ADVERT_BUCKET_BYTES, DEADPAIR_SLOTS);
 	static OracleMesh mesh;
 	static const uint8_t default_self[PUB_KEY_SIZE] = {
 		0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee,
