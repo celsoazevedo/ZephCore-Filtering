@@ -4,7 +4,7 @@
 #
 #   zephcore/filter/tests/fuzz/run.sh [SECONDS] [CAPACITY] [HARNESS...]
 #
-# SECONDS per harness (default 600). CAPACITY: empty or "default", "small" (8,8,32) or RULES,CHANNELS,ORIGINS.
+# SECONDS per harness (default 600). CAPACITY: "default" (or empty), "small", or five numbers (../capacity.py).
 # Linux with clang, CMake and Ninja. Work goes to build-filter-tests/fuzz-<capacity>/: the build, corpus/<h>/
 # (seeded from corpus/ in this directory and make_seeds.py), <h>.log, and crash-*/leak-*/timeout-* files.
 # FUZZ_REFERENCE_SRC=<reference checkout> adds the PatternMatch differential to fuzz_pattern.
@@ -17,11 +17,9 @@ CAP=${2:-default}
 shift $(( $# > 2 ? 2 : $# ))
 HARNESSES=${*:-cli load packet pattern mesh}
 
-case "$CAP" in
-	default|"") CAP=default; CAPDEF="" ;;
-	small) CAPDEF=8,8,32 ;;
-	*) CAPDEF=$CAP ;;
-esac
+CAP=${CAP:-default}
+CAPDEF=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import capacity
+print(capacity.text(capacity.parse(sys.argv[2])))' "$HERE/.." "$CAP")
 TAG=$(echo "$CAP" | tr , x)
 WORK="$ROOT/build-filter-tests/fuzz-$TAG"
 mkdir -p "$WORK"

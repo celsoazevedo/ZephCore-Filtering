@@ -33,6 +33,7 @@
 < ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > rx hex=190011ca01a880d93b26b136c87fc506b7d26d9a900c8a7d5ad2d97d8329a91df541a7529a05364954d085f86b2734856f25971841 snr=114 region=none air=0 stock=1
 < ok relay=0 hook=0 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > cli get +1
 < ok Err - value
 ! PARITY#15 ok Err - rule index required
@@ -157,12 +158,15 @@
 < ok relay=0 hook=- check=- content=- cand=- dec=-
 > rx hex=1588eeeeeeeeeeee303132303132bd166730313202790810111211a8cc20ff8255025d67dcfa45bcc8f080810e9a8aabfc4d10437ed1cb93b39eee1519e57431ff4f82141c5922b21aa9de617a snr=-49 region=* air=50 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > rx hex=190011a28a9a296e0e278f234b39e0249be34efe2184b876b58059fcdbc69304e3fac1375a29595a70f220bbaec50bfd8b682b7396e8f375ef75e599def93dbf10e283e0d7380ec416294c0e0f9ae1af78b3991264 snr=66 region=* air=4294967295 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=7967505670 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > rx hex=15401116679e8f7c083633b58f95ae81a5c82991969a8aabfc4d10437ed1cb93b39eee1519e57431ff4f82141c5922b21aa9de617aee826ceab87b2b8d4c60a6835781383d snr=-72 region=Bar air=0 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > cli chan add "two words" d0744e4571cdaca3b321d0eb7f1c013172d5aefccd213efaaa414c02f2967de1
 < ok OK - chan two words h=D3
 > dump
@@ -197,6 +201,7 @@
 < ok relay=0 hook=0 check=allow content=- cand=- dec=-
 > rx hex=19027bee11ffc10c0e88ecf016c986cf47442df0cc7344d2bc2c36c2b992 snr=45 region=none air=1 stock=1
 < ok relay=0 hook=0 check=allow content=- cand=1 dec=0
+! PARITY#20 ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > rx hex=8ae8c367138751022430f10eead0a88e5cf1895f19b813e23a0c18ddf04ddd64176d8d87f1c7a7c68f5e9aa00a8bceefd450f70c5f6ff4c9e8a44febca4992119117692b8189336da4b5daf154bdfc82228fedc5ea7c370bde248a944aa2aeaf4e99988f6ca9680a3bea565ddcbfbf3535506639a570b2e7d0af3962d90a9d8c280bbf1d09d13578f87f7719152d67408476858e1b5877233375e1304c2324a6630eefb9cb004b951403ff1183a7cb020a9691ee82a1fc9c43a26b5199623a00fc46ae153a3817b433cf8820e0b62e snr=-17 region=none air=120 stock=1
 < ok badpkt
 > cli enable 0

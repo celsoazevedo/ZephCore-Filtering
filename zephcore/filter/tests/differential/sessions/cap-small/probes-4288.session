@@ -92,8 +92,10 @@
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > rx hex=1500116857a94566da46db43008ff54bf5b52cf5b012d6d477aeffcd1606a10dbd5335eb6b snr=-38 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > rx hex=1700006b5c00113a83c15f4fd5d15996e14373d25a492177f212d6d477aeffcd1606a10dbd5335eb6b snr=-32 region=none air=0 stock=0
 < ok relay=0 hook=- check=- content=allow cand=1 dec=1
+! PARITY#20 ok relay=0 hook=- check=- content=- cand=0 dec=0
 > wipe 0
 < err unknown command
 > dump
@@ -115,6 +117,7 @@
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=2241852537 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > rx hex=1400009a9b08305e1030a1ee10611137e7bd38bfd6f4e2f2ab5fde52549c5612d55353c599ca822147dde1e645d13f68c0 snr=-65 region=* air=1000 stock=0
 < ok relay=0 hook=0 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > cli chan add \xc3\xa9t\xc3\xa9 0DBDD82A63EC5B304A8DF9B98A6DE8B9
 < ok OK - chan \xc3\xa9t\xc3\xa9 h=D9
 > dump
@@ -139,6 +142,7 @@
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=6536823332 rules=0 chans=2 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=\xc3\xa9t\xc3\xa9 secret=0dbdd82a63ec5b304a8df9b98a6de8b900000000000000000000000000000000 slen=16 hash=d9
 > rx hex=140000d8ad04a15730a111cbd5485e6d1613f807645671e9dc986ddfcd snr=0 region=* air=250 stock=0
 < ok relay=0 hook=0 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > rx hex=1694eeeeeecbc6f0a1b2c3a1b2c3a1b2c31011121011123031327d7675303132eeeeeea1b2c36f1241ac00fc3031322e6af25099aa0ac38212f662eeeeee113a83c15f4fd5d15996e14373d25a492177f212d6d477aeffcd1606a10dbd5335eb6b snr=94 region=none air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > rx
@@ -206,6 +210,7 @@
 < ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > rx hex=15087e10bd10eeeeee30119c7623b42c48cfec7b736cf771f8791917a9050209be4518e48365cd0a3a05ad821367e4ddbc699841269ebdae64581000008bc49ccee32324b8f8944baf96a5f070 snr=-38 region=# air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=1 dec=0
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > cli add type=data,trace snr=[-14.00,*] region=*
 < ok OK - rule 0 added
 > dump
@@ -302,6 +307,7 @@
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > rx hex=14bf658b9303a130d611d766e3ed618cbcbb7ce0874a7d4136665e5a snr=-38 region=* air=24371793 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > cli add chan=#qqqqqqqqqqqqqqq,#foo
 < ok Err - not found
 ! PARITY#15 ok Err - unknown chan '#qqqqqqqqqqqqqqq'
@@ -344,6 +350,7 @@
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=497486222 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > rx hex=153c33eea1303010101020eea130a130708010a115ee3810eea110a1309fee3010302ca139301070eeee106ceea1d62ea8845e1030a10347a1f3eea130ee11ce52227064210f227cdfd268534f3f6e28c7 snr=72 region=* air=0 stock=0
 < ok relay=0 hook=0 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > cli add
 < ok OK - rule 0 added
 > dump

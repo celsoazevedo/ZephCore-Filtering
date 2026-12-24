@@ -9,6 +9,7 @@
 < ok OK - filter on
 > rx hex=1901a111d0f64e67be475a9c00e69cf288a9563d29ad21ae11f7d5f81315b0993bcf3c074bf6345e8efc67000ee54d85e904ef38ffe14e04b4550c2f3f543af03a3955319e38ff3dd01ba0fa3b82f6c2bfd9c22fdb52b51c6e397d7f384f2ea062dbaeb9f5e6 snr=77 region=none air=0 stock=1
 < ok relay=0 hook=0 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > rx hex=12043030ef10f6d9906ddc6d409ede04d1f37b2eade23a4b8716bea6c0dc32e2ef571c5c704560a3cb05c411bcf3f9b0a3a9e04b4ab00c58c554046a3d308924fbb0331c0eea8cd6edd87c8ea7266209c036ec614bb4da2038adda678142c13f880802e89e2864121f06 snr=-99 region=none air=1000 stock=1
 < ok relay=0 hook=- check=- content=- cand=- dec=-
 > rx hex=064002d134a054be962a96b1d0f79a12c3ce9d974dc8ae69d9ae6fb1f12efc4757a97466122ab916c4b654719efa68833c81dc7048990c5c9454d4be4478321e15b8082f9eeae40432763a49fe7ca6ab321c82a7cf0ae10bb1eb97051b20c7ceb454a4f24223 snr=-74 region=none air=250 stock=1
@@ -203,8 +204,10 @@
 < ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > rx hex=15019b11962e881e2b48fa9b30dca7449aef94767abea2d4bbbabd53a5d6d1e4edccb1cf2f8b snr=24 region=* air=1 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > rx hex=1505101530ee101141b2fca4a7109873c4cdfc65a6fa5f214d66 snr=-119 region=* air=2500 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > adv 2999
 < ok t=9009
 > rx hex=2a03eed7a170 snr=-52 region=none air=120 stock=1

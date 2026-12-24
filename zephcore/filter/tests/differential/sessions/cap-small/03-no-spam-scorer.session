@@ -50,6 +50,7 @@
 < ok OK - filter on
 > rx hex=15013311a7b082a5128d339589490819a6cc97e5981f snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > cli deadpair on
 < ok OK - deadpair on
 > rx hex=01013380b100000002 snr=0 region=* air=0 stock=1
