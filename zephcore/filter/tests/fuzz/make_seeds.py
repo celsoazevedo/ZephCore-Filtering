@@ -203,6 +203,14 @@ def new_features(out: Path) -> None:
               b"\x0c\x1e" + struct.pack("<H", 100) + b"\x08" + blob(wire) + b"\x14\x3c" + struct.pack("<H", 100) +
               b"\x0a\xc0\xa7\x00\x40\x01\x00" + b"\x08" + blob(wire) + b"\x09\x05" + struct.pack("<H", 100))
 
+    # a content drop, then other receptions into the same slot: the same packet, and an advert
+    grp = blob(bytes.fromhex("150100") + b"\x11" + bytes(19))
+    seen = b"\x40\x01\x00\x64\x00"
+    write(out / "packet", bytes([MODE_FRESH | MODE_ON]) + struct.pack("<I", 1000) + b"\x06" + blob(b"add text=buy") +
+          (b"\x01" + grp + b"\0\x01" + seen + b"\0\0" + blob(b"\0\0\0\0\0Alice: buy")) + b"\x10" + grp + b"\0\x01" + seen +
+          (b"\x01" + grp + b"\0\x01" + seen + b"\0\0" + blob(b"\0\0\0\0\0Alice: buy")) +
+          b"\x10" + blob(bytes.fromhex("1100") + bytes(120)) + b"\0\x01" + seen)
+
     # the scorer after 7 hours: random names, one of them repeating itself
     texts = [b"%c%c%c%d: line %d of nothing" % (97 + i * 7 % 26, 97 + i * 11 % 26, 98 + i * 3 % 25, i * 37 % 97, i // 3)
              for i in range(12)] + [b"zqx9: buy now buy now"] * 8
