@@ -14,7 +14,7 @@ This is [ZephCore 1.19.1](https://github.com/liquidraver/ZephCore/releases/tag/1
 
 - The filter now follows jhuebert's `v1.19.0-dev.6`.
 - `filter deadpair` holds back requests to nodes that never answer. It replaces ZephCore's own filter, and is off by default.
-- `filter spam` spots message floods. Start with `filter spam shadow`, which only counts: `drop` can discard real messages. Off by default, and not on boards with 64 KB of RAM or less.
+- `filter spam` spots message floods. Run `filter spam shadow`, which only counts, for at least two weeks before `drop`, which also discards some genuine messages. Off by default, and not on boards with 64 KB of RAM or less.
 - Rules can match who sent a packet (`src=`) and its signal strength (`rssi=`).
 - `filter insert` adds a rule at a position, and `filter replace` changes one in place.
 - The advert limit has no fixed number of nodes any more. The window is a little longer than you set, and now and then it holds back a node it has not seen before.
