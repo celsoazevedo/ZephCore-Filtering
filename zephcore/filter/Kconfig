@@ -67,11 +67,13 @@ config ZEPHCORE_FILTER_DEADPAIR_SLOTS
 
 config ZEPHCORE_FILTER_SPAM
 	bool "Packet filter: spam scorer"
+	default n if ZEPHCORE_REPEATER_UPLINK
 	default y if ZEPHCORE_FILTER_SRAM_KB = 0 || ZEPHCORE_FILTER_SRAM_KB > 64
 	help
 	  Scores decrypted group texts by how they are sent (about 4 KB of
 	  RAM). Without it `filter spam` answers that the build has none, and
 	  a saved mode and threshold are kept. The default is off on a SoC
-	  with 64 KB of RAM or less.
+	  with 64 KB of RAM or less, and with the MQTT uplink, which leaves
+	  an ESP32-S3 too little RAM for it.
 
 endif # ZEPHCORE_PACKET_FILTER
