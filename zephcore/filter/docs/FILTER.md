@@ -65,8 +65,7 @@ rules and only `Public` stored. One whose filter file cannot be read also starts
 - **Rules, channels, and settings** changed while off are saved, but do nothing until `filter on`.
 - **Dead pairs and the spam scorer have their own switches**, off by default. They need `filter on` as well.
 - **`filter on` is saved** and survives reboots. `filter off` keeps the rules; `erase` returns the filter to off.
-- **On with no rules**, everything is relayed, but every stored channel is decrypted, `Public` included (see
-  [What the filter costs](#what-the-filter-costs)).
+- **On with no rules**, everything is relayed.
 
 The safe order: counting rules (`action=forward`), `filter on`, watch the counters, then drop rules. The
 [Quick start](#quick-start) does this.
@@ -228,9 +227,9 @@ Used by `hops`, `len`, `snr`, and `rssi`:
 
 Examples: `hops=[2,*]` is at least 2 hops, `len=[*,80]` at most 80 bytes, `snr=[*,-8.5]` a signal of -8.5 dB or
 weaker. SNR is kept in quarter-dB steps, and a value that is not a quarter is rounded to the nearest one
-(`snr=-8.6` becomes -8.50); a packet's SNR is recorded between -32 and +31.75 dB. `rssi` takes whole dBm, and the
-radio's reading is rounded to the nearest one. `hops` and `len` take whole numbers from 0 to 32767. `filter list`
-shows an exact value as a range (`hops=3` lists as `hops=[3,3]`) and SNR with two decimals.
+(`snr=-8.6` becomes -8.50); a packet's SNR is recorded between -32 and +31.75 dB. `rssi` takes whole dBm, and a
+reading loses its half dB: -100.5 dBm counts as -100. `hops` and `len` take whole numbers from 0 to 32767.
+`filter list` shows an exact value as a range (`hops=3` lists as `hops=[3,3]`) and SNR with two decimals.
 
 An inverted range such as `hops=(3,2)` is accepted and never matches.
 
@@ -259,8 +258,8 @@ Content rules match against the repeater's store of named channels:
 - The store holds 32 channels on most builds and 8 on small-RAM boards (64 KB of RAM or less); `filter` shows
   yours. A `chan=` list can name them all as far as the command length allows; a command that is too long is
   refused whole (`Err - command too long`), never run as a truncated prefix.
-- With the filter on, the repeater decrypts group messages for every stored channel, whether or not a rule names
-  it (see [What the filter costs](#what-the-filter-costs)).
+- When the filter has a reason to read group messages, the repeater decrypts those of every stored channel, whether
+  or not a rule names it (see [What the filter costs](#what-the-filter-costs)).
 
 ### Sender and text
 
@@ -707,12 +706,12 @@ before you drop.
 ### `rssi`
 
 Signal strength measured at **your** repeater, in whole dBm: closer to 0 is stronger. The reading is taken when the
-packet arrives.
+packet arrives. It is only good to about 1 dB, so leave some room around a limit.
 
 | Command | What matches |
 |---|---|
 | `filter add rssi=[*,-110]` | -110 dBm or weaker |
-| `filter add rssi=-50` | Exactly -50 dBm |
+| `filter add rssi=-50` | -50 dBm (or -50.5, which counts as -50) |
 | `filter add type=advert rssi=[-80,-50]` | Adverts AND between -80 and -50 dBm |
 
 ### `src`
@@ -994,12 +993,12 @@ The configuration is one file, `/lfs/repeater/jfilter`: every switch, the rules,
 the scorer's mode and threshold. Counters, throttle state, the advert memory, the pairs, and what the scorer has learned
 are not saved.
 
-- **When.** About 3 seconds after the last change; a burst of commands is one write. A fresh node writes its
-  starting configuration about 3 seconds after boot. `filter stats reset`, `filter ratelimit clear`,
+- **When.** About 3 seconds after the latest change; commands less than 3 seconds apart are saved together. A fresh node
+  writes its starting configuration about 3 seconds after boot. `filter stats reset`, `filter ratelimit clear`,
   `filter deadpair clear`, `filter spam reset`, and commands that only show something write nothing.
-- **Power cuts.** The file is replaced atomically, so a cut during a save leaves the previous version. A cut can
-  lose the last 3 seconds of changes. `reboot` waits 2 seconds, so it loses only changes made in the second
-  before: do not end a pasted script with `reboot`.
+- **Power cuts.** The file is replaced atomically, so a cut during a save leaves the previous version. A cut loses
+  every change since the last save, which can be a whole pasted script. So does a `reboot` sent within about a second
+  of the latest change: do not end a pasted script with it, but wait 3 seconds first.
 - **Failed saves** (full or failing flash) are neither retried nor reported. The change stays in RAM until the next
   reboot. To retry without changing anything, set the advert window to its current value
   (`filter ratelimit advert <hours>`).
@@ -1008,7 +1007,8 @@ are not saved.
   short keeps the whole rules before the cut, and no channels if the cut is among the rules. A file that loads
   keeps its on/off state. When only the part for the newer settings is damaged, rules with `src=` or `rssi=` come back
   switched off, without that condition, and dead pairs and the scorer are off. The file stays as it is until your next
-  change (an upgrade writes what loaded to `jfilter`); add the missing rules again.
+  change (an upgrade writes what loaded to `jfilter`); add the missing rules again. There is no backup copy. Damage to
+  the advert window or a channel can go unnoticed, so check `filter` and `filter chan list` as well.
 - **Factory reset.** `erase` (USB only) wipes the file system and reboots. The repeater starts fresh: off, no
   rules, `Public` stored.
 
@@ -1044,9 +1044,10 @@ settings. Those rules stay switched off: put the condition back with `filter rep
 
 - **Memory.** <CHECK: about N KB of RAM and N KB of flash in a default build, on or off; about N KB of RAM on small-RAM
   boards.> About 4 KB of the RAM is the spam scorer's, used even while it is off.
-- **Decryption.** While on, the repeater decrypts every group message on a stored channel, `Public` included, even
-  with no rules. Channels stay stored after their rules are deleted: delete those no rule needs (`filter chan del
-  Public`). While off, nothing is decrypted.
+- **Decryption.** Group messages are decrypted only while the spam scorer is on, or an enabled rule can match them. A
+  rule without `type=` can, so add one where it fits: `type=advert hops=[3,*]` needs no decryption, `hops=[3,*]` does.
+  Every stored channel is then decrypted, `Public` included. Channels stay stored after their rules are deleted: delete
+  those no rule needs (`filter chan del Public`).
 - **Patterns.** Each `sender=`/`text=` check has a step budget, so a bad pattern cannot hang the repeater, but a
   pathological one can stall it for about a tenth of a second per check on an nRF52 (an estimate, not a
   measurement). A check that runs out of budget does not match, so a later rule decides, and it counts in
@@ -1242,7 +1243,7 @@ filter stats
 | Matches too broadly | Add `^`/`$` anchors; escape literal dots; check that a `path=` entry is not compared over one byte only |
 | Pattern refused, or never matches | See [Pattern limits](#pattern-limits), [Alternation](#alternation) and [What doesn't work](#what-doesnt-work) |
 | `aborted` counter grows | A pattern runs out of its step budget: simplify it (see [What the filter costs](#what-the-filter-costs)) |
-| Changes vanished after a reboot, or the filter is off again | Power was cut within about 3 seconds of the change, `reboot` was sent within about 1 second of it (a pasted script ending in `reboot` loses its last changes), a save failed, or the file was damaged. See [Saving, power cuts and factory reset](#saving-power-cuts-and-factory-reset) |
+| Changes vanished after a reboot, or the filter is off again | Power was cut within about 3 seconds of the latest change, `reboot` was sent within about 1 second of it (a pasted script ending in `reboot` can lose all its changes), a save failed, or the file was damaged. See [Saving, power cuts and factory reset](#saving-power-cuts-and-factory-reset) |
 
 ## If you have used jhuebert's firmware
 
@@ -1254,7 +1255,11 @@ filter is ported, up to his `v1.19.0-dev.6`. Differences you could notice:
 - **Inverted ranges are safe.** <CHECK: on his firmware, a rule with a range such as `hops=(3,2)`, and every rule after
   it, is gone after a reboot. Here it is kept, and never matches.>
 - **Storage:** one file, `/lfs/repeater/jfilter`, replaced atomically, instead of his `/fork_cfg`. Failed saves are not
-  retried. His files are not read: add the rules again.
+  retried, and there is no backup copy. His files are not read: add the rules again.
+- **Saving** counts 3 seconds from the latest change, where his counts from the first one.
+- **`rssi=` can act 1 dB apart:** a reading of -100.5 dBm counts as -100 here, and as -101 there.
+- **Airtime figures** (`air`) are lower for short packets on boards with an LR1110 or LR1121 radio, where his counts at
+  least 200 ms per packet.
 - **Capacity depends on the build**, and boards with 64 KB of RAM or less have no spam scorer.
 - **The scorer's memory is always reserved**, where his is taken when it is switched on.
 
