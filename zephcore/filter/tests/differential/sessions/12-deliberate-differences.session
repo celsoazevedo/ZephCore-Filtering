@@ -6,34 +6,31 @@
 > cli on
 < ok OK - filter on
 
-# PARITY #6: filter add accepts an interval the reference's loader refuses ((3,2), snr=(-1,1)).
-# Both save it; at the next boot the reference ends the rule list at the first such rule.
-> cli add hops=(3,2)
-< ok OK - rule 0 added
-> dump
-< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=3:2:10 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+# PARITY #6: filter add accepts a range whose ends are both excluded and the wrong way round; the reference's
+# loader refuses it. Both save all three rules; at the next boot the reference keeps the first one only.
+# snr=(-1,1) is not such a range: the first rule loads in both.
 > cli add snr=(-1,1)
+< ok OK - rule 0 added
+> cli add hops=(3,2)
 < ok OK - rule 1 added
+> cli add hops=4
+< ok OK - rule 2 added
 > dump
-< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=2 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=3:2:10 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=-4:4:10 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=3 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=-4:4:10 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=3:2:10 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=0000 route=0 hops=4:4:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > flush
 < ok t=3000 save=1
 > cfg get
-< ok hex=070102010000000101000003000200100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f5f001010000000000000000000000000000fcff04001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001d335075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
-> flush
-< ok t=6000 save=0
-> flush
-< ok t=9000 save=0
+< ok hex=0701030100000001010000000000000000000000000000fcff04001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001d330101000003000200100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f5f001010000040004000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000d8f5075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
 
-# After the reboot the reference has lost both rules; ours loads them.
+# After the reboot the reference has lost the second rule and the good one behind it.
 > reboot
 < ok
 > dump
-< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
-! PARITY#6 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=2 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=3:2:10 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=-4:4:10 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=-4:4:10 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+! PARITY#6 ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=3 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=-4:4:10 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=3:2:10 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=0000 route=0 hops=4:4:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > cli list
-< ok no rules
-! PARITY#6 ok 0: drop hops=(3,2)\n1: drop snr=(-1.00,1.00)
+< ok 0: drop snr=(-1.00,1.00)
+! PARITY#6 ok 0: drop snr=(-1.00,1.00)\n1: drop hops=(3,2)\n2: drop hops=[4,4]
 
 # A wipe brings both back to a first boot, with the filter off here (PARITY #13).
 > wipe
