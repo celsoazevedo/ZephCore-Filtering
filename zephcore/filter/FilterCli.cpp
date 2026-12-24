@@ -1269,8 +1269,10 @@ void filterCli(PacketFilter &filter, FilterRegionResolver &regions, const char *
 	} else if (strcmp(cmd, "on") == 0 || strcmp(cmd, "off") == 0) {
 		const bool on = strcmp(cmd, "on") == 0;
 		if (!noExtra(p, reply, on ? "Err - usage: on" : "Err - usage: off")) return;
+		const bool switched_on = on && !filter.isEnabled();
 		filter.setEnabled(on);
 		filter.resumeDeadPairs(now_ms);
+		if (switched_on) filter.restartSpamScorer((uint32_t)(now_ms / 1000u));
 		replys(reply, on ? "OK - filter on" : "OK - filter off");
 	} else if (strcmp(cmd, "chan") == 0) {
 		cmdChan(filter, p, reply);

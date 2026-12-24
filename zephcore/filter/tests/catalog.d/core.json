@@ -104,7 +104,7 @@
     },
     {
       "id": "FILT-CORE-030",
-      "name": "Verdict stash: same packet only, content-hash guard, consumed once, any verdict",
+      "name": "Verdict stash: same packet object only, gone once cleared, consumed once, any verdict",
       "source": "zephcore/filter/tests/unit/core_eval_tests.cpp"
     },
     {

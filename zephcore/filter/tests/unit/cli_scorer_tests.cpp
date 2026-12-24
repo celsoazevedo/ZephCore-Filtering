@@ -513,3 +513,101 @@ TEST(CliSpamInput, "FILT-CLI-149",
 	noteNoScorer();
 #endif
 }
+
+TEST(CliSpamSwitchedOn, "FILT-CLI-150",
+     "filter on starts the scorer afresh, as spam off and its mode do; filter on while on does not touch it")
+{
+#if FILTER_SPAM
+	const uint32_t T0 = 500000;
+	const uint32_t H = 3600;
+
+	/* The scorer switched on first, the filter hours later: nobody was heard in between, so the first messages of
+	 * twelve people over one first hop are a warming-up mesh, not a flood of new names. */
+	for (const bool was_on : { false, true }) {
+		CliNode n;
+		n.now_ms = T0 * 1000ull;
+		if (was_on) n.expect("spam drop", "OK - spam drop");
+		n.expect("off", "OK - filter off");
+		if (!was_on) n.expect("spam drop", "OK - spam drop");
+		n.now_ms = (T0 + 7 * H) * 1000ull;
+		n.expect("on", "OK - filter on");
+		n.expect("spam", spamLine("drop", 80, 0, 0, 0, "; warming up 6h"));
+		for (int i = 0; i < 12; i++) {
+			const std::string who = "Person" + std::to_string(i);
+			CHECK(textAt(n, T0 + 7 * H + 60 * i, who.c_str(), "Good morning all") == ALLOW);
+		}
+		CHECK(n.f.spam().scored() == 12);
+		n.now_ms = (T0 + 13 * H - 1) * 1000ull;
+		n.expect("spam", spamLine("drop", 80, 12, n.f.spam().flagged(), 0, "; warming up 1h"));
+	}
+
+	/* on while on: what was learned stays, the warm-up included */
+	CliNode n;
+	warm(n, T0);
+	n.expect("spam drop", "OK - spam drop");
+	n.expect("spam threshold 70", "OK - spam threshold 70");
+	for (const char *who : { "AliceNew", "BobNew", "CaraNew" }) textAt(n, T0 + 100, who, LINE);
+	CHECK(n.f.spam().dropped() > 0);
+	n.saved();
+	n.expect("on", "OK - filter on");
+	CHECK(!n.f.isDirty());
+	const unsigned flagged = n.f.spam().flagged(), dropped = n.f.spam().dropped();
+	n.expect("spam", spamLine("drop", 70, 3, flagged, dropped, "; warmed up"));
+	CHECK(textAt(n, T0 + 120, "DanNew", LINE) == DROP);
+
+	/* off and on: the history goes; mode, threshold and counters stay */
+	n.expect("off", "OK - filter off");
+	n.expect("spam", spamLine("drop", 70, 4, flagged + 1, dropped + 1, "; warmed up"));
+	n.expect("on", "OK - filter on");
+	n.expect("spam", spamLine("drop", 70, 4, flagged + 1, dropped + 1, "; warming up 6h"));
+	CHECK(textAt(n, T0 + 130, "EveNew", LINE) == ALLOW);
+
+	/* a scorer that is off stays off */
+	CliNode o;
+	o.expect("off", "OK - filter off");
+	o.expect("on", "OK - filter on");
+	o.expect("spam", spamLine("off", 80, 0, 0, 0, ""));
+
+	/* the same, message by message, as `spam off` and the mode given just after `on` */
+	uint32_t rng = 0x150;
+	int drops = 0;
+	for (const char *mode : { "shadow", "drop" }) {
+		CliNode a, b;
+		uint32_t at = T0;
+		warm(a, at);
+		warm(b, at);
+		for (CliNode *x : { &a, &b }) x->expect(std::string("spam ") + mode, std::string("OK - spam ") + mode);
+		for (int i = 0; i < 3000; i++) {
+			at += (nextRandom(rng) >> 16) % 60;
+			if (i % 1000 == 500) {
+				for (CliNode *x : { &a, &b }) {
+					x->now_ms = at * 1000ull;
+					x->expect("off", "OK - filter off");
+				}
+				at += 100 + (nextRandom(rng) >> 16);
+				a.now_ms = b.now_ms = at * 1000ull;
+				a.expect("on", "OK - filter on");
+				b.expect("on", "OK - filter on");
+				b.expect("spam off", "OK - spam off");
+				b.expect(std::string("spam ") + mode, std::string("OK - spam ") + mode);
+			}
+			const std::string who = "User" + std::to_string((nextRandom(rng) >> 16) % 300);
+			const std::string line = "Message number " + std::to_string((nextRandom(rng) >> 16) % 20) + " of the day";
+			const uint8_t got = textAt(a, at, who.c_str(), line.c_str());
+			CHECK(textAt(b, at, who.c_str(), line.c_str()) == got);
+			drops += got == DROP;
+			CHECK(a.cli("spam") == b.cli("spam"));
+		}
+		CHECK(saveBytes(a.f) == saveBytes(b.f));
+	}
+	CHECK(drops > 50);
+#else
+	/* the switch has no scorer to restart, and keeps the saved settings */
+	CliNode n;
+	n.f.setSpamMode(SpamScorer::MODE_DROP, 0);
+	n.expect("off", "OK - filter off");
+	n.expect("on", "OK - filter on");
+	CHECK(n.f.spamMode() == SpamScorer::MODE_DROP);
+	noteNoScorer();
+#endif
+}
