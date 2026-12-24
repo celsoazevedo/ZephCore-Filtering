@@ -36,6 +36,7 @@ from oracle_client import (PUBLIC_PSK, esc, group_payload, group_text, hashtag_s
                            channel_hash, packet)
 import capacity as caplib  # noqa: E402
 import cfgcodec  # noqa: E402
+import errkinds  # noqa: E402
 import fuzzcmp  # noqa: E402
 
 # Payload types and routes.
@@ -1683,9 +1684,13 @@ def limit_origins(blocks, most):
                 t += 3000
             elif it in ("reboot", "wipe"):
                 t, hours, heard = 0, None if it == "reboot" else 0, {}
-            elif verb in ("cli", "jcli") and "ratelimit advert " in rest.replace('"', ""):
-                n = re.fullmatch(r"ratelimit advert (\d{1,3})", rest)
-                hours = int(n.group(1)) if n and int(n.group(1)) <= 720 else None
+            elif verb in ("cli", "jcli") and "ratelimit" in rest.replace('"', ""):
+                tok = errkinds.tokens(rest)
+                if (len(tok) == 3 and tok[:2] == ["ratelimit", "advert"] and re.fullmatch(r" *[+-]?\d+", tok[2]) and
+                        0 <= int(tok[2]) <= 720):
+                    if hours is not None and int(tok[2]) != hours:
+                        heard = {}   # a new window starts with an empty history
+                    hours = int(tok[2])
             pkt = fuzzcmp.parse_wire(bytes.fromhex(rest[4:].split(" ")[0])) if re.match(
                 "rx hex=(?:[0-9a-f]{2})+ ", it) else None
             if pkt is not None and pkt[0] in (0, 1) and pkt[1] == T_ADVERT and len(pkt[3]) >= 100:
