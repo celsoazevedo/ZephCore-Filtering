@@ -406,6 +406,46 @@
       "id": "FILT-CLI-141",
       "name": "filterCliArgs() takes `filter` and `jfilter` as whole words and returns what follows",
       "source": "zephcore/filter/tests/unit/cli_rules_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-142",
+      "name": "deadpair: off at first, on, off, status and clear, and its usage; only a change is an edit",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-143",
+      "name": "A pair silent for two hours is refused and billed as saved; stats reset clears the counters and keeps the pair",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-144",
+      "name": "Dead pairs are followed and refused only while the filter and deadpair are both on; what was learned stays",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-145",
+      "name": "After an idle week every command finds the old pairs timed out already, unless dead pairs were switched off",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-146",
+      "name": "spam: off at first, modes, threshold, reset, warm-up, and its usage; a build without the scorer says so",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-147",
+      "name": "The scorer drops with no rules at all, billed as saved; shadow counts what it would drop; threshold 100 and off do not",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-148",
+      "name": "A rule that decides a message wins over the scorer, which still scores it; one that lets it pass does not",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-149",
+      "name": "The scorer gets every group text once, with an empty name when it has none, and no group data",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
     }
   ]
 }
