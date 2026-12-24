@@ -9,10 +9,9 @@
 > mesh for everyone behind it.
 
 > [!IMPORTANT]
-> **From `1.19.1-zephcore-f2` the command is `filter` again.** `jfilter`, the command of `1.19.1-zephcore-f1`, still
-> works. `filter on`, `filter off`, and `filter clear` now act on this filter, not on ZephCore's, which is no longer in
-> this firmware: `filter on` switches your stored rules on, and `filter clear` deletes them. Check your scripts and
-> notes.
+> **From `1.19.1-zephcore-f2` the command is `filter` again.** `jfilter`, used by `1.19.1-zephcore-f1`, is still
+> accepted. All `filter` commands now act on our port of jhuebert's filters, not on ZephCore's own filter (not included
+> in our builds).
 
 This repository forks a ZephCore release and changes only the filter. A repeater can:
 
