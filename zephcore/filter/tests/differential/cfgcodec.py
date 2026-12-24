@@ -8,6 +8,7 @@ Ours may be followed by the extension block of FilterCodec.h (PARITY #16), read 
 that description alone.
 """
 
+import hashlib
 import struct
 
 HEADER_BYTES = 7
@@ -100,6 +101,18 @@ def build(rules=(), chans=(), version=7, enabled=1, rl=0, nrules=None, nchans=No
     return (header(version, enabled, len(recs) if nrules is None else nrules,
                    len(chans) if nchans is None else nchans, rl)
             + b"".join(recs) + b"".join(chans))
+
+
+def right_hashes(data):
+    """The file with every whole channel record's hash byte set from its secret, as both sides write it."""
+    if len(data) < HEADER_BYTES:
+        return data
+    out = bytearray(data)
+    first = HEADER_BYTES + data[2] * RULE_RECORD
+    for off in range(first, min(first + data[3] * CHAN_RECORD, len(out) - CHAN_RECORD + 1), CHAN_RECORD):
+        if out[off + 48] in (16, 32):
+            out[off + 49] = hashlib.sha256(out[off + 16:off + 16 + out[off + 48]]).digest()[0]
+    return bytes(out)
 
 
 def zero_padding(data):

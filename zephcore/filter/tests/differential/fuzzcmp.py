@@ -16,7 +16,9 @@ Rules (each names its source):
                 first loop saves here only, the loop 3000 ms after the edit (mod 2^32) saves there only.
   PARITY#3      Probe `parity3`: a version 3..6 file loads as the empty state here.
   PARITY#9      Probe `parity9`: padding bytes of loaded rule records are written back by the reference,
-                as zero here (the file equals the reference's with padding zeroed and CRCs redone).
+                as zero here (the file equals the reference's with padding zeroed and CRCs redone). With
+                hash=1 the file holds wrong channel hashes: both load them, and at the boot after a save
+                the reference works them out again, while ours keeps them.
   PARITY#10     Probe `parity10`: an snr endpoint that is not finite or |x*4| >= 2^31 is refused here
                 with "Err - bad snr interval" (the reference's result is platform-dependent).
   PARITY#7      Probe `parity7` (builds holding fewer than 32 rules or channels): a file announcing more
@@ -117,6 +119,16 @@ def parse_dump(line):
             chans.append(cur)
         (glob if cur is None else cur)[k] = v
     return glob, rules, chans
+
+
+def rehashed(line):
+    """A dump with each channel's hash worked out from its secret."""
+    head, *chans = line.split(" chan=")
+    for k, chan in enumerate(chans):
+        f = dict(t.partition("=")[::2] for t in chan.split(" "))
+        secret = bytes.fromhex(f["secret"])[:int(f["slen"])]
+        chans[k] = chan.replace(" hash=" + f["hash"], " hash=%02x" % hashlib.sha256(secret).digest()[0])
+    return " chan=".join([head] + chans)
 
 
 def cli_text(cmd):
@@ -939,6 +951,12 @@ class Comparator:
                 self.excuse(i, "PARITY#13" if verb == "dump" and ref == EMPTY_DUMP else "PARITY#3")
             return True
         if p == "parity9":
+            if verb == "dump" and self.probe_step["reboot"] == 2 and not self.probe_step["wipe"]:
+                if ref == ours or ref != rehashed(ours):
+                    self.fail(i, cmd, ref, ours, "PARITY#9 probe: after a save and a boot the reference has worked out "
+                              "each channel's hash, and ours has kept the file's", "parity9:hash")
+                self.excuse(i, "PARITY#9")
+                return True
             if cmd == "cfg get":
                 if not (ref.startswith("ok hex=") and ours.startswith("ok hex=")):
                     self.fail(i, cmd, ref, ours, "PARITY#9 probe: no file", "parity9:cfg")
