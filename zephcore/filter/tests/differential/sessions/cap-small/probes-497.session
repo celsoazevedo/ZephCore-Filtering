@@ -56,6 +56,7 @@
 < ok no rules
 > rx hex=1501c911238078bee91a29237c054282c7aea92fa4d9cf44eca22f12257b0d00c405c4e95306 snr=61 region=* air=1000 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > flush
 < ok t=3000 save=1
 > rx hex=178393de9102ee4c11238078bee91a29237c054282c7aea92fa4d9cf44eca22f12257b0d00c405c4e95306 snr=-103 region=none air=2500 stock=1
@@ -77,6 +78,7 @@
 < ok t=2147486647
 > rx hex=140000a98142a1b2c8f6114a2d0fd65943c92b4e3fbc5bfe880ccb5fbf01e30b67e114497124f5d7e4f7abbc42 snr=62 region=none air=120 stock=1
 < ok relay=0 hook=0 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > rx hex=3903a1e5ee43972a snr=-97 region=Ab air=4979 stock=1
 < ok relay=0 hook=- check=- content=- cand=- dec=-
 > rx hex=0244eeee10111011070964011e0f snr=-41 region=none air=2500 stock=0
@@ -163,6 +165,7 @@
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > rx hex=15088430a144101f10a0d9d0b5b967702319d0b4bc1ff7d6e05f69c6d4e44075876804e683c251d18e5b63d3f0 snr=2 region=none air=120 stock=0
 < ok relay=0 hook=0 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > cli chan add #defer
 < ok OK - chan #defer h=90 (derived)
 > dump
@@ -263,6 +266,7 @@
 < ok relay=0 hook=- check=- content=- cand=- dec=-
 > rx hex=1944b6072969f5073031903823fd61789456b590ebda6b5ff795859d626515815ad8681de8af2f5657d6e0bf75c734122bfea4a43a338c76c940943c87bfe1d37324839f261454f44a2ed99ff2bddc1b52f18d1fa95549aeb484ba25ab9ba27c8e595d984a58c6b7b4ecafc353833b610755859e3988ef7f4aa191973ebd5c8f3b2706a50302bfb561d80e029f97952ec14c4b935a56f3eb523556037fe4fee81e3e755d6f9d736d8e7b7b24 snr=-19 region=* air=3281825948 stock=0
 < ok relay=0 hook=0 check=allow content=- cand=1 dec=0
+! PARITY#20 ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > rx hex=2d03301c21f66bfc09 snr=67 region=* air=4294967295 stock=0
 < ok relay=0 hook=- check=- content=- cand=- dec=-
 > cli chan del #defer
