@@ -486,12 +486,14 @@ TEST(CliSpamInput, "FILT-CLI-149",
 		p.setPathHashSizeAndCount(1, (nextRandom(rng) >> 16) % 4 != 0 ? 1 : 0);
 		p.path[0] = hop;
 		if ((nextRandom(rng) >> 16) % 2) p.payload[0] = 0;   /* the channel, by its hash */
+		if ((nextRandom(rng) >> 16) % 4 == 0) p.payload_len = (uint16_t)(i % 2);   /* no payload, no hash */
 		const Bytes plain = groupTextPlaintext(i, name, "Hi");
-		const uint8_t s = direct.evaluate(at, flood && p.getPathHashCount() ? hop : 0, p.payload[0], name,
-						  strlen(name), "Hi", 2);
+		const uint8_t s = direct.evaluate(at, flood && p.getPathHashCount() ? hop : 0,
+						  p.payload_len ? p.payload[0] : 0, name, strlen(name), "Hi", 2);
 		const uint8_t got = n.f.checkContent(&p, PAYLOAD_TYPE_GRP_TXT, publicChannel(), plain.data(), plain.size(),
 						     at * 1000ull, NULL, 0);
 		CHECK(got == (direct.shouldDrop(s) ? DROP : ALLOW));
+		CHECK(n.f.spam().flagged() == direct.flagged());
 		(got == DROP ? hub_drops : passed)++;
 	}
 	CHECK(hub_drops > 20 && passed > 20);
