@@ -302,8 +302,8 @@ forgets the history (`OK - advert cache cleared`); the third shows the window an
   hours by default: a window of 40 hours or less relays them all, and 48 relays every second one.
 - **It can hold back a node it has never relayed.** The repeater keeps a compact record instead of a list of nodes,
   and now and then two nodes look the same in it, sometimes several times in a row. In a simulation with a 48-hour
-  window and every node sending an advert each 47 hours, it hit about 1 advert in 1,000 with 2,000 nodes, and almost
-  none with 1,000. With an advert each 12 hours it hit 1 in 13 and 1 in 140.
+  window and an advert from each node every 47 hours, it hit about 1 advert in 1,000 with 2,000 nodes, and almost none
+  with 1,000. With an advert every 12 hours, it hit about 1 in 13 with 2,000 nodes, and 1 in 140 with 1,000.
 - **Boards with 64 KB of RAM or less** have a smaller record. They limit about 220 nodes per window, fewer when many new
   ones appear at once; the adverts of any others are relayed as if there were no limit. In the same simulation, the
   mix-ups stayed below 1 advert in 150, whatever the number of nodes up to 2,000.
