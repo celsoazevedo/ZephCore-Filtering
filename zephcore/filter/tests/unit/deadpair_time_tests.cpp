@@ -104,7 +104,8 @@ static std::vector<uint64_t> gaps()
 	std::vector<uint64_t> g = { 1, 29, 30, 59, 60, 61, 104, 112, 113, 23 * 60, WEEK - 60, WEEK - 1, WEEK, WEEK + 1,
 				    WEEK + 59, WEEK + 60, 45 * 1440, 46 * 1440, 100 * 1440 };
 	for (uint64_t k = 1; k <= 3; k++) {
-		for (uint64_t near : { (uint64_t)0, (uint64_t)1, (uint64_t)29, (uint64_t)59, (uint64_t)120, WEEK - 1 }) {
+		const uint64_t near_by[] = { 0, 1, 29, 59, 120, WEEK - 1 };
+		for (uint64_t near : near_by) {
 			g.push_back(k * WRAP + near);
 			g.push_back(k * WRAP - near);
 		}
@@ -205,8 +206,10 @@ TEST(switchedOff, "FILT-DEADPAIR-022", "A table switched off for a gap ages as i
 TEST(monthsOfPolling, "FILT-DEADPAIR-023", "A poller nobody answers gets one request through per hold for 200 days, whatever its period")
 {
 	const mesh::Packet p = req(0x80, 0xB1);
-	for (uint64_t start : { (uint64_t)0, WRAP - 100, (1ull << 32) / MIN - 100 }) {
-		for (uint64_t period : { 7ull, 10ull, 59ull, 60ull, 61ull, 1440ull, WEEK - 1 }) {
+	const uint64_t from[] = { 0, WRAP - 100, (1ull << 32) / MIN - 100 };
+	const uint64_t periods[] = { 7, 10, 59, 60, 61, 1440, WEEK - 1 };
+	for (uint64_t start : from) {
+		for (uint64_t period : periods) {
 			D d;
 			d.setEnabled(true);
 			uint64_t last = 0;
