@@ -9,7 +9,7 @@
 < ok sha256 hmac aes mesh
 > cli 
 < ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
-! PARITY#13 ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > cli chan list
 < ok 0:Public:11
 > cli list
@@ -55,6 +55,7 @@
 ! PARITY#15 ok Err - command too long
 > cli add xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 < ok Err - value
+! PARITY#15 ok Err - expected key=value, got 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 # Protocol errors change nothing (only the err token is compared).
 > 

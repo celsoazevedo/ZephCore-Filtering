@@ -1,0 +1,756 @@
+# The spam scorer behind `filter spam`: what reaches it and what its verdict does. The scores themselves are compared
+# message by message by tests/spam/compare.py.
+#! capacity 32 32 512 128 1
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
+# Off by default. The mode and the threshold.
+> cli spam
+< ok spam off; threshold 80; scored 0; flagged 0; dropped 0
+> rx hex=150133115548c531d0e080313a5c94cb155a18f2c35cb87e2fc8e579d19e81bbce8288b0e27a snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli spam
+< ok spam off; threshold 80; scored 0; flagged 0; dropped 0
+> cli spam threshold 0
+< ok Err - range
+! PARITY#15 ok Err - threshold must be 1..100
+> cli spam threshold 101
+< ok Err - range
+! PARITY#15 ok Err - threshold must be 1..100
+> cli spam threshold
+< ok Err - range
+! PARITY#15 ok Err - threshold must be 1..100
+> cli spam threshold 70x
+< ok Err - range
+! PARITY#15 ok Err - threshold must be 1..100
+> cli spam threshold 100
+< ok OK - spam threshold 100
+> cli spam threshold 1
+< ok OK - spam threshold 1
+> cli spam threshold 80
+< ok OK - spam threshold 80
+> cli spam wat
+< ok Err - usage
+! PARITY#15 ok Err - usage: spam [off|shadow|drop|threshold <1..100>|reset]
+> cli spam drop x
+< ok Err - usage
+! PARITY#15 ok Err - usage: spam [off|shadow|drop|threshold <1..100>|reset]
+> cli spam shadow
+< ok OK - spam shadow
+> cli spam
+< ok spam shadow; threshold 80; scored 0; flagged 0; dropped 0; warming up 6h
+
+# For six hours, or until it knows 128 names, a score counts in proportion: the repeated line is flagged, not dropped.
+> cli spam drop
+< ok OK - spam drop
+> adv 10000
+< ok t=10000
+> rx hex=1501331100d7046472e138daf96808287c147c620fb3e018176eef3f237e4aa3ffa6f5ce3c1e8eeb1b40adc1de3ff0040ec312cb14b82167c6b8d693c42b0c3e54719ba07c6d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 10000
+< ok t=20000
+> rx hex=150133112cfcc8dfe447c957f4144a44797ca7e74835e018176eef3f237e4aa3ffa6f5ce3c1e8eeb1b40adc1de3ff0040ec312cb14b82167c6b8d693c42b0c3e54719ba07c6d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 10000
+< ok t=30000
+> rx hex=15013311934f08309c93e61b7283069fa679fa3e99d8e018176eef3f237e4aa3ffa6f5ce3c1e8eeb1b40adc1de3ff0040ec312cb14b82167c6b8d693c42b0c3e54719ba07c6d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 10000
+< ok t=40000
+> rx hex=150133113b8f3a1f823ed181d36a88313891b7757b3be018176eef3f237e4aa3ffa6f5ce3c1e8eeb1b40adc1de3ff0040ec312cb14b82167c6b8d693c42b0c3e54719ba07c6d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 10000
+< ok t=50000
+> rx hex=150133118bdf3be752dfdf8e4398b7e20865efc5b9bae018176eef3f237e4aa3ffa6f5ce3c1e8eeb1b40adc1de3ff0040ec312cb14b82167c6b8d693c42b0c3e54719ba07c6d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli spam
+< ok spam drop; threshold 80; scored 5; flagged 3; dropped 0; warming up 6h
+> cli spam reset
+< ok OK - spam counters reset
+> cli spam
+< ok spam drop; threshold 80; scored 0; flagged 0; dropped 0; warming up 6h
+> time 21599000
+< ok t=21599000
+> cli spam
+< ok spam drop; threshold 80; scored 0; flagged 0; dropped 0; warming up 1h
+> time 21600000
+< ok t=21600000
+> cli spam
+< ok spam drop; threshold 80; scored 0; flagged 0; dropped 0; warmed up
+
+# Six hours are enough, with few names: the line it already knows is dropped under every new name.
+> adv 20000
+< ok t=21620000
+> rx hex=15013311f553856a65163d4ada2f2e8c5cdba3b673fce018176eef3f237e4aa3ffa6f5ce3c1e8eeb1b40adc1de3ff0040ec312cb14b82167c6b8d693c42b0c3e54719ba07c6d snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 20000
+< ok t=21640000
+> rx hex=150133116ad81c3767c6b6bb59a8572e546b8d73b7a0e018176eef3f237e4aa3ffa6f5ce3c1e8eeb1b40adc1de3ff0040ec312cb14b82167c6b8d693c42b0c3e54719ba07c6d snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 20000
+< ok t=21660000
+> rx hex=15013311ba7080cbee083532d3922bfd8fe022acc12de018176eef3f237e4aa3ffa6f5ce3c1e8eeb1b40adc1de3ff0040ec312cb14b82167c6b8d693c42b0c3e54719ba07c6d snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+# 130 names, each with a line of its own: none is dropped.
+> adv 289781
+< ok t=21949781
+> rx hex=1501271138e405cf0bfdbb620c793376f845f5df654c7b9c7ded8e5a69e6ac82472ead58d19016acd75dfc7333634d864e9ea9c2c984 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 150408
+< ok t=22100189
+> rx hex=150115118348e80c628fcb8130948787aebde9e42521ecec93255875693d5b3c8f0ab72275c0f55b6f2393d7e28b0c082e495208afae snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 342570
+< ok t=22442759
+> rx hex=15013411af97e3e0d3f51d402df46502fca1957d20dd2a62b5e8037436b85306e7fcb29240ef493a2144f50e21eb9a278b28c5f352a7 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 327974
+< ok t=22770733
+> rx hex=150123112d516996f105f541f8acda5867409995ab955bc45a74a5cc3f4935f0c978a5220ef24c78465aa260af99321003541092680c0d5e13f45bdde3177bbf6bc1a5e807ba snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 214752
+< ok t=22985485
+> rx hex=15011d11557dd3d8a3ba1501fa3825422fee778df515eac2624f5ce5a22049c417591f64b831af310766c5e0bf266104337b3b4b229e8cb31cc3c505808545e38aa688390cd4a3ca42e753cbdc6f2ffd9af9e74c535c snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 380264
+< ok t=23365749
+> rx hex=1501421102da1236c68aa060a73e27acd34d63e0227781ecf6e974e94192109f0704e5aa8b7963787eebc95bb2167bf012d8dbdcb658 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 214249
+< ok t=23579998
+> rx hex=15014811e0fa989c3df5bd09b253a18137bea55ae91847964e96a58072b595d50333219b33f8c94aa29406524699d7c5e1bff6f2815b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 300080
+< ok t=23880078
+> rx hex=15014b11ebdfdd4f467ebc02ded1e006c41ddb823a9a64d356b6a6d887ef42b161ea4a54663347bdb870e619ca710c4449a703883636b167aaf9c2d96a9830fc507433bb3460 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 376357
+< ok t=24256435
+> rx hex=150148111ed47eb88e4969307c8df1de6f43ce236904085923c42b7af040e35410a2aaa0540b5f42ea88d161f0cd3f8152ddb27ddd07 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 284494
+< ok t=24540929
+> rx hex=15012e115444d9c4e1b482fe733de6605b577a850dcf9561e27b31c1bedf5a0075c331bf7557f8fae671a1e45bf211d9b948bad10292542be66db5f3d882301245e5b6e66279 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 154078
+< ok t=24695007
+> rx hex=15013d11876bb4437ec5357c6029e0bff4a6aa4d99c900284f7c7939348f65214df41cc15545b1b883f8be4db2d4d9ead3b346a1e964 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 322265
+< ok t=25017272
+> rx hex=15014111ed23f56dac7b8bc2eadf5886ae25625d2ad37b03d040611dfe2202d3bf58817c6a59dc6cb606387fa319f1dc36da8c0af5746fea7d138e3903927d9f7c4fb0def8bd snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 270697
+< ok t=25287969
+> rx hex=150133116d047f233396ca70386a2adeba507bb73af06433741a0f3644652784cf970e836272b6154d315aa129be4483d31497a07847a395fc991cafb6d338cde8599db45360 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 265667
+< ok t=25553636
+> rx hex=15011511deb68fa174e61b4eef4cb12be72bfe48dff8e37a8dc30bcaa03d653e4accec4c6aac440f9030405b2c1d970e5c7e25f7efe926607fb3537c0943c53e469c31525613 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 212388
+< ok t=25766024
+> rx hex=15012011c6d4e91069e6375eeaf4c6be1b846bf0f29cbba01d075a8249a457622e1aff2de1a5a4b8faf0f5aed029ffd4c456bb7d0e92 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 267812
+< ok t=26033836
+> rx hex=150137112027103397b0ac3bab90d4941ec74a3594a767495bf0295204f5d6f4a78ed23d6f9a12b431a9c7198407f1ecd92bf980922046278102112afed43270530be91978fb snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 148307
+< ok t=26182143
+> rx hex=15011411424b96b43c8eb59180edcd269f1fe11260b1c396ac1c41651672aaf08efed1803fba8b7df1c541e1cfe1b750ee0a45e239c12e53d3811b6068092b2ea89386a8d010 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 229452
+< ok t=26411595
+> rx hex=150132113d4131a59fb438b0567bcee9fb21589447cdfd4470d73ad978861454b61f535d115d986c35ca84aec8a858e15542f7c8b38d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 173196
+< ok t=26584791
+> rx hex=1501191176e730749a9098b7e1b8cdc79d24900d2cd5b8c4539c7b6021a9943ad1c1f8fbefa19775d72284f4c7cf6606096adc7fec1d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 252255
+< ok t=26837046
+> rx hex=150115115bfa89894d1c723f4097c0fac2b12d7101d1b0655c0f8f01b505ba0047ff94c82357ed4a6d57cabf1c54cd2c15f035241891 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 195559
+< ok t=27032605
+> rx hex=150127117cf287f51be38d799cfbb79e5ba5f1996f9bdede9c117d301637263e0d2ec30777278e2bd40c4db68792aa62031e62bacb76d9b5f60d24f81dbfe1f98754c4b6e1b5 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 196861
+< ok t=27229466
+> rx hex=15012711af8e3776c39cd890fb5b10561856acac46acdc6c37f6f9f5f295f55d729126cdc76b22a82ebdfe65105956ad1dc58cb23f96df17591fb2326a1911f469fcaac915be snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 207578
+< ok t=27437044
+> rx hex=15014211dce8b5e259c7ab5c1a5bc0d8af533260a6a59109dd2b85f71698427a25c9285c04f8353bd77c0e49af22ad36b9f6fe3f202774d6f0fafc9ef9d6dbeaf12ca3fc1cc2 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 222312
+< ok t=27659356
+> rx hex=15013e11175078befefe97fc285ef1698329f167f3dea02067eba479141b4a00b1636695ca646f7ea382d7c5967be6a08d3462884a31c3a20f2e887f37987004d9ec5f4533a8 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 135193
+< ok t=27794549
+> rx hex=15014b1126404f7d8c4872294b80482f2a1d86c60b78404a89ec11d7829c9682d5da53d0520507d3726656695a7e3c88f02c20923df04394f7b062db4ee0b8a3124d8bf917f2 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 303248
+< ok t=28097797
+> rx hex=15011d116e6647a2d40ec7991e56703935851939783051aff2ceca41e2a24beacade602bdfd02ef3e1b700bd93ab922b2e6e66553696 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 373049
+< ok t=28470846
+> rx hex=15013911a6ecdaefae7100a2ab1922638bda3bb6ecb9073b72657deeb76370059c0a4cb9e667 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 164448
+< ok t=28635294
+> rx hex=150142116761b35f01415d264d90ddd0f0a0a231a1ab0a62bdfa40b4ae4c8b2e89706d8a4fc816b26940280f52be5354a9b802e199434ebc05b65f4bf2634fd463227926e58e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 294334
+< ok t=28929628
+> rx hex=150118116524ef0baf537f83a61b3d19da0187a52de263dc99ab33b32c1ea3ca2c406d863b6d622b76dfbed2735dea92509b40223106a10f37a224f5064d772354633c4c1f22 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 134443
+< ok t=29064071
+> rx hex=150133116b82693b77c046a446fb38a07883cccf70bc2cbdbc64fb6419c466579259587eaa3e3dab4b4c03a22ccf2934475a45ed38c29bdcd9511d62f49fb8cea05b7644713a snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 188673
+< ok t=29252744
+> rx hex=150147118876ffa6605c720de32a929c618f57fec9b53ad3985480e37554df2f0c3a13966e8a139e949b942d7f814594a356643cb627aef239cdb84f01f2eaffbf64f716796c snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 230646
+< ok t=29483390
+> rx hex=1501321137780d3773247c2959df02949e35b71696080dd6bc6034f044605bd0f1922bd5595e8e2b3543591b26e4efee986f9b305f5c921d857eb9641ba63b01892fc9191d3b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 339683
+< ok t=29823073
+> rx hex=1501301149dde186657d3b23a5f0c77875644373d446daabef4add1e128aeb260ad42d6873bd705789a305f5a0621a5ebe7f9c0557868ef930ff98c7582b28a2e98ce6bbffc6 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 188557
+< ok t=30011630
+> rx hex=15011911eec108e413a61e5b82161ffb4113092e24d22f13a681c163dfb60c146e79373d32224c7e695802b2336d949d6f0ac0becbb4bed3858f3ca98e46934672c17c83884f snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 210359
+< ok t=30221989
+> rx hex=15014111a9f91f4e131ca7374837bfaf1d47e57b6875bb20070803965b5ba8641ed8e0751641d93774834ca851b5fd549b8bfe57d2a4d330c0e30294bc32081c8378bc8b846a snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 175631
+< ok t=30397620
+> rx hex=15012c11983e70d1dc6da2afc5ef36e0f34eb9e21a5bc9425eed2a047332f61e75899c1dcfdd1008a08df94f21fb61ac205549111d58 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 134609
+< ok t=30532229
+> rx hex=15012111717b8e8c1d15951b8c33aec60b223e2bb82da589b490aae671031d82509923e9b997ca78bba04c5bf41a8408574d50cf1bb3 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 357159
+< ok t=30889388
+> rx hex=15014911adbc0fa67d3788c298ab666603c2ad9bdb8f8282bb36b9496056c60ba4207e98d16c475c62d1ff298a7c3f23db27ac0b58440a969c89fdf4b5103d1f77875a56f1d2 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 226214
+< ok t=31115602
+> rx hex=15012b116ac5ce10db1ed4d1e50298aa48c65d34f609ac6b51a59686522ab5da60c342a0263e357f0afbae48cf556e9a399915d4f61d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 158336
+< ok t=31273938
+> rx hex=15013a1196a421d805dbb8a69633354bcf5c1ed261464da5bdb395048e6fbd2c12ff22e6f43e37acc2af79033883f3f009fdba195ae2 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 311985
+< ok t=31585923
+> rx hex=1501451125ef141404e161c5364a337ffbb3b8f3621086d196cf420ad1c1146a7a6e120a0ecd37a00b46ac3e124c0cc89e162b2ecf4afa7fab42ae8868629babf5b868fe74ff snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 237289
+< ok t=31823212
+> rx hex=1501271166036b218fb647d8e6ce08c7cd587451b3037d25aa5e14476a4e54de6877ad0d81b3b02d167cdc6ec5a0625b4dd645b18ca0b1f1311d404a869eaaec1db7a5696542 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 130214
+< ok t=31953426
+> rx hex=15013011a62d50eba8e636f21626039d51519f62bcf40c01905a4708823da1c70032ba79ee30003291f76dab86d4a712732ed62f42f12ef3e1b700bd93ab922b2e6e66553696 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 153706
+< ok t=32107132
+> rx hex=15014911350f3bf775f13d6ee4d308b6485a04954dde468e465119ec8ac4bac560985d93608a35c39caee40acc1d62d98c554cf8132e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 215185
+< ok t=32322317
+> rx hex=15014a114fff423a5f622b4789fe97361a41b3b04255995654c512ff351b9c973aebe3c463e2aa029b345b05a3925ffd5e6886f6349a377227dbfb10ae4a2270cb533db45cae snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 389894
+< ok t=32712211
+> rx hex=15012b11e6f53f002f70127fb9a13c1dd4ca6eb106f0320ded02ac207c1beb485ae3edf127c10ddd1ce0be6ed6f5c769b2183f4ce90362d16d1352ec2c3738c476443176d25c snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 157965
+< ok t=32870176
+> rx hex=15014611c6cff99405a86664e27fe6db2b0f35dcb795ce705607340875e34cae0d90b43b08e16f83d0dde74fde732d33898a737933a9 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 236605
+< ok t=33106781
+> rx hex=15012a11209050606db5af19dedfb423f59fd3441866afd1c4e89ec2d93b36e2afde0effc3b14394f7b062db4ee0b8a3124d8bf917f2 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 260435
+< ok t=33367216
+> rx hex=15014b117ee11f6585fc888781b25e2e6df91bb24da695d52b9cea7dc79401934bc4b06a3e064397f48f951862b84752e97856be61b6eae1c4d103140e1a160ff4496ce171cd snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 283573
+< ok t=33650789
+> rx hex=150121115dbba18292252e3261b88abe157e61097a83045400cf6d60d42b0bbdfaa626359d2a08d9da4645e4ec5578c72d89ce7754ac snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 301928
+< ok t=33952717
+> rx hex=150133115c97e20adb3f85f9ee519e21b82bea426b75d68f1bb7e23c23616eada05b7b272427f626130531aecabd2d0f893e49f3f73c snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 219329
+< ok t=34172046
+> rx hex=15014511f4d70ef9fb1030537b4a92219b7b2bf0344568fce44da5006deac80549b1a5c6c0c694e9859dcc07345e361c4d71998b6eded17396bb69fee240b6135631d2e12388 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 326090
+< ok t=34498136
+> rx hex=15013d113d2cabe69f5323c9cae1f97fb7a5160989c735e4d44ad95718a4022edc60ae1cf8ab87a39bf3aeb22ccb1c64a2b5e15dffbb snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 193252
+< ok t=34691388
+> rx hex=15012011fdb3cf7512fddbc89f91fd042aa164252b10515d0fc76f58ae37f15dc9a410a7168eac714cf32cca18d2a7ddfcd760e037b5 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 345832
+< ok t=35037220
+> rx hex=1501221130ed5fde02be5e4e97946432d8284418b93a4090366525f4ae20ecca2bbef0a9b3311a8814296ceb7b5c3d7a113b8a88200a2ba56ec39388ed55b4755fb227370b31 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 143717
+< ok t=35180937
+> rx hex=15012411df96c60ee219de8aaf5a72d3a091c47eb37fa5d95beaf105b5d85d861aed394c03e2e6a41c410ad335136fe33fb698f21fb3 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 248160
+< ok t=35429097
+> rx hex=150121114299bf5235ac1827f76dd20b7800048de037837c0bf7590f223372b4bc3896c92b3ffc5db69530a8f41bcdb1e6dfe6939d91 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 383593
+< ok t=35812690
+> rx hex=15011211147f52a1d8b304e36d9d63244d2eed094881489c5773dbea7ad098503066c2374203258bad2e8db1f78c5876195215047cbcfb8de22c610804f4bad1a293aabcedb5 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 326558
+< ok t=36139248
+> rx hex=150142119ff0c717b721342efdb9567d5131f21fdce658fc5dfb64b899c2f9d16278a1c47740c3233798ebaa353bb6696dc81589f38cd49fdf4d3ec5da66055ca7b8b202acf6724e8ce21eaf8db446310c82bcebeeb1 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 324218
+< ok t=36463466
+> rx hex=1501441177789f23facf4eeb0ca98162836eb484aaf5625db835e282f8717495b7651469cc930113e2e32cfc8c1927c1d58a9c432a2016acd75dfc7333634d864e9ea9c2c984 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 388949
+< ok t=36852415
+> rx hex=1501111195d776bd59c4ce5eb86e7a7e470398ca4aba31a6083fd39597e1453cd457b39dcaeff5441221a41ad852121b615d9d64c02f04a42bda80da00e2e757ded88aa55678 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 240555
+< ok t=37092970
+> rx hex=15012c11284e19603e853f42916e2e07a0a28984655a2445e94683b03272c3baea94a3d2c476299b2b1d468c2ae9f1a24f171f7b7128 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 146623
+< ok t=37239593
+> rx hex=15013f11cf9bd739f356987dd794868ae924d5b1054585500b330e46f30577ba7eec61d23dc99329cdc46ef7d69e5be7a2f7bf51f016bda76678e092caa4513d82bfba834c91 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 383701
+< ok t=37623294
+> rx hex=15012011a3f575d1409e5d59712179c059d534d4ad84d6b6bbccc9a1f821b5101c051d29c452a604fbdf4f8faf5ee4474aaa2f078eb054fc9a39e25789a2f92c7d09d1081830 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 243095
+< ok t=37866389
+> rx hex=15012811d259dae67253866da7d080e0314d5f52d236b1001805c8869acbe7e5d89faf88f161c18a78841a2336ce32b30d576b4381b4 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 160233
+< ok t=38026622
+> rx hex=150114114be0e0c3fa12797fc4c869f1f5ea364017af3aa35dbd0c8029aeef0773ad7c8e096879622515d239ad517e99030941124937 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 197293
+< ok t=38223915
+> rx hex=150121116e209ed53cdf38368a40aec394160b9864af6331bee09b14535e5ade540b499bf6ce62bcf3a23a804552bf9b9875aa534524b83f58f92eb0534710705aab8299fca1 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 172176
+< ok t=38396091
+> rx hex=15014911d7b2aaa99af902de4f4362bc9ed119fe2e66330895de7443182ae883e2b8f9836878191bf0fbcdf3944e841056dd535fd5de snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 224464
+< ok t=38620555
+> rx hex=150130119f42b324b23e9632cf2ac8dbea2e45d5351029fd87df17b1f333e5af413165d12ac2fab147e2ba7f1fc4b783328f2185a137 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 355641
+< ok t=38976196
+> rx hex=15013111420f30b5a51413043c25c6a0af04b54cb2cae4f4f244e5cdb942a2b658957cb58fb9dbb950c0ceb0e0b5c85c125fb23c60e2 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 257263
+< ok t=39233459
+> rx hex=1501291140d9e90e9c8ca78d51d61c89edd3686951bc1d11e39da294a794b71c01f5fa139c95960464866e8dd4c50599b75bd08692ada6015c83a841bc8d5eae77e8f269731ba2c6922501fb2d67d207609cd472732e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 133020
+< ok t=39366479
+> rx hex=150117111c3f7c1f6059b1f24b815a47ef1b15bc1e670521b281eda18657adc5351436cc23cf8506603529b1609819b3f1280cf80787e02bdd41fdf75298334ddbc80b903126 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 293709
+< ok t=39660188
+> rx hex=15014911666a5e99d08f121c376c97f5cff475ffb836dece44b8d2c51def1a2049fb721c069c490a49595e3519c6f679bed5181ec962 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 271955
+< ok t=39932143
+> rx hex=15012111a706c56d425cb90c0b8d1bf8acd1ca450d19d29cbf2dd7eb7203c5dd24ab7660d63c0c9df954dcf3904c4ef9c315801cbbe9a395fc991cafb6d338cde8599db45360 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 145306
+< ok t=40077449
+> rx hex=150141111cb8302e442e6fda40e19b9b647717bfb72ae871060f7b9a2b0af81a6499f238419b7bb3e6f6c720c4e81fe51aaeb9363f6fafa103d08882e3de882d4ac866a94a12 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 315742
+< ok t=40393191
+> rx hex=15012c114f9fbed07ecda589a597f0fc3682c020f83cc691e2703b43cf2fd33bc11c7ecb53dc1887b56f1db558721b960d46b81667b19b02ff61a68d25dc9c76db7eed99f4a7 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 192651
+< ok t=40585842
+> rx hex=15012211ae4158389aa4c699399aa147b76cd34b5a5ba8ed2814ed61d2b260d0b06e2e5c0bd1605b94bb2a40e93fd0965dd2c70f021d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 276118
+< ok t=40861960
+> rx hex=1501171165614a98a49bdd2ae4089920280d193ca41a814d2fd3bc204a68e8f5dc71f8b8c370ae6b2979d43b242968071a420642de25d51087d5b85f5c87f66f7c9b4f365942 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 207730
+< ok t=41069690
+> rx hex=15012c11f951eb9ca63fcd444d08dbb7a5575697bb99f244168366a03d4d64ef4a601586ad160d01b2648374df806947a150b92b52f0 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 294501
+< ok t=41364191
+> rx hex=150125115853941d54fe6fa551ae9fdd51a90714590eb3f78f3bc8f60b3f8fed8a46c5d643ae9bcab98d1cd8fb689d8cd0be827d9e12 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 167759
+< ok t=41531950
+> rx hex=15012a112330282798030d07be056167bde175c2c8ef4bf93c50945a097608eba3c5942e31892fabdd3f8f13d7bf6e43de1f5644cd40 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 320717
+< ok t=41852667
+> rx hex=15012f1175157179ba01bd69c82c506575f9aba854bb776091a7f28104c07b3c0d4865d5612aa5a8952b0cd8fa644f63a9cb8bb119d1 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 265498
+< ok t=42118165
+> rx hex=150149110568ff31e14a21a2312165e780c253b994cfa293506805d16fd02249f3b8c2a81dcd7dcfc0db5fcc724a1a3f4e4b781b498e55f1a2ff10273fa3b1749e517450b0fa snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 250261
+< ok t=42368426
+> rx hex=15011211880cf5eb409dc59f7c7a6eaf970142c288fcbfaf2bdb898dfba5dacff65e54b12b360d82bdd82c7f6829ce69c532e0648fecdaf6f9a46b41ab5aa44b56daf71d34d6 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 342927
+< ok t=42711353
+> rx hex=15014611e04a66c6b0b763ca3e0131e0a3e8c7ef9df9c7266dfda6c413e2743910ea36613a3b68fca4978d08ae30b658a3e5948ba8f5 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 365446
+< ok t=43076799
+> rx hex=150116116f1521b38f28e291116e9cff8eaa3556b02041faa74c6871f586479074b2d849e7a822697831f6baba28f903c759ce200942 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 359770
+< ok t=43436569
+> rx hex=15013411768ea57f8be019ef34bc79d8a231297ade9a649da1d2f335927d0c5d347485b6aaff956c3aab4a2c8e458b8d7db544bad116 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 139708
+< ok t=43576277
+> rx hex=15013c1115d1abe5ebd615d2056ddc60eb1c394f239c05160db26199a4e2042989b14ad59eac68c30cd7e7f4f19e09511760506530db snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 178789
+< ok t=43755066
+> rx hex=15011011fa7956dac98515ab13e807908a56649fbe7bae785f54d78db6860d4b36623f0d164edd926321f1b53f8997a2f4facef3b5a3ed5120ccc6c25a914e4aa3cb75ea7df9 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 278083
+< ok t=44033149
+> rx hex=1501391130ce3c6635436ace310b52a889ad7317f4d6be2297ab1cae73076c30352ddba3d5a4d0e513bd014fb6e1938d64644720721a6c8a87a0f6815b2a8e1ad99425eca225 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 281164
+< ok t=44314313
+> rx hex=15012b1145cfa027006390511942cdd09a926cde11ca4fa83bb0a012bcbeb13c74ce8449f41b9796d8010e3618df0b7013511bef3b8cfa7fab42ae8868629babf5b868fe74ff snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 314100
+< ok t=44628413
+> rx hex=15012211cb76ee901002c0ee7da0c2e25c34990e8de5803cc114ba85e350060ebc2b603a14e1874d591e8eb151836dbda6d20eb7a8a0f65eb6a986df342357d19eef8ecbf09e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 384701
+< ok t=45013114
+> rx hex=15012d118c0b781d1c296c9f22a9846c3c773d221a6201ed917e7cadf59918be2e2c24f5828aa55887f3be3911dc2fdc4298a3d21ffc snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 236099
+< ok t=45249213
+> rx hex=15014911f2dfdbfcb77bbd1d79a598689be5b42d59760c02877e834fef1a868ee79f6c00155862d3e712eaa4222c2542a237229fc8c4 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 237086
+< ok t=45486299
+> rx hex=15011d11560fdb6a585bb044c1ce2c9019785380e2985affeaef70c60a9e1e948b36a53db2096395adfb9867b3d7148769f35d79f37e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 132388
+< ok t=45618687
+> rx hex=15012c11e8cc9146b2e353c52ea8568c63fb196f3e4bfceae81a420216265f5f76763c25eaf497d20f823a72c7e8d0f2093472c484dc snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 284731
+< ok t=45903418
+> rx hex=15013f119273aeff3d34650b509610ab040cf9a3a544fc7fef5ad92ec88dd850536c3ca9ce7a84b900442c0c41daea5c953ae933a63e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 365165
+< ok t=46268583
+> rx hex=15012111e74ec9538855aae9a870d8dc5d2a5385d6eb2a4abc4432d90c70fc824ead0593165e854de587cc03f9fee39ea09d737ede5661af3d1e258c99dd57311522d5747bc8 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 162343
+< ok t=46430926
+> rx hex=15012b1148cce29d8412b7414f09a555b27d8ad01943c0664a2192fb34e3e791c8bbb22a00bf150d0e9bdb245040ff6a8d12e343193682ab7b70af50b5bc525447859b4f4bc5 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 166011
+< ok t=46596937
+> rx hex=150127111fadfc272dd3e348d651545af0b013a972450b87ca83b94e9f2ab3f368b2521c71d50585e8107a16343b21ba86346945946b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 368792
+< ok t=46965729
+> rx hex=15012811380db122066a7b3bb6eae0f86d5630eedfceb22418645c3f517d1abd8c55706b89449292973a419845c216c26434a1ec4eaa snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 138273
+< ok t=47104002
+> rx hex=150149118ac75544bfbd3bab818635abdfa88cf5bdfcf42cc3098bebc8f4ee3285685faffdbabfd4e83c372d88d65b91426d72eedaf3 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 297770
+< ok t=47401772
+> rx hex=15011011b71a900c3918eaa788ebac8ed6043ffcc325b49cf14afd081995862631b48ff6e923f06084e3049b3cf08a5d727c07b035a53515386997405b07a1b040765cf9c26b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 154252
+< ok t=47556024
+> rx hex=150128110862edaa6554fefbb6251e49fe739d9ac0dffc85f67f4fd117b5b4383ed50e671e5d4394f7b062db4ee0b8a3124d8bf917f2 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 251620
+< ok t=47807644
+> rx hex=15012311274d82881a08c5bc29e87f7322a5a0e649a2a7b916a76bcef7f93640b20bb1f7e1cef02283fd2ed8bb6fd1d068d086426d68 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 199332
+< ok t=48006976
+> rx hex=15011c1121957a92d319010aeb18833c6ae06d0f2c30412151bc5364b13cc985dee5852f098f36167ec17f1ad8caa006125c8fef4295 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 325355
+< ok t=48332331
+> rx hex=15011a11ab0c811d01578e7dec4c882a6da7e5241b58b50eeed40d561aa6e9086f869853e1e06634de76f997d550a26ba013ce00b5a2c8d130154923236ecc5b31229ecd528e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 343637
+< ok t=48675968
+> rx hex=15011e11e69d6c62973e6157a9eb92620540aa84d5df391427cade3674682f650e83edf788a8dd99764442ba578eeeb59231980cf88a1a4b23c631bb10b38dbc3e290f1a0134 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 189694
+< ok t=48865662
+> rx hex=150122112e1a657d6ca457378f691ef083a7d2453967803574c4459c4b4735ff4acd8420c4da57a9250e76fe0eb390ecd997476d870c2536e1f4711e7472ecb06a8176396a78 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 274026
+< ok t=49139688
+> rx hex=15011b11568cb4dbe1de28491e90fd9e0b01628ee1939aa789a2a22de37a9c9aa9e9440cce9368f8198c04970d6216a173ecc4804ca5 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 248628
+< ok t=49388316
+> rx hex=15011e1120f9979da64b0b4e5b02eab1ad70613e4a19b2ef8cc39f4cec1dbd5e6a225f1b377845c2b2135eccac2a3c7da92ac220849d6035e4be6b544fc7d322538abb711215 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 172713
+< ok t=49561029
+> rx hex=15014511f6e4215a825ce6dc13f98d308b891032dad9925c41c4479a93eb50abe11db416a1a4a395fc991cafb6d338cde8599db45360 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 355036
+< ok t=49916065
+> rx hex=150135112a04d5db11b2e4068c8d7ab867ceab4c7212c5f7ce28189a94de14e78f498c57c634815ec1c898da6bd2c19ef9fd385f4417 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 221796
+< ok t=50137861
+> rx hex=1501101146557ee0f655effdafddf8d08c60d4acbe942fa8d0e5244ff7dafd10c091a1eef5e0472ac22b62b00f54c9ed996416faa3b5 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 175459
+< ok t=50313320
+> rx hex=15012011ee647ba04494d7b4117f4530c410f8036731dfdf283af3be200f9ebff936941525f07f91ed22655d8a78eb42ba3a257dae62959879ccf8c6e45e2906a96bba33a799 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 140046
+< ok t=50453366
+> rx hex=15012711594af8ba14fdcd1990a2386f100e251c9b95fe533de14dcf55b5a5203310097e56f6f829c6227e35f631635c7686eb5dde16 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 217069
+< ok t=50670435
+> rx hex=150114111c3a976931e06f2ddca8aa70ac137ff0cc06f8a1ccc5a1107676596b373fde2059b4f8fb03781608e9a3adcc8c9676d18088 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 333998
+< ok t=51004433
+> rx hex=150121116d271cab53075fba97efd6858d598aa1bd9ce3e08ad25108ffbcc154661d1993196a05e60f5a0bae2ac6b7faf19c081633409f48bf4174c332fdcddd0c7ab7e81b60 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 334847
+< ok t=51339280
+> rx hex=15014711003de668ce75116688876c66121ddba716e304a1f62b46d1a5cb30bc936c3041b4b1affda16dfed2bdf5c7bd796d7bb9bbefdeef2d3d7acf7912da09eb877431840d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 310726
+< ok t=51650006
+> rx hex=1501291139260a71ff7d49ed27efed1850b09a8f38f7272b6751a39e1e84ebe750d91a6861fde2ca5ddad010c5f810a425939e06a71d40fa25cf3038fb212c8ce7fe592cb8f1 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 311222
+< ok t=51961228
+> rx hex=15014311188edfb5cf6c922b9aa32b58b89dac68b1af94aefc62562df924dd84a3d4799f09e57b71ddd3aa1cf8d5b4c547ec2c16fe42 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 327995
+< ok t=52289223
+> rx hex=15011a118e8fc13abe946953b8e5e4f5537a336914a5754e3b500dbfecf3fd5238542dd190704261309aeda7a650d5d1b99cac078865 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 393237
+< ok t=52682460
+> rx hex=15014511aea5a9d70d2f029ab5f5c7e90705d46e63c0fb9d5edc4322a99e1b279608bbc705a910c169d104e49deea07f92563f30447d43166d14dc61f7fb06b081dc678511a7 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 142805
+< ok t=52825265
+> rx hex=150138119b7ecb63050263e8c5ff2cf5b6869fec4043dcc6a2dcfcbd47363803b1d5b880738f204e736c458a634b87a2eb1c279d6568a221c68dab0a2f9e7eba315a10eda57b snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 236431
+< ok t=53061696
+> rx hex=150112119df497af018993f666ce8b157fa2d85c986cc6883aa1ef3d4d2124c24f4673f402ee1318360bcf0dd98abf67a32db6c0784e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 329581
+< ok t=53391277
+> rx hex=15011211a16e1ebcb8b4fa7c6d1ecce405bea0e53c6626e95e6f7dcd90dc096037afc062f4c679218bfc17470aae957a016fc202f99d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 139990
+< ok t=53531267
+> rx hex=150146114614bbe68f226ca3341f5ee6e27986920cce6762f9fb0db46371cf86d3bf9dcd847950e53b2f6c7c37d25c73891f1c4be888 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 280544
+< ok t=53811811
+> rx hex=15011b11c017e1d3e98edc87f5edb4af191353805ceccbcdb0ebab79209627fca666359c305be42c9b6aa5e66bc3af04271a923d4878179e54f6d8afea47c6c8aa7c0c4e0a02 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 132255
+< ok t=53944066
+> rx hex=1501451135f054edc173e3f4d8cca2d2027a3c2886d4f575a0393dbb8787d4adef491a7f4dd9e764a6d1e5ba6db6daaf643db31ee0299bb3ec012e176abe5711fef190d5af3e snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 214145
+< ok t=54158211
+> rx hex=150127110e77e3cac19fbc368367e5881aed654758f0d075b3bca6d0e5890b5d3881ed17720da2fc2593c465775a1a7deaf62ef21083 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli spam
+< ok spam drop; threshold 80; scored 133; flagged 3; dropped 3; warmed up
+
+# Ordinary talk passes.
+> adv 60000
+< ok t=54218211
+> rx hex=150133115bc19cd880478e2134c932a2261e8f9cffc568cf39c1a2aa45e5417317786d272072 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 30000
+< ok t=54248211
+> rx hex=15013311019ea4a241c22b44219bbe2636a2b3d5450e96df549d453148efa6db6c0906acb3210e693c460f004ca19c9d7747235041bf snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 30000
+< ok t=54278211
+> rx hex=150133113ff4eaed952c5ea0860b15e885d4675ce5d47198059dfb187b38e80aae848776cf98 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+# The known line again: dropped, and the airtime counted as saved.
+> adv 20000
+< ok t=54298211
+> rx hex=150133111668b05b6401adcdabc563ac36351172f04610791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=300 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 20000
+< ok t=54318211
+> rx hex=150133112fb660ab16c71ce96be5480f66ab3809492710791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=300 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 20000
+< ok t=54338211
+> rx hex=15013311a6b5c5009eba356b8f610e3b685ed640f0e710791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=300 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 20000
+< ok t=54358211
+> rx hex=15013311e4a3342427e9cf43d7d39053c29d36c903b310791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=300 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli spam
+< ok spam drop; threshold 80; scored 140; flagged 7; dropped 7; warmed up
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=1200 eval=1200 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+# Shadow counts what it would have dropped.
+> cli spam shadow
+< ok OK - spam shadow
+> adv 20000
+< ok t=54378211
+> rx hex=1501331164770e32c71c704db1c81fb370f96c7d74e010791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=300 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli spam
+< ok spam shadow; threshold 80; scored 141; flagged 8; dropped 7; warmed up
+> cli spam drop
+< ok OK - spam drop
+
+# A rule decides first: a forward rule lets the message through, a drop rule drops it, and neither is a spam drop,
+# though both messages are scored.
+> cli add sender=^Wd5$ action=forward
+< ok OK - rule 0 added
+> cli add sender=^Wd6$
+< ok OK - rule 1 added
+> adv 20000
+< ok t=54398211
+> rx hex=15013311fe2346f8ff651e051876996236b6562abf2910791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=forward content=forward cand=1 dec=1
+> adv 20000
+< ok t=54418211
+> rx hex=15013311347c80aa90c4c91e8969fb3e17377771770510791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> adv 20000
+< ok t=54438211
+> rx hex=1501331165cfff609aefbaab93195dd48d0526b3028210791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=0 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> cli spam
+< ok spam drop; threshold 80; scored 144; flagged 11; dropped 8; warmed up
+> cli stats
+< ok lim:0 abort:0 air:1s:80%; hits: 0:1 1:1
+> cli clear
+< ok OK - rules cleared (chans kept)
+# Only messages the node can read are scored: none on an unknown channel, and no group data.
+> adv 20000
+< ok t=54458211
+> rx hex=150133bef786474ceb0699b688f778e5536febff1e0c23ba2d7e61371c1b4eb77147c06596c3e20a4461e171c3811cf1ce22b7c52e477d907c5c0943b141c6994e2eeb8e87ef snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> rx hex=190133114e660e08b5047c8fcb63a474e74efc58856310791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli spam
+< ok spam drop; threshold 80; scored 144; flagged 11; dropped 8; warmed up
+# The filter off, or spam off: nothing is scored.
+> cli off
+< ok OK - filter off
+> adv 20000
+< ok t=54478211
+> rx hex=1501331151d48fc0b61be8ce79a31961250a8eb8cdf710791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> cli spam
+< ok spam drop; threshold 80; scored 144; flagged 11; dropped 8; warmed up
+> cli on
+< ok OK - filter on
+> cli spam off
+< ok OK - spam off
+> adv 20000
+< ok t=54498211
+> rx hex=15013311a4eafc0f33faec1f5ba3665b7446e660947110791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli spam
+< ok spam off; threshold 80; scored 144; flagged 11; dropped 8
+# Switched on again it starts to learn again.
+> cli spam drop
+< ok OK - spam drop
+> adv 20000
+< ok t=54518211
+> rx hex=1501331154351fed090320920d6b9bb7ed18656ddc8510791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli spam
+< ok spam drop; threshold 80; scored 145; flagged 11; dropped 8; warming up 6h
+> cli spam reset
+< ok OK - spam counters reset
+> cli spam
+< ok spam drop; threshold 80; scored 0; flagged 0; dropped 0; warming up 6h
+
+# The mode and the threshold are kept over a restart, in our file in the block after the version 7 part
+# (PARITY.md #16); what was learned is not. At the defaults there is no block.
+> cli spam threshold 65
+< ok OK - spam threshold 65
+> flush
+< ok t=54521211 save=1
+> cfg get
+< ok hex=070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011 dp=0 spam=2:65
+! PARITY#16 ok hex=070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd720000000000000000000000000000000010114a46581a010400020202411d19
+> reboot
+< ok
+> cli spam
+< ok spam drop; threshold 65; scored 0; flagged 0; dropped 0; warming up 6h
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:65 scored=0 flagged=0 dropped=0 warm=21600
+> cli spam off
+< ok OK - spam off
+> cli spam threshold 80
+< ok OK - spam threshold 80
+> flush
+< ok t=3000 save=1
+> cfg get
+< ok hex=070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+> reboot
+< ok
+> cli spam
+< ok spam off; threshold 80; scored 0; flagged 0; dropped 0

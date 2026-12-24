@@ -1,0 +1,119 @@
+# A build without the spam scorer (PARITY.md #18): the reference always has it.
+#! capacity 8 8 64 128 0
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
+> cli on
+< ok OK - filter on
+# Refused, whatever follows, and nothing changes.
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
+> cli spam
+< ok spam off; threshold 80; scored 0; flagged 0; dropped 0
+! PARITY#18 ok Err - no spam scorer in this build
+> cli spam shadow
+< ok OK - spam shadow
+! PARITY#18 ok Err - no spam scorer in this build
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=1:80 scored=0 flagged=0 dropped=0 warm=21600
+! PARITY#18 ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
+> wipe
+< ok
+> cli on
+< ok OK - filter on
+> cli spam drop
+< ok OK - spam drop
+! PARITY#18 ok Err - no spam scorer in this build
+> wipe
+< ok
+> cli on
+< ok OK - filter on
+> cli spam threshold 50
+< ok OK - spam threshold 50
+! PARITY#18 ok Err - no spam scorer in this build
+> wipe
+< ok
+> cli on
+< ok OK - filter on
+> cli spam reset
+< ok OK - spam counters reset
+! PARITY#18 ok Err - no spam scorer in this build
+> cli spam wat
+< ok Err - usage
+! PARITY#18 ok Err - no spam scorer in this build
+> cli spam off
+< ok OK - spam off
+! PARITY#18 ok Err - no spam scorer in this build
+
+# Messages pass as if there were no scorer; the dead pairs work as in a full build.
+> wipe
+< ok
+> cli on
+< ok OK - filter on
+> rx hex=15013311a7b082a5128d339589490819a6cc97e5981f snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli deadpair on
+< ok OK - deadpair on
+> rx hex=01013380b100000002 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=900000
+> rx hex=01013380b100000003 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=1800000
+> rx hex=01013380b100000004 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=2700000
+> rx hex=01013380b100000005 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=3600000
+> rx hex=01013380b100000006 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=4500000
+> rx hex=01013380b100000007 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=5400000
+> rx hex=01013380b100000008 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=6300000
+> rx hex=01013380b100000009 snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=7200000
+> rx hex=01013380b10000000a snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=8100000
+> rx hex=01013380b10000000b snr=0 region=* air=0 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=9000000
+> cli deadpair
+< ok on; pairs 1/128; dead 1; refused req 2 anon 0; probes 0; timed out 0
+
+# A mode and a threshold from a full build's file are kept, so that they are there again after an upgrade.
+#! parity16 len=8
+> cfg put 070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd720000000000000000000000000000000010114a46581a01040002020232e957
+< ok
+> reboot
+< ok
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
+! PARITY#16 ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:50 scored=0 flagged=0 dropped=0 warm=21600
+> cli add hops=1
+< ok OK - rule 0 added
+> flush
+< ok t=3000 save=1
+> cfg get
+< ok hex=0701010100000001010000010001000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004aec5075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+! PARITY#16 ok hex=0701010100000001010000010001000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004aec5075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd720000000000000000000000000000000010114a46581a01040002020232e957
+> wipe
+< ok
+> cli on
+< ok OK - filter on
