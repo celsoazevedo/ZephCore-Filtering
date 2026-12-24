@@ -29,6 +29,8 @@ set(AREA_FILTER_core ${AREA_FILTER_pattern} FilterCodec.cpp AdvertLimiter.cpp Pa
 set(AREA_FILTER_cli ${AREA_FILTER_core} FilterCli.cpp)
 set(AREA_FILTER_vectors ${AREA_FILTER_cli})
 set(AREA_FILTER_mesh ${AREA_FILTER_cli})
+list(APPEND FILTER_AREAS spam)
+set(AREA_FILTER_spam SpamScorer.cpp)
 
 # AREA_ZEPHCORE_<area>: ZephCore sources beyond the common set, relative to zephcore/.
 set(AREA_ZEPHCORE_mesh
