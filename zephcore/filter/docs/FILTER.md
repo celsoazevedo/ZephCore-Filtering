@@ -301,10 +301,12 @@ forgets the history (`OK - advert cache cleared`); the third shows the window an
   after 48 h 4 min at the earliest and 54 h 56 min at the latest. MeshCore repeaters send a flood advert every 47
   hours by default: a window of 40 hours or less relays them all, and 48 relays every second one.
 - **It can hold back a node it has never relayed.** The repeater keeps a compact record instead of a list of nodes,
-  and now and then two nodes look the same in it. This is rare: in a simulation, at most 1 advert in 1,000 with up to
-  2,000 nodes.
-- **Boards with 64 KB of RAM or less** have a smaller record. They limit only about 220 nodes per window; the adverts of
-  any others are relayed as if there were no limit.
+  and now and then two nodes look the same in it, sometimes several times in a row. In a simulation with a 48-hour
+  window and every node sending an advert each 47 hours, it hit about 1 advert in 1,000 with 2,000 nodes, and almost
+  none with 1,000. With an advert each 12 hours it hit 1 in 13 and 1 in 140.
+- **Boards with 64 KB of RAM or less** have a smaller record. They limit about 220 nodes per window, fewer when many new
+  ones appear at once; the adverts of any others are relayed as if there were no limit. In the same simulation, the
+  mix-ups stayed below 1 advert in 150, whatever the number of nodes up to 2,000.
 - The window counts adverts this repeater actually **relayed**, not every advert it heard. An advert refused
   after the filter (by `set repeat off`, a hop limit, a region rule, or loop detection) does not use up the
   node's window; one queued for sending that never makes it onto the air does.
