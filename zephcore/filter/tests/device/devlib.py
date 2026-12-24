@@ -33,9 +33,8 @@ REBOOT_DELAY_S = 2.0        # CommonCLI::scheduleReboot
 CONSOLE_LINE_MAX = 255      # server_main_common.cpp CLI_LINE_BUF_SIZE - 1
 FILTER_FILE = "/repeater/jfilter"      # inside the LittleFS volume (/lfs/repeater/jfilter)
 PREV_FILE = "/repeater/filter_cfg"     # the file of 1.18.3-f1 to 1.19.0-f1, moved at boot, then deleted
-LEGACY_FILE = "/repeater/filter"       # the file of f1 and f2, moved at boot; upstream's FwdFilter now writes it
-WORD = "jfilter"            # the filter's command word (FilterCli.h FILTER_CLI_WORD); f1 to 1.19.0-f1 used `filter`
-REF_WORD = "filter"         # the reference's word, which ZephCore's own dead-pair filter answers since 1.19.1
+LEGACY_FILE = "/repeater/filter"       # the file of f1 and f2, moved at boot; upstream's FwdFilter table since 1.18.3
+WORD = "filter"             # the filter's command word (FilterCli.h FILTER_CLI_WORD); 1.19.1-f1 used `jfilter`
 
 
 class LinkClosed(Exception):
@@ -631,7 +630,7 @@ class FilterNative:
         return out.decode("ascii").rstrip("\n")
 
     def cli(self, text):
-        """Reply bytes of `filter <text>` (the protocol's word), as the reference would print them."""
+        """Reply bytes of `filter <text>`, as the console would print them."""
         resp = self.raw("cli " + esc(text) if text else "cli")
         if not resp.startswith("ok"):
             raise CheckError("filter_native: %s" % resp)
@@ -685,27 +684,9 @@ SESSION_DIR = REPO / "zephcore" / "filter" / "tests" / "differential" / "session
 PASSIVE = {"version", "selftest", "dump", "time", "adv", "loop", "flush", "self"}
 
 
-def cli_line(text, word=WORD):
+def cli_line(text):
     """The console line of a command: the word, then a space and `text` (bytes) if any."""
-    return word.encode() + ((b" " + text) if text else b"")
-
-
-def _usage_word(reply, frm, to):
-    head = b"Err - usage: " + frm.encode() + b" "
-    if reply is not None and reply.startswith(head):
-        return b"Err - usage: " + to.encode() + b" " + reply[len(head):]
-    return reply
-
-
-def as_reference(reply):
-    """A console reply (bytes) as the reference and filter_native word it: a usage reply naming the command
-    word names `filter` there."""
-    return _usage_word(reply, WORD, REF_WORD)
-
-
-def as_ours(reply):
-    """The inverse of as_reference(): a reference or filter_native reply as this firmware words it."""
-    return _usage_word(reply, REF_WORD, WORD)
+    return WORD.encode() + ((b" " + text) if text else b"")
 
 
 def typeable(text):
@@ -775,7 +756,7 @@ def parse_status(s):
 
 
 def parse_chans(s):
-    """`jfilter chan list` -> [(index, name, tag)], and the next index if the list continues."""
+    """`filter chan list` -> [(index, name, tag)], and the next index if the list continues."""
     s = s or ""
     nxt = None
     m = re.search(r"; next=(\d+)$", s)
@@ -785,7 +766,7 @@ def parse_chans(s):
 
 
 def all_lines(con, first):
-    """Every line of a paginated `jfilter list` / `jfilter chan list`."""
+    """Every line of a paginated `filter list` / `filter chan list`."""
     out = []
     start = 0
     for _ in range(64):
@@ -824,10 +805,10 @@ def fresh_diff(snap):
     one reason per difference; empty when fresh."""
     out = []
     if snap["on"] is None:
-        out.append("`%s` gave no status line (%r)" % (WORD, snap["status"]))
+        out.append("`filter` gave no status line (%r)" % snap["status"])
     elif snap["on"]:
         out.append("the filter is on (as a board that ran 1.18.2-zephcore-f1 saves at its first boot, or "
-                   "because `%s on` was typed)" % WORD)
+                   "because `filter on` was typed)")
     if snap["hours"]:
         out.append("advert window %dh" % snap["hours"])
     if snap["rules"] != ["no rules"]:
@@ -841,19 +822,19 @@ def is_fresh(snap):
     return not fresh_diff(snap)
 
 
-def reset_fresh(con, word=WORD):
+def reset_fresh(con):
     """Put the filter in a fresh node's state with commands only (no erase), the filter off. Returns the
     replies."""
-    out = [con.cmd(word + " clear").s]
+    out = [con.cmd("filter clear").s]
     for _ in range(40):
-        items, _ = parse_chans(con.cmd(word + " chan list").s)
+        items, _ = parse_chans(con.cmd("filter chan list").s)
         if not items:
             break
         name = items[-1][1]
-        out.append(con.cmd('%s chan del "%s"' % (word, name) if " " in name else "%s chan del %s" % (word, name)).s)
-    out.append(con.cmd("%s chan add Public %s" % (word, PUBLIC_PSK_HEX)).s)
-    out.append(con.cmd(word + " ratelimit advert 0").s)
-    out.append(con.cmd(word + " off").s)
-    out.append(con.cmd(word + " ratelimit clear").s)
-    out.append(con.cmd(word + " stats reset").s)
+        out.append(con.cmd('filter chan del "%s"' % name if " " in name else "filter chan del %s" % name).s)
+    out.append(con.cmd("filter chan add Public %s" % PUBLIC_PSK_HEX).s)
+    out.append(con.cmd("filter ratelimit advert 0").s)
+    out.append(con.cmd("filter off").s)
+    out.append(con.cmd("filter ratelimit clear").s)
+    out.append(con.cmd("filter stats reset").s)
     return out

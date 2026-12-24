@@ -7,10 +7,10 @@
     hostile.py storage  ...
     hostile.py powercut ...
 
-console  random and malformed `jfilter` commands from the CLI grammar (tests/differential/fuzzgen.py), raw
+console  random and malformed `filter` commands from the CLI grammar (tests/differential/fuzzgen.py), raw
          bytes (overlong lines, control bytes, NULs, no newline), bursts faster than the replies, other
-         repeater commands (ZephCore's own `filter` among them), `region load`, and the same commands as CLI
-         messages over the mesh from a logged-in admin, with and without the `xx|` header.
+         repeater commands, `region load`, and the same commands as CLI messages over the mesh from a
+         logged-in admin, with and without the `xx|` header, some with the alias `jfilter`.
 packets  a flood of fuzzgen-steered, valid, malformed, truncated and random packets through the stand-in
          radio while rules of every kind are active (content rules on stored channels, path, region,
          throttle, prob, hops, len, snr, hsize, the advert limit), with console edits during the flood.
@@ -42,12 +42,13 @@ SAFE_CMDS = [
     "ver", "board", "clock", "get name", "get public.key", "get radio", "get repeat", "get af", "get tx",
     "get flood.max", "get advert.interval", "get role", "neighbors", "stats-core", "stats-radio",
     "stats-packets", "clear stats", "region", "region list", "fwd", "fwd list", "fwd stats", "fwd help",
-    "filter", "filter status", "filter dead", "filter top", "filter on", "filter off", "filter clear",
-    "filter list", "filterx", "get acl", "advert", "discover.neighbors", "get cad.stats", "get dutycycle",
+    "filter status", "filter dead", "filter top", "get acl", "advert", "discover.neighbors", "get cad.stats",
+    "get dutycycle",
     "region put RobZ", "region remove RobZ", "region put #RobY", "region remove #RobY", "region default RobZ",
     "fwd add both deny route=direct hops=60", "fwd del 0", "fwd clear", "set name Robust", "get name",
-    "jfilterx", "JFILTER", " jfilter", "   jfilter list", "jfilter\tlist", "ab|jfilter", "ab|jfilter list",
-    "zz|jfilter chan list", "a|jfilter", "|||jfilter", "ab|", "ab|jfilterx", "jfilter ", "jfilter  ", "time 1800000000",
+    "filterx", "FILTER", " filter", "   filter list", "filter\tlist", "ab|filter", "ab|filter list",
+    "zz|filter chan list", "a|filter", "|||filter", "ab|", "ab|filterx", "filter ", "filter  ", "time 1800000000",
+    "jfilter", "jfilterx", "jjfilter", "ab|jfilter list", "j", "jfilter chan list",
     "get lat", "get lon", "log", "stats", "help",
 ]
 
@@ -145,7 +146,7 @@ class ConsolePhase(Phase):
         self.admin = None
 
     def grammar_text(self):
-        """One `jfilter` argument string from the fuzzer's CLI grammar, as raw bytes."""
+        """One `filter` argument string from the fuzzer's CLI grammar, as raw bytes."""
         self.gen.blocks = []
         x = self.rng.random()
         if x < 0.1:
@@ -161,12 +162,13 @@ class ConsolePhase(Phase):
         text, other = self.grammar_text()
         if other is not None:
             return other
-        return b"jfilter" + (b" " + text if text else b"")
+        word = b"jfilter" if self.rng.random() < 0.1 else b"filter"
+        return word + (b" " + text if text else b"")
 
     def junk(self):
         g = self.rng
         n = g.choice([0, 1, 3, 10, 50, 200, 255, 256, 300, 600, 1500])
-        alphabet = g.choice([bytes(range(256)), b"\x00\x01\x02\x7f\x08\x1b[A\x03\x04\x1a", b"jfilter add=\"|*^$\\ ",
+        alphabet = g.choice([bytes(range(256)), b"\x00\x01\x02\x7f\x08\x1b[A\x03\x04\x1a", b"filter add=\"|*^$\\ ",
                      b"\r\n\r\n\r", b"\x00"])
         return bytes(g.choice(alphabet) for _ in range(n))
 
@@ -203,8 +205,8 @@ class ConsolePhase(Phase):
         elif x < 0.8:
             cmd = self.junk()[:150]
         else:
-            cmd = g.choice([b"jfilter", b"jfilter list", b"jfilter chan list", b"jfilter stats", b"jfilter ratelimit",
-                            b"filter", b"filter top"])
+            cmd = g.choice([b"filter", b"filter list", b"filter chan list", b"filter stats", b"filter ratelimit",
+                            b"jfilter", b"filter top"])
         if g.random() < 0.4:
             cmd = g.choice([b"ab", b"zz", b"\x01\x02", b"||", b"  "]) + b"|" + cmd
         if g.random() < 0.08:
@@ -244,8 +246,8 @@ class ConsolePhase(Phase):
     def remote_compare(self):
         """A read-only command over the mesh and on the console: same reply."""
         g = self.rng
-        cmd = g.choice([b"jfilter", b"jfilter list", b"jfilter chan list", b"jfilter list 1", b"jfilter ratelimit",
-                        b"filter", b"filter dead"])
+        cmd = g.choice([b"filter", b"filter list", b"filter chan list", b"filter list 1", b"filter ratelimit",
+                        b"jfilter list", b"filter dead"])
         hdr = g.choice([b"", b"", b"ab|"])
         self.replies_quiet()
         self.con.drain(quiet=0.3, limit=5.0)
@@ -292,7 +294,7 @@ class ConsolePhase(Phase):
                 self.con.send_raw(self.junk())
                 self.counts["junk"] += 1
             elif x < 0.42:
-                self.con.send_raw(b"jfilter add text=" + bytes(g.randrange(33, 127) for _ in range(g.choice([250, 256, 400, 1000]))) + b"\r")
+                self.con.send_raw(b"filter add text=" + bytes(g.randrange(33, 127) for _ in range(g.choice([250, 256, 400, 1000]))) + b"\r")
                 self.counts["overlong"] += 1
             elif x < 0.50:
                 burst = [self.grammar_line() if g.random() < 0.6 else self.other_cmd() for _ in range(g.randint(5, 80))]
@@ -354,24 +356,24 @@ class PacketPhase(Phase):
 
     def setup_rules(self):
         c = self.con
-        c.cmd("jfilter clear")
+        c.cmd("filter clear")
         for r in self.regions:
             c.cmd("region put %s" % r)
         for name, psk in (("#test", None), ("priv", bytes(range(16))), ("#robust", None)):
-            c.cmd("jfilter chan add %s%s" % (name, (" " + psk.hex()) if psk else ""))
+            c.cmd("filter chan add %s%s" % (name, (" " + psk.hex()) if psk else ""))
         self.channels = {"Public": rlib.PUBLIC_PSK, "#test": oc.hashtag_secret("#test"), "priv": bytes(range(16)),
                  "#robust": oc.hashtag_secret("#robust")}
         bad = []
         for r in BASE_RULES:
-            rep = c.cmd("jfilter " + r).s or ""
+            rep = c.cmd("filter " + r).s or ""
             if not rep.startswith("OK"):
                 bad.append("%s -> %s" % (r, rep))
         gen = fuzzgen.Gen(self.args.seed + 1)
         for _ in range(8):
             txt = gen.gen_add()
-            c.cmd(("jfilter " + txt)[:255])
-        c.cmd("jfilter ratelimit advert 1")
-        c.cmd("jfilter on")
+            c.cmd(("filter " + txt)[:255])
+        c.cmd("filter ratelimit advert 1")
+        c.cmd("filter on")
         if bad:
             self.notes.append("base rules refused: %s" % bad)
         return bad
@@ -419,12 +421,12 @@ class PacketPhase(Phase):
                     edit_gen.gen_cli()
                     item = edit_gen.blocks[-1][-1]
                     text = oc.unesc(item[4:]) if item.startswith("cli ") else b""
-                    line = (b"jfilter " + text)[:255]
+                    line = (b"filter " + text)[:255]
                     if any(b in line for b in (0, 8, 10, 13, 127)):
                         continue
                     self.con.cmd(line)
                     self.counts["edits"] += 1
-                self.con.cmd("jfilter stats")
+                self.con.cmd("filter stats")
                 next_edit = time.monotonic() + self.rng.uniform(5, 20)
             if time.monotonic() >= next_restore:
                 self.setup_rules()
@@ -447,7 +449,7 @@ class PacketPhase(Phase):
             time.sleep(0.2)
         st = self.probe("after the flood")
         self.notes.append("final status: %r" % st)
-        self.notes.append("final stats: %r" % self.con.cmd("jfilter stats").s)
+        self.notes.append("final stats: %r" % self.con.cmd("filter stats").s)
         if st["cache"] > st["max_cache"]:
             raise Finding("advert cache above capacity: %r" % st)
         self.reload_check("packet flood end")
@@ -465,7 +467,7 @@ class StoragePhase(Phase):
         g = self.rng
         for _ in range(n):
             pat = "".join(g.choice("abcdefgh") for _ in range(g.randint(20, 60)))
-            self.con.cmd("jfilter add sender=^%s text=%s type=txt hsize=4 action=forward" % (pat[:40], pat[:60]))
+            self.con.cmd("filter add sender=^%s text=%s type=txt hsize=4 action=forward" % (pat[:40], pat[:60]))
 
     def check_identity(self, label):
         k = self.con.cmd("get public.key").s
@@ -499,7 +501,7 @@ class StoragePhase(Phase):
         a = self.args
         self.boot(erase=True)
         self.check_identity("first boot")
-        self.con.cmd("jfilter on")
+        self.con.cmd("filter on")
         self.add_big_rules(4)
         self.reload_check("storage setup")
         it = 0
@@ -520,19 +522,19 @@ class StoragePhase(Phase):
                 self.add_big_rules(g.randint(1, 6))
             elif x < 0.7:
                 for _ in range(g.randint(1, 5)):
-                    self.con.cmd("jfilter chan add #r%d" % g.randrange(1000))
+                    self.con.cmd("filter chan add #r%d" % g.randrange(1000))
             elif x < 0.85:
-                self.con.cmd("jfilter del 0")
-                self.con.cmd("jfilter del 0")
+                self.con.cmd("filter del 0")
+                self.con.cmd("filter del 0")
             else:
-                self.con.cmd("jfilter clear")
+                self.con.cmd("filter clear")
             time.sleep(SAVE_WAIT)
             s1 = self.snapshot()
             saved = self.saves(mark)
             self.counts["saves_ok" if saved else "saves_failed"] += 1
             # a second edit after a failed save: is the whole state written then?
             if not saved and g.random() < 0.5:
-                self.con.cmd("jfilter del %d" % max(0, len(s1["rules"]) - 1))
+                self.con.cmd("filter del %d" % max(0, len(s1["rules"]) - 1))
                 time.sleep(SAVE_WAIT)
                 s1 = self.snapshot()
                 saved = self.saves(mark)
@@ -658,9 +660,7 @@ class StoragePhase(Phase):
                     raise Finding("filter_cfg moved (%s): it is still there, or jfilter is not" % how)
                 self.boot()
             if full:
-                # the move could not be written, nor the save 3 s later. The next boot moves the file again;
-                # but ZephCore's own boot load (since 1.19.1) may have written its table over the old file of
-                # f1 and f2: those settings are then lost, which is counted and noted, not a finding.
+                # the move could not be written, nor the save 3 s later: the next boot moves the file again
                 time.sleep(SAVE_WAIT)
                 self.fw.stop()
                 cfg_now = self.fw.file_get()
@@ -670,20 +670,15 @@ class StoragePhase(Phase):
                 if cfg_now is not None:
                     want = rlib.fn_snapshot(self.fn, cfg_now)
                     self.counts["%s_full_saved" % source] += 1
-                elif src_now != data and source == "legacy" and data[:1] == b"\x07":
-                    want = fresh
-                    self.counts["legacy_full_lost"] += 1
-                    self.notes.append("full volume: the old file (%s) was replaced by ZephCore's table before "
-                                      "jfilter could be written; settings lost" % how)
                 elif src_now != data:
-                    raise Finding("full volume (%s): filter_cfg changed before jfilter was written" % how)
+                    raise Finding("full volume (%s): the old file changed before jfilter was written" % how)
                 else:
                     self.counts["%s_full_kept" % source] += 1
                 if not rlib.same_state(again, want):
                     raise Finding("old file moved on a full volume (%s): the next boot shows other state: %s" %
                                   (how, rlib.state_diff(again, want)))
             elif self.rng.random() < 0.3:
-                self.con.cmd("jfilter add type=ack hsize=4")
+                self.con.cmd("filter add type=ack hsize=4")
                 self.reload_check("after a damaged file (%s)" % how)
             if full:
                 self.fw.stop()
@@ -712,19 +707,19 @@ class PowercutPhase(Phase):
     def edit(self, nrules):
         g = self.rng
         if nrules >= 12 or (nrules > 2 and g.random() < 0.4):
-            return "jfilter del %d" % g.randrange(nrules)
+            return "filter del %d" % g.randrange(nrules)
         x = g.random()
         if x < 0.6:
             pat = "".join(g.choice("abcxyz") for _ in range(g.randint(1, 60)))
-            return "jfilter add sender=^%s type=txt hsize=4 action=forward" % pat
+            return "filter add sender=^%s type=txt hsize=4 action=forward" % pat
         if x < 0.8:
-            return "jfilter chan add #pc%d" % g.randrange(10000)
-        return "jfilter ratelimit advert %d" % g.randint(1, 720)
+            return "filter chan add #pc%d" % g.randrange(10000)
+        return "filter ratelimit advert %d" % g.randint(1, 720)
 
     def run(self):
         a = self.args
         self.boot(erase=True)
-        self.con.cmd("jfilter on")
+        self.con.cmd("filter on")
         self.reload_check("power-cut setup")
         used = []
         end = self.t0 + a.minutes * 60
@@ -735,7 +730,7 @@ class PowercutPhase(Phase):
             old = self.snapshot()
             nrules = 0 if old["rules"] == ["no rules"] else len(old["rules"])
             if len(old["chans"]) >= 30:
-                self.con.cmd("jfilter chan del %s" % old["chans"][-1].split(":")[1])
+                self.con.cmd("filter chan del %s" % old["chans"][-1].split(":")[1])
                 time.sleep(SAVE_WAIT)
                 old = self.snapshot()
             line = self.edit(nrules)

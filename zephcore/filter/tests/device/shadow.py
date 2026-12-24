@@ -11,7 +11,7 @@ against a prediction from its packet log.
 The repeater must run a build with boards/common/packet_logging.conf (RAW/RX/TX lines on the console).
 The tool switches the filter on (rules count only while it is on), installs counting rules
 (action=forward: they never drop anything), zeroes the counters, records the console's packet log for
-the chosen time, reads `jfilter stats`, and puts the filter back in a fresh node's state (off). It then
+the chosen time, reads `filter stats`, and puts the filter back in a fresh node's state (off). It then
 feeds the recorded receptions, in order, to filter_native (ZephCore's filter on ZephCore's mesh core,
 tests/differential), switched on and holding the same rules and channels and the repeater's public key,
 and compares the predicted hits per rule with the repeater's.
@@ -43,16 +43,16 @@ SEEN_TABLE = 160              # SimpleMeshTables.h MAX_PACKET_HASHES
 SEEN_MARGIN = 20              # marks of unknown hash (own transmissions) the model may have missed
 
 DEFAULT_RULES = [
-    "jfilter add chan=Public type=txt action=forward",
-    "jfilter add route=direct action=forward",
-    "jfilter add type=advert hops=[2,*] action=forward",
-    "jfilter add type=advert action=forward",
-    "jfilter add type=txt action=forward",
-    "jfilter add type=msg,req,response,anonreq action=forward",
-    "jfilter add type=path,ack prob=50 action=forward",
-    "jfilter add hops=[3,*] action=forward",
-    "jfilter add len=[*,40] snr=[*,-5] action=forward",
-    "jfilter add action=forward",
+    "filter add chan=Public type=txt action=forward",
+    "filter add route=direct action=forward",
+    "filter add type=advert hops=[2,*] action=forward",
+    "filter add type=advert action=forward",
+    "filter add type=txt action=forward",
+    "filter add type=msg,req,response,anonreq action=forward",
+    "filter add type=path,ack prob=50 action=forward",
+    "filter add hops=[3,*] action=forward",
+    "filter add len=[*,40] snr=[*,-5] action=forward",
+    "filter add action=forward",
 ]
 
 RAW_RE = re.compile(r"^(?P<dt>.*?) RAW: (?P<hex>[0-9A-Fa-f]*)$")
@@ -174,8 +174,8 @@ def classify(recs, node_pub):
 
 
 def rule_args(line):
-    """The text after the command word of a setup line; captures before 1.19.1-zephcore-f1 used `filter`."""
-    for w in (devlib.WORD + " ", devlib.REF_WORD + " "):
+    """The text after the command word of a setup line; captures of 1.19.1-zephcore-f1 use `jfilter`."""
+    for w in (devlib.WORD + " ", "jfilter "):
         if line.startswith(w):
             return line[len(w):]
     return None
@@ -255,18 +255,18 @@ def compare(capture, fn_exe, out=print):
 def record(con, setup, seconds, settle, progress=print, during=None):
     """Switch the filter on, install the rules, zero the counters, record, read the hits. Returns the
     capture."""
-    r = con.cmd("jfilter on").s
+    r = con.cmd("filter on").s
     if r != "OK - filter on":
-        raise CheckError("jfilter on answered %r" % r)
+        raise CheckError("filter on answered %r" % r)
     for c in setup:
         r = con.cmd(c).s or ""
         if not r.startswith("OK"):
             raise CheckError("%r answered %r" % (c, r))
-    con.cmd("jfilter ratelimit advert 0")
+    con.cmd("filter ratelimit advert 0")
     t_end = time.monotonic() + settle
     while time.monotonic() < t_end:
         con.pump(0.2)
-    start = con.cmd("jfilter stats reset")
+    start = con.cmd("filter stats reset")
     if start.s != "OK - filter stats reset":
         raise CheckError("stats reset answered %r" % start.s)
     if during:
@@ -278,7 +278,7 @@ def record(con, setup, seconds, settle, progress=print, during=None):
         if time.monotonic() - last > 30:
             last = time.monotonic()
             progress("recording: %d packet lines, %d s left" % (len(con.packets), t_end - time.monotonic()))
-    stats = con.cmd("jfilter stats")
+    stats = con.cmd("filter stats")
     lines = [t for off, _, t in con.packets if start.off_reply <= off <= stats.off_echo]
     history = [t for off, _, t in con.packets if off < start.off_reply]
     return {"setup": setup, "device_hits": parse_hits(stats.s), "device_stats": stats.s,
@@ -352,7 +352,7 @@ def main():
     ap.add_argument("--minutes", type=float, default=30.0, help="recording time")
     ap.add_argument("--settle", type=float, default=30.0,
                     help="seconds of packet log before counting starts (feeds the duplicate model)")
-    ap.add_argument("--rules", help="file of `jfilter add ... action=forward` lines (default: a built-in set)")
+    ap.add_argument("--rules", help="file of `filter add ... action=forward` lines (default: a built-in set)")
     ap.add_argument("--filter-native", help="filter_native executable (tests/differential/build.py)")
     ap.add_argument("--capture", default=None, help="write the capture here (default shadow-<time>.json)")
     ap.add_argument("--log", default=None, help="console log (default shadow-<time>.log)")
@@ -393,10 +393,10 @@ def main():
     capture = None
     changed = False         # nothing is sent that changes the board before the freshness gate has passed
     try:
-        probe = con.cmd("jfilter").s or ""
+        probe = con.cmd("filter").s or ""
         st = devlib.parse_status(probe)
         if st is None:
-            raise CheckError("`jfilter` answered %r: no filter in this firmware" % probe)
+            raise CheckError("`filter` answered %r: no filter in this firmware" % probe)
         caps = (st["max_rules"], st["max_chans"], st["max_cache"])
         snap = filter_snapshot(con)
         if fresh_diff(snap) and not args.discard_filter_config:
@@ -435,8 +435,8 @@ def main():
                 time.sleep(SAVE_DELAY_S + 0.6)   # the restored state is what the file holds
             except (Exception, KeyboardInterrupt) as e:
                 print("WARNING: could not restore the fresh filter state (%s: %s); restore it by hand: "
-                      "`jfilter clear`, `jfilter chan del <name>` for each channel, `jfilter chan add Public %s`, "
-                      "`jfilter ratelimit advert 0`, `jfilter off`" % (type(e).__name__, e, devlib.PUBLIC_PSK_HEX),
+                      "`filter clear`, `filter chan del <name>` for each channel, `filter chan add Public %s`, "
+                      "`filter ratelimit advert 0`, `filter off`" % (type(e).__name__, e, devlib.PUBLIC_PSK_HEX),
                       file=sys.stderr)
         target.stop()
         log.close()
