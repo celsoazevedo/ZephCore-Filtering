@@ -164,12 +164,42 @@
     },
     {
       "id": "FILT-CORE-052",
-      "name": "The cache evicts its oldest entry when full, clears without touching counters, and is off at 0 h",
+      "name": "The history clears without touching counters, starts over when the window changes, and is off at 0 h",
       "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
     },
     {
       "id": "FILT-CORE-053",
-      "name": "AdvertLimiter on its own: key offsets, minute stamps, reset, a clock that steps back",
+      "name": "AdvertLimiter on its own: the whole key and nothing else, minute stamps, resets, a clock that steps back",
+      "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-054",
+      "name": "An origin is held for the window and to the end of the ring's eighth slice, to the minute",
+      "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-055",
+      "name": "The ring turns bucket by bucket, over gaps of 7, 8 and many slices, and the count ages without traffic",
+      "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-056",
+      "name": "Many origins are held without eviction, and origins that share the old four key bytes are told apart",
+      "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-057",
+      "name": "Origins never relayed are refused as often as a Bloom filter predicts, for random and for similar keys",
+      "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-058",
+      "name": "Long random traffic agrees with a map of origin to minute, but for the predicted false positives",
+      "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-059",
+      "name": "The same adverts get the same answers at any uptime, across 2^32 ms and its multiples",
       "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
     },
     {
@@ -446,6 +476,11 @@
       "id": "FILT-CORE-136",
       "name": "A stored region list may end in a comma: the names before it match, nothing else does",
       "source": "zephcore/filter/tests/unit/core_cov_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-180",
+      "name": "Dead pairs in PacketFilter: off at first, gated by both switches, refusals billed, counters reset with the stats",
+      "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
     }
   ]
 }
