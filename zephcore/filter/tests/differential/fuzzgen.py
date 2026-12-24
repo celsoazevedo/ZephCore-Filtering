@@ -36,6 +36,7 @@ from oracle_client import (PUBLIC_PSK, esc, group_payload, group_text, hashtag_s
                            channel_hash, packet)
 import capacity as caplib  # noqa: E402
 import cfgcodec  # noqa: E402
+import errkinds  # noqa: E402
 import fuzzcmp  # noqa: E402
 
 # Payload types and routes.
@@ -705,7 +706,7 @@ class Gen:
 
     def gen_cfg_file(self):
         """A config file: valid, or damaged in one of the ways a load must survive. Never a version
-        byte 3..6 (PARITY #3) nor non-zero rule padding (PARITY #9): those are probes."""
+        byte 3..6 (PARITY #3), non-zero rule padding, or a wrong channel hash (PARITY #9): those are probes."""
         g = self.rng
         rules = [self.rand_rule_dict() for _ in range(min(self.max_rules, g.choice([0, 1, 2, 3, 5, 8, 32])))]
         chans = [self.rand_chan_record() for _ in range(min(self.max_chans, g.choice([0, 1, 2, 4, 32])))]
@@ -772,7 +773,7 @@ class Gen:
             data = data[:g.randrange(len(data) + 1)]   # truncated anywhere, header included
         elif g.random() < 0.05:
             data = data + bytes(g.randrange(256) for _ in range(g.randint(1, 60)))
-        return data
+        return cfgcodec.right_hashes(data)
 
     # ------------------------------------------------------------ probes of documented differences
 
@@ -809,6 +810,22 @@ class Gen:
             self.m.nrules = 0
             self.emit("#! parity3 len=6", "cfg put " + data.hex() if data else "cfg put", "reboot", "dump",
                       self.cli("list"), self.cli("chan list"), "wipe", self.onoff())
+        elif k == "parity9" and self.max_chans and g.random() < 0.3:
+            # wrong channel hashes: the reference works them out again at the boot after a save
+            chans = []
+            for _ in range(g.randint(1, min(3, self.max_chans))):
+                rec = bytearray(self.rand_chan_record())
+                rec[49] ^= g.randrange(1, 256)
+                chans.append(bytes(rec))
+            data = cfgcodec.build([self.rand_rule_dict() for _ in range(g.randint(0, min(2, self.max_rules)))], chans)
+            self.m.boot()
+            self.m.t = 3000
+            self.m.channels = {"Public": PUBLIC_PSK}
+            self.m.nrules = 0
+            self.emit("#! parity9 hash=1 len=9", "cfg put " + data.hex(), "reboot", "dump",
+                      self.cli("ratelimit advert %d" % g.randint(1, 720)), "flush", "reboot", "dump", "wipe",
+                      self.onoff())
+            self.m.boot()
         elif k == "parity9":
             rules = []
             for _ in range(g.randint(1, min(4, self.max_rules))):
@@ -1683,9 +1700,13 @@ def limit_origins(blocks, most):
                 t += 3000
             elif it in ("reboot", "wipe"):
                 t, hours, heard = 0, None if it == "reboot" else 0, {}
-            elif verb in ("cli", "jcli") and "ratelimit advert " in rest.replace('"', ""):
-                n = re.fullmatch(r"ratelimit advert (\d{1,3})", rest)
-                hours = int(n.group(1)) if n and int(n.group(1)) <= 720 else None
+            elif verb in ("cli", "jcli") and "ratelimit" in rest.replace('"', ""):
+                tok = errkinds.tokens(rest)
+                if (len(tok) == 3 and tok[:2] == ["ratelimit", "advert"] and re.fullmatch(r" *[+-]?\d+", tok[2]) and
+                        0 <= int(tok[2]) <= 720):
+                    if hours is not None and int(tok[2]) != hours:
+                        heard = {}   # a new window starts with an empty history
+                    hours = int(tok[2])
             pkt = fuzzcmp.parse_wire(bytes.fromhex(rest[4:].split(" ")[0])) if re.match(
                 "rx hex=(?:[0-9a-f]{2})+ ", it) else None
             if pkt is not None and pkt[0] in (0, 1) and pkt[1] == T_ADVERT and len(pkt[3]) >= 100:

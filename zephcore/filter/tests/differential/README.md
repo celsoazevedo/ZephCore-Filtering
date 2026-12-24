@@ -159,6 +159,7 @@ compared until a `wipe`, or a `cfg put`/`cfg rm` then a `reboot` with no save be
 | 32-bit save timer | PARITY #4 | the generator puts a `flush` before any step that would leave 2^31 ms without a loop. Probe `parity4`: an edit, a jump of k*2^32 + d (d < 3000), then the first loop saves here only and the loop at 3000 - d later saves there only, after which the files are equal |
 | v3..6 files | PARITY #3 | probe `parity3`: ours loads the empty state; ends with `wipe` |
 | padding | PARITY #9 | probe `parity9`: after an edit and a save, ours' file is the reference's with padding zeroed and rule CRCs recomputed |
+| channel hashes | PARITY #9 | probe `parity9` with `hash=1`: a file with wrong channel hashes. Both load them as they are; at the boot after a save the reference works them out again and ours keeps them, so the dumps may differ in exactly those bytes |
 | non-finite snr | PARITY #10 | probe `parity10`: ours answers `Err - bad snr interval` (unless the list is full); `clear` follows |
 | file larger than the build | PARITY #7 | builds holding fewer than 32 rules or channels only; the generator keeps every other file within the build's capacity. Probe `parity7`: a file announcing more rules or channels than the build holds (at most 32) boots the reference empty and loads the records that fit here; nothing is compared until the probe's `wipe` |
 | short direct TRACE | CORE#1 | probe `core1`, below: the rx may differ as described there, and only then the first dump after it, only in the airtime totals and the rule counters the hook moved; the probe ends at its `wipe` |
@@ -176,7 +177,7 @@ compared until a `wipe`, or a `cfg put`/`cfg rm` then a `reboot` with no save be
 PARITY #1 (file names, backup) shows only through `fs` and through a backup the protocol cannot create
 with `cfg` (`cfg put`/`cfg rm` remove it); `fuzz.py selfcheck` reports the one self-check case it fails,
 `backup_repair`, as expected. #5 is the capacity option itself. Inputs the generator never produces
-outside their probe: version bytes 3..6, non-zero padding, snr endpoints that are not finite or have
+outside their probe: version bytes 3..6, non-zero padding, wrong channel hashes, snr endpoints that are not finite or have
 |x * 4| >= 2^31, a node key starting `00`, a direct TRACE whose cut-off next entry names this node, a direct TRACE naming this node more than four
 times, and an
 ANON_REQ that verifies under the all-zero secret from a small-order key.

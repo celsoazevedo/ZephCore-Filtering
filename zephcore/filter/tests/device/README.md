@@ -258,6 +258,12 @@ A native build needs only a few of the modules: before `west update`, `west conf
 '-.*,+zephyr,+littlefs,+mbedtls,+tf-psa-crypto,+picolibc,+loramac-node,+lora-basics-modem,+cmsis,+cmsis_6,+hal_nordic,+segger,+zcbor'`
 cuts the download to about 1.5 GB per workspace. Without these builds the step is reported as skipped.
 
+The dead-pair step (`nativesim/deadpairs.py`, about 9 minutes) runs plain ZephCore until its own filter has saved a
+dead pair, then this firmware on the same flash image, on accelerated time: about 15 simulated hours for each of
+two cases, ZephCore's filter left on and left off. It checks every verdict on flood requests and logins (refused,
+let through once an hour, and relayed again after an answer), with counters equal to `filter_native`'s, and that
+ZephCore's table and switch are unchanged at the end. It needs `up-inject` too.
+
 The room-server and companion comparison needs an unmodified tree beside `zephyr/`, exported once from
 the host with full paths, so `.gitattributes` still checks the loramac-node patches out with CRLF:
 `git archive HEAD zephcore | docker exec -i <container> sh -c 'mkdir -p /tmp/up && tar x -C /tmp/up &&
@@ -297,7 +303,7 @@ the filter fresh and saved, relaying on, and the node name and regions as found,
 during it, with an `INTERRUPTED:` summary; for `shadow.py`, that it changes nothing on a board that is not
 fresh, without filter_native, or with an unreadable public key, and that an interruption is followed by
 the restore and its save, and a second one during the restore by a warning),
-`nativesim/build.sh`, `nativesim/run.sh`, `nativesim/roles.py`, `nativesim/upgrade.py`, `nativesim/lfsimg.c`,
-`nativesim/lora_inject/`, `nativesim/inject.{conf,overlay}`, `nativesim/printk_pty.conf`,
+`nativesim/build.sh`, `nativesim/run.sh`, `nativesim/roles.py`, `nativesim/deadpairs.py`, `nativesim/upgrade.py`,
+`nativesim/lfsimg.c`, `nativesim/lora_inject/`, `nativesim/inject.{conf,overlay}`, `nativesim/printk_pty.conf`,
 and `nativesim/serial_harness.py` (keeps a PTY symlink pointing at the native build across reboots, so
 `check.py --port` runs its serial-port path against it).
