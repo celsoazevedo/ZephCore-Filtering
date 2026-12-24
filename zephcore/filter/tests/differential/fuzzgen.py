@@ -706,7 +706,7 @@ class Gen:
 
     def gen_cfg_file(self):
         """A config file: valid, or damaged in one of the ways a load must survive. Never a version
-        byte 3..6 (PARITY #3) nor non-zero rule padding (PARITY #9): those are probes."""
+        byte 3..6 (PARITY #3), non-zero rule padding, or a wrong channel hash (PARITY #9): those are probes."""
         g = self.rng
         rules = [self.rand_rule_dict() for _ in range(min(self.max_rules, g.choice([0, 1, 2, 3, 5, 8, 32])))]
         chans = [self.rand_chan_record() for _ in range(min(self.max_chans, g.choice([0, 1, 2, 4, 32])))]
@@ -773,7 +773,7 @@ class Gen:
             data = data[:g.randrange(len(data) + 1)]   # truncated anywhere, header included
         elif g.random() < 0.05:
             data = data + bytes(g.randrange(256) for _ in range(g.randint(1, 60)))
-        return data
+        return cfgcodec.right_hashes(data)
 
     # ------------------------------------------------------------ probes of documented differences
 
@@ -810,6 +810,22 @@ class Gen:
             self.m.nrules = 0
             self.emit("#! parity3 len=6", "cfg put " + data.hex() if data else "cfg put", "reboot", "dump",
                       self.cli("list"), self.cli("chan list"), "wipe", self.onoff())
+        elif k == "parity9" and self.max_chans and g.random() < 0.3:
+            # wrong channel hashes: the reference works them out again at the boot after a save
+            chans = []
+            for _ in range(g.randint(1, min(3, self.max_chans))):
+                rec = bytearray(self.rand_chan_record())
+                rec[49] ^= g.randrange(1, 256)
+                chans.append(bytes(rec))
+            data = cfgcodec.build([self.rand_rule_dict() for _ in range(g.randint(0, min(2, self.max_rules)))], chans)
+            self.m.boot()
+            self.m.t = 3000
+            self.m.channels = {"Public": PUBLIC_PSK}
+            self.m.nrules = 0
+            self.emit("#! parity9 hash=1 len=9", "cfg put " + data.hex(), "reboot", "dump",
+                      self.cli("ratelimit advert %d" % g.randint(1, 720)), "flush", "reboot", "dump", "wipe",
+                      self.onoff())
+            self.m.boot()
         elif k == "parity9":
             rules = []
             for _ in range(g.randint(1, min(4, self.max_rules))):
