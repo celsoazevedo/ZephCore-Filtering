@@ -494,9 +494,20 @@ void PacketFilter::delChannel(int idx)
 	markEdited();
 }
 
+bool PacketFilter::readsContent() const
+{
+	if (!_enabled) return false;
+	if (FILTER_SPAM && spamMode() != SpamScorer::MODE_OFF) return true;
+	for (int i = 0; i < _num_rules; i++) {
+		const FilterRule &r = _rules[i].rule;
+		if (r.enabled && (r.type_mask == 0 || (r.type_mask & (FILTER_TYPE_GRP_TXT | FILTER_TYPE_GRP_DATA)))) return true;
+	}
+	return false;
+}
+
 int PacketFilter::searchChannelsByHash(const uint8_t *hash, mesh::GroupChannel dest[], int max_matches) const
 {
-	if (!_enabled) return 0;
+	if (!readsContent()) return 0;
 	int n = 0;
 	for (int i = 0; i < _num_channels && n < max_matches; i++) {
 		const FilterChannel &c = _channels[i];
@@ -676,10 +687,8 @@ uint8_t PacketFilter::checkContent(const mesh::Packet *pkt, uint8_t type, const 
 				   uint32_t est_air_ms)
 {
 	clearContentVerdict();
-	if (!_enabled) return FILTER_ACT_ALLOW;
 	if (type != PAYLOAD_TYPE_GRP_TXT && type != PAYLOAD_TYPE_GRP_DATA) return FILTER_ACT_ALLOW;
-	const bool scoring = FILTER_SPAM && spamMode() != SpamScorer::MODE_OFF;
-	if (_num_rules == 0 && !scoring) return FILTER_ACT_ALLOW;
+	if (!readsContent()) return FILTER_ACT_ALLOW;
 
 	char sender[MAX_PACKET_PAYLOAD + 1];
 	char text[MAX_PACKET_PAYLOAD + 1];
@@ -704,7 +713,7 @@ uint8_t PacketFilter::checkContent(const mesh::Packet *pkt, uint8_t type, const 
 
 #if FILTER_SPAM
 	/* every text feeds the scorer's history, and it decides the ones no rule did */
-	if (parsed && scoring) {
+	if (parsed && _spam.mode() != SpamScorer::MODE_OFF) {
 		const uint8_t first_hop = pkt->isRouteFlood() && pkt->getPathHashCount() > 0 ? pkt->path[0] : 0;
 		const uint8_t chash = pkt->payload_len > 0 ? pkt->payload[0] : 0;
 		const uint8_t score = _spam.evaluate((uint32_t)(now_ms / 1000u), first_hop, chash, sender,

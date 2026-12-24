@@ -444,7 +444,7 @@
     },
     {
       "id": "FILT-CLI-149",
-      "name": "The scorer gets every group text once, with an empty name when it has none, and no group data",
+      "name": "The scorer gets every group text once, with its first hop and time and an empty name when it has none, and no group data",
       "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
     }
   ]

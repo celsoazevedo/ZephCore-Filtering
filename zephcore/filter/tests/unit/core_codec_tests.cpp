@@ -1485,4 +1485,13 @@ TEST(ruleValidity, "FILT-CORE-010", "filterRuleValid: the reference's validRule(
 	CHECK(filterRuleValid(r));
 	r.chan_flags = 0x04;
 	CHECK(!filterRuleValid(r));
+
+	r = defaultRule();
+	r.src_count = FILTER_SRC_MAX;
+	CHECK(filterRuleValid(r));
+	r.src_count = FILTER_SRC_MAX + 1;
+	CHECK(!filterRuleValid(r));
+	r = defaultRule();
+	r.rssi.flags = 0x20;
+	CHECK(!filterRuleValid(r));
 }

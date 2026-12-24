@@ -1063,6 +1063,7 @@ TEST(cliSharedHash, "FILT-CLI-022", "Reference: chan add says when a second dist
 			}
 			const std::string other = findKeyWithTag(tag);
 			CHECK(startsWith(t.cli("chan add other " + other), "OK "));
+			CHECK(startsWith(t.cli("add"), "OK "));   /* keys are offered while a rule reads content */
 			mesh::GroupChannel dest[4];
 			CHECK(t.f.searchChannelsByHash(&tag, dest, 4) == 2);
 		}

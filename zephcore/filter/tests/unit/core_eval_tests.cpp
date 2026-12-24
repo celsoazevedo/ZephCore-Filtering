@@ -1821,6 +1821,14 @@ TEST(evalRuleList, "FILT-CORE-033", "addRule defaults and capacity, delete and m
 		memset(bad.text, 'x', sizeof(bad.text));
 		CHECK(!f.updateRule(0, bad));
 		CHECK(f.rule(0).action == FILTER_ACT_FORWARD && f.rule(0).path.count == 0 && f.rule(0).text[0] == 0);
+
+		/* replaceRule refuses the same, and then changes nothing; else the counters and the window start over */
+		f.takeEdited();
+		CHECK(!f.replaceRule(0, bad) && !f.replaceRule(1, r) && !f.replaceRule(-1, r) && !f.takeEdited());
+		CHECK(f.rule(0).action == FILTER_ACT_FORWARD && f.ruleStats(0).hits == 2);
+		CHECK(f.replaceRule(0, r) && f.takeEdited());
+		CHECK(f.ruleStats(0).hits == 0 && f.ruleStats(0).throttle_pass == 0);
+		CHECK(f.checkPacket(&adv, 3000, NULL, 0) == FILTER_ACT_ALLOW && f.ruleStats(0).throttle_pass == 1);
 	}
 }
 

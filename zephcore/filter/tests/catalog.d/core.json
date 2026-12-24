@@ -229,7 +229,7 @@
     },
     {
       "id": "FILT-CORE-065",
-      "name": "searchChannelsByHash: keys on the hash, aliases offered once, capacity, nothing while off",
+      "name": "searchChannelsByHash: keys on the hash, aliases offered once, capacity, and only when something reads content",
       "source": "zephcore/filter/tests/unit/core_channels_tests.cpp"
     },
     {
@@ -305,6 +305,11 @@
     {
       "id": "FILT-CORE-094",
       "name": "Property: any byte string loads to a valid state that saves and reloads unchanged",
+      "source": "zephcore/filter/tests/unit/core_property_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-095",
+      "name": "Property: with no key offered, as when nothing reads content, everything comes out as with the message decrypted",
       "source": "zephcore/filter/tests/unit/core_property_tests.cpp"
     },
     {
@@ -530,6 +535,11 @@
     {
       "id": "FILT-CORE-180",
       "name": "Dead pairs in PacketFilter: off at first, gated by both switches, refusals billed, counters reset with the stats",
+      "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-181",
+      "name": "The origins held by mistake are the very ones the reference's limiter holds",
       "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
     }
   ]
