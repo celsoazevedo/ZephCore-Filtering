@@ -464,3 +464,12 @@ TEST(CliCommandWord, "FILT-CLI-141", "filterCliArgs() takes `filter` and `jfilte
 		CHECK(filterCliArgs(c) == NULL);
 	}
 }
+
+TEST(CliListRange, "FILT-CLI-151", "list starts at any rule of a full list, and refuses the index after it")
+{
+	CliNode n;
+	for (int i = 0; i < FILTER_MAX_RULES; i++) n.add("hops=" + std::to_string(i));
+	const std::string last = std::to_string(FILTER_MAX_RULES - 1);
+	n.expect("list " + last, last + ": drop hops=[" + last + "," + last + "]");
+	n.expect("list " + std::to_string(FILTER_MAX_RULES), "Err - usage: list [<start-idx>]");
+}

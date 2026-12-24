@@ -142,6 +142,10 @@ TEST(TextParseSeparators, "FILT-CORE-101",
 	CHECK(textRule("", "^a:", body(": a: b")) == DROP);
 	CHECK(textRule("", "^b$", body(": a: b")) == ALLOW);
 	CHECK(textRule("^a:b$", "", body("a:b: ")) == DROP);
+
+	/* a plaintext too short to have a body has no text, which is not an empty text */
+	CHECK(textRule("", "^$", Bytes(4, 0)) == ALLOW);
+	CHECK(textRule("", "^$", Bytes(5, 0)) == DROP);
 }
 
 TEST(TextParseTrims, "FILT-CORE-102",
