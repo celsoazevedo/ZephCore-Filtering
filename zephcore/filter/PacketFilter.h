@@ -220,11 +220,11 @@ public:
 	void noteRxRssi(const mesh::Packet *pkt, float rssi_dbm);
 
 	/* Forwarding check for a received packet; returns FILTER_ACT_ALLOW, _DROP or _FORWARD. A verdict
-	 * stashed by checkContent() for this same packet (pointer and content hash) is returned as is;
-	 * otherwise the non-deferred enabled rules are scanned and, unless that drops, a flood advert is
-	 * checked against the advert window. The stash is consumed either way. est_air_ms is the
-	 * estimated airtime of relaying the packet: added to airEvaluatedMs() and, on a drop, to
-	 * airSavedMs(). Always ALLOW while the filter is off. */
+	 * stashed by checkContent() for this same packet object is returned as is; otherwise the
+	 * non-deferred enabled rules are scanned and, unless that drops, a flood advert is checked
+	 * against the advert window. The stash is consumed either way. est_air_ms is the estimated
+	 * airtime of relaying the packet: added to airEvaluatedMs() and, on a drop, to airSavedMs().
+	 * Always ALLOW while the filter is off. */
 	uint8_t checkPacket(const mesh::Packet *pkt, uint64_t now_ms, const char *region, uint32_t est_air_ms);
 
 	/* Call when the repeater has decided to relay the packet (the end of allowPacketForward): starts a
@@ -249,7 +249,8 @@ public:
 			     const uint8_t *data, size_t len, uint64_t now_ms, const char *region,
 			     uint32_t est_air_ms);
 
-	/* Forget the stashed verdict. Call before each received packet. */
+	/* Forget the stashed verdict. Call before each received packet: the pool reuses packet objects, and a
+	 * dropped message leaves its verdict behind. */
 	void clearContentVerdict() { _stash.pkt = NULL; }
 
 	/* Write to dest[0..] the stored channels whose on-air hash is hash[0], in store order, for the mesh
@@ -301,7 +302,6 @@ private:
 	uint32_t      _budget_aborts;
 	struct {
 		const mesh::Packet *pkt;           /* NULL = nothing stashed */
-		uint8_t             hash[MAX_HASH_SIZE];
 		uint8_t             verdict;
 	} _stash;
 	struct {
