@@ -277,14 +277,8 @@ class _Adapter:
 
 
 def snapshot(cmd):
-	"""Status line, every rule and every channel, through cmd(line) -> reply text."""
-	a = _Adapter(cmd)
-	return {"status": cmd(W), "rules": devlib.all_lines(a, W + " list"),
-		"chans": devlib.all_lines(a, W + " chan list")}
-
-
-def con_cmd(con):
-	return lambda line: con.cmd(line).s
+	"""devlib.filter_snapshot() through cmd(line) -> reply text."""
+	return devlib.filter_snapshot(_Adapter(cmd))
 
 
 # ---------------------------------------------------------------- edits
@@ -321,18 +315,23 @@ def _interval(rng, lo, hi, real=False):
 
 class Gen:
 	"""Random `filter ...` edit bursts that keep the configuration near capacity, using every kind of rule
-	condition, channels with derived and given keys, the advert window and on/off."""
+	condition, channels with derived and given keys, the advert window, dead pairs, the spam scorer, and on/off."""
 
 	def __init__(self, rng, model):
 		self.rng = rng
 		self.model = model
 		self.serial = 0
 
-	def rule(self, chans):
+	def rule(self, chans, verb="add"):
 		r = self.rng
-		keys = ["type", "route", "hops", "len", "snr", "path", "hsize", "chan", "chanhash", "region", "sender",
+		keys = ["type", "route", "hops", "len", "snr", "rssi", "path", "hsize", "chan", "chanhash", "region", "sender",
 			"text", "prob", "throttle", "action"]
 		parts = []
+		if r.random() < 0.25:           # src= does not go with group conditions or other types
+			keys = [k for k in keys if k not in ("type", "chan", "chanhash", "sender", "text")]
+			parts.append("src=" + ",".join("%02x" % r.randrange(256) for _ in range(r.randint(1, 4))))
+			if r.random() < 0.5:
+				parts.append("type=" + ",".join(r.sample(["req", "response", "msg", "path"], r.randint(1, 3))))
 		for k in r.sample(keys, r.randint(1, 7)):
 			if k == "type":
 				parts.append("type=" + ",".join(r.sample(TYPES[:-1], r.randint(1, 3))) if r.random() < 0.95
@@ -345,6 +344,8 @@ class Gen:
 				parts.append("len=" + _interval(r, 0, 255))
 			elif k == "snr":
 				parts.append("snr=" + _interval(r, -32, 31, real=True))
+			elif k == "rssi":
+				parts.append("rssi=" + _interval(r, -130, 0))
 			elif k == "path":
 				n = r.randint(1, 4)
 				w = r.randint(1, 2)
@@ -368,10 +369,10 @@ class Gen:
 				parts.append("throttle=%d" % r.randint(1, 65535))
 			elif k == "action":
 				parts.append("action=" + r.choice(["drop", "forward"]))
-		line = "filter add " + " ".join(parts)
+		line = "filter %s %s" % (verb, " ".join(parts))
 		while len(line) > 180:
 			parts.pop()
-			line = "filter add " + " ".join(parts)
+			line = "filter %s %s" % (verb, " ".join(parts))
 		return line
 
 	def chan_add(self):
@@ -385,13 +386,21 @@ class Gen:
 	def one(self, n, rmax, chans, cmax):
 		r = self.rng
 		m = len(chans)
-		w = {"add": 8 if n < rmax else 1, "del": (3 if n >= rmax - 1 else 1) if n else 0,
+		w = {"add": 7 if n < rmax else 1, "insert": 1, "replace": 1.5 if n else 0, "switch": 1.5,
+		     "del": (3 if n >= rmax - 1 else 1) if n else 0,
 		     "move": 2 if n > 1 else 0, "endis": 2 if n else 0, "clear": 0.04,
 		     "chan_add": 4 if m < cmax else 0.5, "chan_del": (2 if m >= cmax - 1 else 0.4) if m else 0,
 		     "rate": 1, "onoff": 1, "read": 0.6}
 		kind = r.choices(list(w), weights=list(w.values()))[0]
 		if kind == "add":
 			return self.rule(chans)
+		if kind == "insert":
+			return self.rule(chans, "insert %d" % r.randint(0, n))
+		if kind == "replace":
+			return self.rule(chans, "replace %d" % r.randrange(n))
+		if kind == "switch":
+			return "filter " + r.choice(["deadpair on", "deadpair off", "deadpair clear", "spam off", "spam shadow",
+						     "spam drop", "spam threshold %d" % r.randint(1, 100), "spam reset"])
 		if kind == "del":
 			return "filter del %d" % r.randrange(n)
 		if kind == "move":
@@ -410,7 +419,7 @@ class Gen:
 		if kind == "onoff":
 			return "filter " + r.choice(["on", "off"])
 		return r.choice(["filter list", "filter get %d" % r.randrange(max(n, 1)), "filter stats", "filter chan list",
-				 "filter ratelimit"])
+				 "filter ratelimit", "filter deadpair", "filter spam"])
 
 	def burst_len(self):
 		r = self.rng.random()
@@ -444,7 +453,8 @@ class Gen:
 
 def is_edit_reply(reply):
 	"""A reply that says the configuration changed (the firmware then pushes its save back by 3 s)."""
-	return bool(reply) and reply.startswith("OK") and "stats reset" not in reply and "cache cleared" not in reply
+	return bool(reply) and reply.startswith("OK") and not reply.endswith((" stats reset", " cache cleared",
+									       " counters reset", "deadpair cleared"))
 
 
 # ---------------------------------------------------------------- results

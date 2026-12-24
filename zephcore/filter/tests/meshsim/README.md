@@ -16,7 +16,7 @@ bash zephcore/filter/tests/meshsim/run.sh
 SKIP_BUILD=1 SEED=2 bash zephcore/filter/tests/meshsim/run.sh --only s0,s1
 ```
 
-It takes about 6 minutes after the build, needs TCP ports 5000 and 5001 free, and ends with
+It takes about 10 minutes after the build, needs TCP ports 5000 and 5001 free, and ends with
 `PASS: N checks, 0 failed` (exit status 0) or `FAIL: ...`. `west build` needs the Python package
 `jsonschema` (`pip install jsonschema` if the container lacks it). Logs go to `$OUT/run-seed<seed>/`
 (default `OUT=/work/build/meshsim`): `air.jsonl` (every transmit and every reception decision),
@@ -33,8 +33,9 @@ It takes about 6 minutes after the build, needs TCP ports 5000 and 5001 free, an
             bypass via R4
 ```
 
-The line `CA-R1-R2-R3-CB` is always up. R4 is linked to R1 and R3 only in the bypass scenario (s8), and
-to R2, with X behind it, only in the `path=` scenario (s5). Rules always go on R2, the middle repeater.
+The line `CA-R1-R2-R3-CB` is always up. R4 is linked to R1 and R3 only in the bypass scenarios (s8, s10), and
+to R2, with X behind it, only in the `path=` (s5) and `rssi=` (s12) scenarios. X is within R2's own range, at
+-115 dBm, only in s12 and s13. Rules always go on R2, the middle repeater.
 Before each scenario every repeater's filter is reset to the fresh state (off, no rules, `Public` only).
 
 ## What is real and what is not
@@ -44,9 +45,9 @@ Before each scenario every repeater's filter is reset to the fresh state (off, n
   adverts, channel messages, direct messages, logins, and remote CLI commands through the companion protocol,
   as an app does, and their apps' view of received messages is read back the same way. All encryption,
   signing, routing, path learning, ACKs, and relaying is the firmware's.
-- **Injected:** only X's packets: flood `TXT_MSG` packets with opaque payloads (built with
-  `oracle_client.packet`), which repeaters relay without decrypting. A real originator behind R4 would need a
-  third companion build; X keeps it to the one thing s5 needs, traffic whose first relay is R4.
+- **Injected:** only X's packets, built with `oracle_client.packet`: flood `TXT_MSG` packets with opaque
+  payloads, which repeaters relay without decrypting, and in s13 messages on Public under many names. A real
+  originator there would need a third companion build.
 - **The radio** is the test-only `lora_inject` device (../device/nativesim/lora_inject), used unchanged: one
   pair of files per node. The radio driver is not exercised.
 - **Seed:** `--seed` (`SEED`) fixes the air's loss decisions and each firmware's entropy (native_sim
@@ -70,8 +71,8 @@ Before each scenario every repeater's filter is reset to the fresh state (off, n
 
 ## The air (air.py)
 
-- **Range:** an undirected link list with a fixed SNR (8 dB on the line, 6 dB elsewhere) and RSSI per link,
-  switched on and off by the scenarios.
+- **Range:** an undirected link list with a fixed SNR and RSSI per link (8 dB and -85 dBm on the line, 6 dB and
+  -90 dBm on R4's links, -4 dB and -115 dBm between X and R2), switched on and off by the scenarios.
 - **Airtime:** the Semtech time-on-air formula lora_inject uses (explicit header, CRC on, preamble 32 at
   SF7), at the radio settings the repeaters report (`get radio`: 869.618 MHz, 62.5 kHz, SF7, CR 4/5). A
   reception is delivered at the end of the sender's airtime.
@@ -97,6 +98,9 @@ Before each scenario every repeater's filter is reset to the fresh state (off, n
 | s8 | `chan=#alpha` on R2 with the bypass R1-R4-R3 up | R2 still drops it, but it reaches CB via R4 |
 | s9 | 25% loss on every link and collisions, `chan=#alpha` on R2 | No #alpha message ever passes R2; R2's hits equal the #alpha packets it actually received |
 | s10 | The same `chan=#alpha prob=50` on R2 and R4, bypass up | Each message is dropped by both or relayed by both (the roll depends on the packet and the rule only); one dropped by both never gets past them; equal hits |
+| s11 | `src=<CA's ID byte>` on R2; a DM, an advert, and a Public message from CA, a DM from CB | CA's DM stops at R2; its advert and Public message, which carry no source byte, and CB's DM flow; hits equal CA's request, response, message, and path packets R2 judged |
+| s12 | `rssi=[*,-100)` on R2; X heard by R2 at -115 dBm, then through R4 at -90 dBm; then rules whose bounds are -115 | Only what R2 itself hears weakly stops; the bounds are inclusive or exclusive as written |
+| s13 | `filter spam drop` on R2; X sends one line under 8 random names, during the warm-up and after 130 names ended it; then `filter spam shadow` | Flagged but not dropped during the warm-up; after it the last copies stop at R2, while CA's message, a known name's short message over the same hop, and the same line on a channel R2 does not store flow; the drop count equals the copies not relayed; in shadow mode the copy flows |
 
 ## What this does not show
 

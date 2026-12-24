@@ -1,9 +1,9 @@
 # Device checks for the packet filter
 
 Tools that run the real repeater firmware and drive its console: `check.py` (console replies, saving,
-capacity, factory reset, damaged files, received packets, the absence of ZephCore's own filter, and remote
-admin), `shadow.py` (experimental: live traffic against a prediction), and `nativesim/` (the same firmware as
-a Linux process).
+dead pairs and the spam scorer, capacity, factory reset, damaged files, received packets, the absence of
+ZephCore's own filter, and remote admin), `shadow.py` (experimental: live traffic against a prediction), and
+`nativesim/` (the same firmware as a Linux process).
 
 **What has been run so far:** everything below under "Native checks", on the native_sim build in a
 Linux container (aarch64, Docker on macOS). **Nothing here has been run on a physical board.** The
@@ -40,16 +40,18 @@ filter list
 filter chan list
 ```
 
-A fresh filter answers `off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0;
-aborted 0`, `no rules`, and `0:Public:11`. On a board with 64 KB of RAM or less (the STM32WL boards, for
-example) the numbers after the slashes are `8`, `8`, and `32`; that is the build's capacity, not a fault.
+A fresh filter answers `off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0`,
+`no rules`, and `0:Public:11`. On a board with 64 KB of RAM or less (the STM32WL boards, for example) both
+numbers after the slashes are `8`, and `filter spam` answers `Err - no spam scorer in this build`; that is the
+build's capacity, not a fault.
 
 The tool refuses to start otherwise, changes nothing, and says what differs. A board that ran
 `1.18.2-zephcore-f1` answers `on; rules 0/32; ...` although nobody typed `filter on`: f1 saved the filter
 on at its first boot, and a file keeps the state it was saved with. Run the tool on such a board, or on
 one with rules you no longer need, with `--discard-filter-config`: it then resets the filter to the fresh
-state (off, no rules, only `Public`) before the first check and leaves it so at the end. If you have rules
-you want to keep, write them down first: the tool cannot read back the keys of private channels.
+state (off, no rules, only `Public`, dead pairs and the spam scorer off) before the first check and leaves it
+so at the end. If you have rules you want to keep, write them down first: the tool cannot read back the keys
+of private channels.
 
 Also send `ver`. An image of this fork answers with a version ending in `-f<N>`, such as
 `1.19.1-zephcore-f2 (Build: <date>)`; one without it is upstream ZephCore, whose own dead-pair filter answers
@@ -66,7 +68,7 @@ python3 zephcore/filter/tests/device/check.py --port /dev/ttyACM0
 (`/dev/cu.usbmodem...` on macOS, `COM5` on Windows.) Nothing else may have the port open. It takes
 about 15 minutes, longer on a slow USB-serial bridge. While it runs it:
 
-- types about 1000 commands and reboots the board about 8 times with `reboot` (the USB port goes away
+- types about 1200 commands and reboots the board about 8 times with `reboot` (the USB port goes away
   and comes back; the tool waits up to 30 s for the same port name to reappear);
 - sets the node name to `<name>-fc` and back;
 - adds temporary regions with `region put` (RAM only; removed at the end and gone after any reboot);
@@ -77,14 +79,15 @@ about 15 minutes, longer on a slow USB-serial bridge. While it runs it:
   back in the fresh state (off) at the end. Its capacity and timing rules all carry `hsize=4`, which
   never occurs on air, so they cannot match live traffic.
 
-The checks follow the capacity the board reports in `filter`: the capacity test fills exactly that many
-rules and channels, and only recorded sessions made at that capacity are replayed (18 sessions exist for
-32/32/512 and 5 for 8/8/32; the rest are counted as "recorded at another capacity", not as failures). The
-generated sequences need `filter_native` built at the same capacity, otherwise they are skipped:
+The checks follow the capacity the board reports in `filter`, `filter deadpair`, and `filter spam`: the
+capacity test fills exactly that many rules and channels, and only recorded sessions made at that capacity are
+replayed (18 sessions exist for the default and 5 for the small one; the rest are counted as "recorded at
+another capacity", not as failures). The generated sequences need `filter_native` built at the same capacity,
+otherwise they are skipped:
 
 ```sh
-python3 zephcore/filter/tests/differential/build.py                    # 32/32/512
-python3 zephcore/filter/tests/differential/build.py --capacity small   # 8/8/32
+python3 zephcore/filter/tests/differential/build.py                    # 32 rules, 32 channels, spam scorer
+python3 zephcore/filter/tests/differential/build.py --capacity small   # 8 rules, 8 channels, no spam scorer
 ```
 
 (CMake, Ninja, and a C++ compiler; `check.py` finds both builds by itself.)
@@ -110,7 +113,8 @@ If the board went away during that (a `reboot` the tool had typed runs 2 s later
 tries again. It then prints a warning for each thing it could not restore, and the last line starts with
 `INTERRUPTED:` (or `FAIL:`), never `PASS:`. To restore by hand: `filter clear`, `filter chan del <name>`
 for every channel, `filter chan add Public 8b3387e9c5cdea6ac9e5edbaa115cd72`, `filter ratelimit advert 0`,
-`filter off`, `set repeat on` if it says relaying was turned off, and `set name <name>` if it names one.
+`filter deadpair off`, `filter spam off`, `filter spam threshold 80`, `filter off`, `set repeat on` if it says
+relaying was turned off, and `set name <name>` if it names one.
 
 On a live repeater, packets keep arriving while the recorded sessions assume none. A reply that differs
 from the recording only in a traffic counter (`hits=`, `limiter`, ...) is counted as equal and listed
@@ -122,7 +126,7 @@ Each of these is code that has run so far only on the native build (with a stand
 a real SoC, radio, or flash. A packet log (`boards/common/packet_logging.conf` added to the build) makes
 items 2 and 4 visible on the console: an `RX` line for a received packet and, if relayed, a `TX` line of
 the same `type=` and `payload_len=` shortly after. Rules count and drop only while the filter is on:
-send `filter on` before items 1 to 5 and `filter off` after them to return to the fresh state.
+send `filter on` before items 1 to 7 and `filter off` after them to return to the fresh state.
 
 1. **A counting rule climbs with real traffic.** Send `filter add type=advert action=forward`, wait
    15 minutes, and send `filter get 0` twice a few minutes apart. Expect `forward type=advert hits=N air=0s`
@@ -144,7 +148,7 @@ send `filter on` before items 1 to 5 and `filter off` after them to return to th
    with `filter clear`. First execution on hardware of: `searchChannelsByHash` offering the stored key,
    the core decrypting with it, and `onGroupDataRecv` judging the decrypted text.
 4. **The advert limiter.** `filter ratelimit advert 1`, wait 30 minutes. Expect `filter ratelimit` to
-   show `cache N/512` growing as nodes advertise, and `filter` to show `limiter M` above 0 once a node's
+   show `cache N` growing as nodes advertise, and `filter` to show `limiter M` above 0 once a node's
    second advert arrives within the hour; in the packet log such an advert has an `RX` line and no `TX`
    line. Restore with `filter ratelimit advert 0`. First execution on hardware of: the per-origin window
    (`onForwardAllowed`, `AdvertLimiter`) on real adverts.
@@ -154,7 +158,15 @@ send `filter on` before items 1 to 5 and `filter off` after them to return to th
    `filter list` on serial showing the change. First execution over the air of: the `filter` command
    arriving through `onPeerDataRecv` with a sender timestamp, the remote reply limit, and the reply
    travelling back as a text message.
-6. **A power cut.** Send `filter add type=advert hsize=4`, wait 10 seconds, remove all power (USB and
+6. **Signal strength.** `filter add rssi=[*,0] action=forward`, then `filter add action=forward`, and wait
+   15 minutes. Expect `filter get 0` to count packets and `filter get 1` to stay at `hits=0`: every packet has a
+   signal strength, and it is below 0 dBm. Then replace rule 0 with bounds around a neighbour's RSSI from
+   the packet log (`filter replace 0 rssi=[-95,-85] action=forward`) and expect both rules to count. Clean up
+   with `filter clear`. First execution on hardware of: `noteRxRssi` with the radio driver's RSSI.
+7. **The spam scorer.** `filter spam shadow`, wait an hour on a mesh with traffic on Public. Expect `filter spam`
+   to show `scored N` growing by one per message, however many neighbours repeat it, and `flagged` near 0. Nothing
+   is dropped in this mode. Restore with `filter spam off`.
+8. **A power cut.** Send `filter add type=advert hsize=4`, wait 10 seconds, remove all power (USB and
    battery) for 10 seconds, power up: `filter list` shows the rule. Then send
    `filter add type=ack hsize=4` and remove power within one second: after power-up rule 0 is there and
    rule 1 is not (an edit is saved about 3 seconds after the latest change), and `filter` answers
@@ -168,12 +180,12 @@ send `filter on` before items 1 to 5 and `filter off` after them to return to th
 build with `boards/common/packet_logging.conf` added, and `filter_native` on the computer:
 
 ```sh
-python3 zephcore/filter/tests/differential/build.py         # add --capacity small for an 8/8/32 board
+python3 zephcore/filter/tests/differential/build.py         # add --capacity small for a board that holds 8 rules
 python3 zephcore/filter/tests/device/shadow.py --port /dev/ttyACM0 --minutes 30
 ```
 
 Like `check.py` it refuses a filter that is not fresh, changing nothing, unless
-`--discard-filter-config` is given. It switches the filter on, installs ten counting rules (on a board
+`--discard-filter-config` is given. It switches the filter on, installs eleven counting rules (on a board
 that holds 8, the first seven and the catch-all; `action=forward`, nothing is dropped), records for the
 given time (plus 30 s of settling), reads `filter stats`, restores the fresh filter (off), and prints a
 table: per rule, the repeater's count, the predicted count from the receptions it can decide, and the
@@ -240,8 +252,8 @@ the host with full paths, so `.gitattributes` still checks the loramac-node patc
 mv /tmp/up/zephcore /work/ws/zephcore-up'`.
 
 The repeater is checked at the default capacity and, as `rep-inject-small`, at the small-RAM one (8 rules,
-8 channels, and 32 advert origins, set with `-DCONFIG_ZEPHCORE_FILTER_MAX_*`), each against a `filter_native`
-built at the same capacity.
+8 channels, 64-byte advert buckets, and no spam scorer, set with `-DCONFIG_ZEPHCORE_FILTER_*`), each against a
+`filter_native` built at the same capacity.
 
 How the firmware runs without hardware:
 

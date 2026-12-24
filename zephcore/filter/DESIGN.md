@@ -76,7 +76,8 @@ Decisions that shape the code:
 - **RSSI.** A packet does not carry its RSSI, so `packetFilterReceives()` records the radio's last reading as the first
   thing in `onRecvPacket`, for every packet, filter on or off. There is one record, the packet's pointer and its dBm,
   which the next packet replaces; a packet other than the recorded one never matches `rssi=`. One is enough, as the core
-  finishes each packet before it reads the next ([PARITY.md](PARITY.md) #19).
+  finishes each packet before it reads the next ([PARITY.md](PARITY.md) #19). Should another packet finish arriving
+  before the hook runs, the reading is that packet's; the SNR has the same gap.
 - **Persisted format.** Two parts:
   1. The reference's version 7 layout: 5-byte header, 2-byte advert window, 190-byte rule records each closed by a
      CRC-16/CCITT-FALSE, and 50-byte channel records. The reference's byte fixtures port directly, the two
@@ -159,7 +160,7 @@ Decisions that shape the code:
   |---|---|---|
   | Rules | 32 | 8 |
   | Channels | 32 | 8 |
-  | Advert memory | 4 KB | 512 bytes, for 32 nodes per bucket (PARITY #19) |
+  | Advert memory | 4 KB | 512 bytes, for at most 32 nodes per bucket (`FILTER_ADVERT_BUCKET_ORIGINS`, PARITY #19) |
   | Dead pairs | 128 (1.8 KB) | 128 (1.8 KB) |
   | Spam scorer | 4 KB | not built |
   | `PacketFilter` in total | about 19 KB | about 4.6 KB |

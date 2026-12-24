@@ -178,7 +178,11 @@ class SimClock:
 
 
 CLOCK = SimClock()
-FRESH = (False, [], [("Public", "11")], 0)
+FRESH = (False, [], [("Public", "11")], 0, False, ("off", 80))
+
+
+CLEARED = {"filter ratelimit clear": "OK - advert cache cleared", "filter stats reset": "OK - filter stats reset",
+           "filter deadpair clear": "OK - deadpair cleared", "filter spam reset": "OK - spam counters reset"}
 
 
 class SimBoard:
@@ -187,12 +191,15 @@ class SimBoard:
     Each command is recorded; the commands in `interrupt_at` (a command, or a command and which occurrence of
     it) raise KeyboardInterrupt, once each, in order."""
 
-    READ_ONLY = ("filter", "filter list", "filter chan list", "ver", "region", "get repeat", "get public.key",
-                 "get name")
-    EDITS = ("filter clear", "filter add ", "filter chan del ", "filter chan add ", "filter ratelimit advert ")
+    READ_ONLY = ("filter", "filter list", "filter chan list", "filter deadpair", "filter spam", "ver", "region",
+                 "get repeat", "get public.key", "get name")
+    EDITS = ("filter clear", "filter add ", "filter chan del ", "filter chan add ", "filter ratelimit advert ",
+             "filter deadpair o", "filter spam threshold ")
 
-    def __init__(self, on=False, rules=(), chans=(("Public", "11"),), hours=0, interrupt_at=(), close_at=None):
+    def __init__(self, on=False, rules=(), chans=(("Public", "11"),), hours=0, deadpair=False,
+                 spam=("off", 80), interrupt_at=(), close_at=None):
         self.on, self.rules, self.chans, self.hours = on, list(rules), list(chans), hours
+        self.deadpair, self.spam = deadpair, spam
         self.repeat = "on"
         self.name = "Rep"
         self.regions = []
@@ -206,7 +213,7 @@ class SimBoard:
         CLOCK.board = self
 
     def state(self):
-        return (self.on, list(self.rules), list(self.chans), self.hours)
+        return (self.on, list(self.rules), list(self.chans), self.hours, self.deadpair, self.spam)
 
     def fresh(self):
         return self.state() == FRESH
@@ -238,17 +245,17 @@ class SimBoard:
         if line == self.close_at and not self.interrupt_at:
             self.close_at = None
             raise devlib.LinkClosed("the board rebooted")
-        before = self.on
+        before = self.state()
         r = devlib.Reply(line)
         out = self.answer(line)
         r.text = None if out is None else out.encode("latin-1")
-        if line.startswith(self.EDITS) or (line in ("filter on", "filter off") and self.on != before):
+        if line.startswith(self.EDITS) or self.state() != before:
             self.edit_at = CLOCK.t
         return r
 
     def answer(self, line):
         if line == "filter":
-            return "%s; rules %d/32; chans %d/32; ratelimit advert %dh; cache 0/512; limiter 0; aborted 0" % (
+            return "%s; rules %d/32; chans %d/32; ratelimit advert %dh; cache 0; limiter 0; aborted 0" % (
                 "on" if self.on else "off", len(self.rules), len(self.chans), self.hours)
         if line.startswith("filter list"):
             return "\n".join("%d: %s" % (i, r) for i, r in enumerate(self.rules)) or "no rules"
@@ -273,8 +280,22 @@ class SimBoard:
         if line.startswith("filter ratelimit advert "):
             self.hours = int(line[len("filter ratelimit advert "):])
             return "OK - advert ratelimit %dh" % self.hours
-        if line in ("filter ratelimit clear", "filter stats reset"):
-            return "OK - advert cache cleared" if line.endswith("clear") else "OK - filter stats reset"
+        if line in CLEARED:
+            return CLEARED[line]
+        if line == "filter deadpair":
+            return ("on" if self.deadpair else "off") + ("; pairs 0/128; dead 0; refused req 0 anon 0; probes 0; "
+                                                         "timed out 0")
+        if line in ("filter deadpair on", "filter deadpair off"):
+            self.deadpair = line.endswith("on")
+            return "OK - " + line[len("filter "):]
+        if line == "filter spam":
+            return "spam %s; threshold %d; scored 0; flagged 0; dropped 0" % self.spam
+        if line in ("filter spam off", "filter spam shadow", "filter spam drop"):
+            self.spam = (line.split()[2], self.spam[1])
+            return "OK - " + line[len("filter "):]
+        if line.startswith("filter spam threshold "):
+            self.spam = (self.spam[0], int(line.split()[3]))
+            return "OK - " + line[len("filter "):]
         if line == "ver":
             return "1.18.2-zephcore-f2 (Build: 1-Dec-2026)"
         if line == "region":
@@ -349,7 +370,8 @@ def f1_board(**kw):
 
 
 def owner_board(**kw):
-    return SimBoard(on=True, rules=["type=advert"], chans=[("Public", "11"), ("ops", "A8")], hours=12, **kw)
+    return SimBoard(on=True, rules=["type=advert"], chans=[("Public", "11"), ("ops", "A8")], hours=12,
+                    deadpair=True, spam=("drop", 70), **kw)
 
 
 def ctx_for(board, discard=False):
@@ -366,7 +388,7 @@ def test_fresh_state():
     expect("f1 board: on is the only difference", devlib.fresh_diff(devlib.filter_snapshot(f1_board())),
            ["the filter is on (as a board that ran 1.18.2-zephcore-f1 saves at its first boot, or because "
             "`filter on` was typed)"])
-    expect("owner's config: every difference named", len(devlib.fresh_diff(devlib.filter_snapshot(owner_board()))), 4)
+    expect("owner's config: every difference named", len(devlib.fresh_diff(devlib.filter_snapshot(owner_board()))), 6)
     snap["on"], snap["status"] = None, "Unknown command"
     expect("no status line is not fresh", devlib.is_fresh(snap), False)
     b = owner_board()
@@ -497,7 +519,7 @@ def test_shadow_gate():
                                    ("a public key that is not hex", garbled, lambda *a: "filter_native")):
             SimTarget.board = board
             devlib.find_filter_native = find
-            before = (board.on, list(board.rules), list(board.chans), board.hours)
+            before = board.state()
             sys.argv = ["shadow.py", "--port", "SIM", "--minutes", "0.01",
                         "--log", os.path.join(tempfile.mkdtemp(), "shadow.log")]
             try:
@@ -507,8 +529,7 @@ def test_shadow_gate():
             except devlib.CheckError:
                 refused = True
             expect("shadow.py, %s: refused, nothing changed" % label,
-                   (refused, board.changed_by(), (board.on, board.rules, board.chans, board.hours)),
-                   (True, [], before))
+                   (refused, board.changed_by(), board.state()), (True, [], before))
     finally:
         devlib.SerialTarget, devlib.find_filter_native = real_target, real_find
 
@@ -519,18 +540,20 @@ def test_replay(fn_exe):
     node = bytes([0x01]) * 32
     pkts = [oc.packet(1, 2, bytes([0x55, 0x66, i]) + bytes(10)) for i in range(3)]
     pkts.append(oc.packet(1, 5, oc.group_payload(oc.PUBLIC_PSK, oc.group_text("Bob", "hi"))))
+    pkts.append(oc.packet(1, 8, bytes([0x55, 0x66]) + bytes(20)))
     lines = []
     for i, w in enumerate(pkts):
         lines.append("0 RAW: %s" % w.hex().upper())
-        lines.append("0: RX, len=%d (type=%d, route=F, payload_len=%d) SNR=0 RSSI=-80 score=1000 time=50 "
-                     "hash=%016X" % (len(w), (w[0] >> 2) & 15, len(w) - 2, i))
+        lines.append("0: RX, len=%d (type=%d, route=F, payload_len=%d) SNR=0 RSSI=%d score=1000 time=50 "
+                     "hash=%016X" % (len(w), (w[0] >> 2) & 15, len(w) - 2, -80 - 10 * i, i))
     cap = {"node_pub": node.hex(), "packets": lines, "history": [],
-           "setup": ["filter add type=msg action=forward", "filter add sender=^Bob$ action=forward"],
-           "device_hits": {"0": 3, "1": 1}}
+           "setup": ["filter add type=msg action=forward", "filter add sender=^Bob$ action=forward",
+                     "filter add src=66 rssi=[-120,-120] action=forward"],
+           "device_hits": {"0": 3, "1": 1, "2": 1}}
     out = []
     ok, exact = shadow.compare(cap, fn_exe, out=out.append)
     expect("replay through filter_native", (ok, exact), (True, True))
-    cap["device_hits"] = {"0": 2, "1": 1}
+    cap["device_hits"] = {"0": 2, "1": 1, "2": 1}
     ok, exact = shadow.compare(cap, fn_exe, out=out.append)
     expect("a wrong device count is reported", ok, False)
 

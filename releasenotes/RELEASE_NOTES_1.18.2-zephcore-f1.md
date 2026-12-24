@@ -1,5 +1,8 @@
 # ZephCore 1.18.2 with the repeater packet filter (1.18.2-zephcore-f1)
 
+> [!NOTE]
+> This version uses the `filter` command.
+
 This is [ZephCore 1.18.2](https://github.com/liquidraver/ZephCore/releases/tag/1.18.2-zephcore) plus one addition: a packet filter for repeaters.
 It is built by a fork, not by the ZephCore project. Everything in upstream's 1.18.2 notes applies unchanged.
 

@@ -11,6 +11,7 @@ import pathlib
 import re
 import select
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -21,6 +22,7 @@ REPO = HERE.parents[3]
 sys.path.insert(0, str(REPO / "zephcore" / "filter" / "tests" / "oracle"))
 sys.path.insert(0, str(REPO / "zephcore" / "filter" / "tests" / "differential"))
 
+import cfgcodec  # noqa: E402  (the saved file's version 7 part)
 import oracle_client  # noqa: E402  (escaping, packet and group-payload builders)
 import sessions  # noqa: E402  (recorded session files)
 
@@ -637,10 +639,16 @@ class FilterNative:
         return unesc(resp[3:]) if len(resp) > 2 else b""
 
     def cfg(self):
+        """The saved file, or None."""
         resp = self.raw("cfg get")
         if resp == "ok none":
             return None
         return bytes.fromhex(resp.split("hex=", 1)[1]) if "hex=" in resp else b""
+
+    def load(self, data):
+        """Power cycle with `data` as the saved file."""
+        self.raw("cfg put" + (" " + data.hex() if data else ""))
+        self.raw("reboot")
 
     def close(self):
         try:
@@ -650,14 +658,22 @@ class FilterNative:
             self.p.kill()
 
 
+def read_caps(ask):
+    """What a build holds, as its replies show it: (rules, channels, dead-pair slots, spam scorer 0 or 1), or
+    None without a status line. ask(text) answers `filter <text>`. The size of the advert history is not shown."""
+    p = parse_status(ask(""))
+    pairs = re.search(r"; pairs \d+/(\d+); ", ask("deadpair") or "")
+    if not p or not pairs:
+        return None
+    return p["max_rules"], p["max_chans"], int(pairs.group(1)), int((ask("spam") or "").startswith("spam "))
+
+
 def filter_native_caps(exe):
-    """(rules, channels, origins) a filter_native build holds, from its status line."""
     fn = FilterNative(exe)
     try:
-        p = parse_status(fn.cli(b"").decode("latin-1"))
+        return read_caps(lambda text: fn.cli(text.encode()).decode("latin-1"))
     finally:
         fn.close()
-    return p and (p["max_rules"], p["max_chans"], p["max_cache"])
 
 
 def find_filter_native(explicit=None, caps=None):
@@ -666,10 +682,7 @@ def find_filter_native(explicit=None, caps=None):
     if isinstance(explicit, (str, pathlib.Path)):
         explicit = [explicit]
     cands = [pathlib.Path(c) for c in (explicit or [])]
-    base = REPO / "build-filter-tests"
-    cands += [base / "native" / "filter_native"]
-    if caps:
-        cands += [base / ("native-%s" % "x".join(map(str, caps))) / "filter_native"]
+    cands += sorted((REPO / "build-filter-tests").glob("native*/filter_native"))
     for c in cands:
         if c.exists() and (caps is None or filter_native_caps(c) == tuple(caps)):
             return c
@@ -734,14 +747,19 @@ def all_sessions():
 
 
 def session_capacity(entries, where):
-    """The capacity a session was recorded at (its `#! capacity R C O` line)."""
-    return sessions.declared_capacity(entries, where)
+    """The capacity a session was recorded at (its `#! capacity` line), as read_caps() gives it."""
+    rules, chans, _, slots, spam = sessions.declared_capacity(entries, where)
+    return rules, chans, slots, spam
 
 
 # ---------------------------------------------------------------- filter console helpers
 
+# Up to 1.19.1-f1 the cache had a size: "cache 0/512".
 STATUS_RE = re.compile(r"^(on|off); rules (\d+)/(\d+); chans (\d+)/(\d+); ratelimit advert (\d+)h; "
-                       r"cache (\d+)/(\d+); limiter (\d+); aborted (\d+)$")
+                       r"cache (\d+)(?:/\d+)?; limiter (\d+); aborted (\d+)$")
+SPAM_RE = re.compile(r"^spam (off|shadow|drop); threshold (\d+); scored (\d+); flagged (\d+); dropped (\d+)"
+                     r"(?:; (warming up \d+h|warmed up))?$")
+SPAM_DEFAULT = ("off", 80)
 CHAN_RE = re.compile(r"(\d+):(.*?):([0-9A-F]{2})(?= \d+:|; next=\d+$|$)")
 
 
@@ -751,8 +769,8 @@ def parse_status(s):
         return None
     g = m.groups()
     return {"on": g[0] == "on", "rules": int(g[1]), "max_rules": int(g[2]), "chans": int(g[3]),
-            "max_chans": int(g[4]), "hours": int(g[5]), "cache": int(g[6]), "max_cache": int(g[7]),
-            "limiter": int(g[8]), "aborted": int(g[9])}
+            "max_chans": int(g[4]), "hours": int(g[5]), "cache": int(g[6]), "limiter": int(g[7]),
+            "aborted": int(g[8])}
 
 
 def parse_chans(s):
@@ -789,20 +807,88 @@ def all_lines(con, first):
     raise CheckError("listing does not end")
 
 
+def spam_setting(reply):
+    """(mode, threshold) of a `filter spam` reply; the defaults when the build has no scorer."""
+    m = SPAM_RE.match(reply or "")
+    return (m.group(1), int(m.group(2))) if m else SPAM_DEFAULT
+
+
 def filter_snapshot(con, word=WORD):
     """The whole persisted state as the console shows it (counters excluded); `word` is the firmware's
-    command word."""
+    command word. A build without dead pairs or without the spam scorer shows their defaults."""
     st = con.cmd(word).s
     p = parse_status(st)
     rules = all_lines(con, word + " list")
     chans = all_lines(con, word + " chan list")
     return {"on": p and p["on"], "hours": p and p["hours"], "rules": rules, "chans": chans,
-            "status": st}
+            "deadpair": (con.cmd(word + " deadpair").s or "").startswith("on; pairs "),
+            "spam": spam_setting(con.cmd(word + " spam").s), "status": st}
+
+
+# ---------------------------------------------------------------- the saved file (FilterCodec.h)
+
+IV_LO_INC, IV_HI_INC, IV_LO_ANY, IV_HI_ANY, IV_SET = 1, 2, 4, 8, 16
+
+
+def ext_wrap(body, magic=cfgcodec.EXT_MAGIC, version=cfgcodec.EXT_VERSION):
+    """An extension block around any body, also one cfgcodec.ext_block() cannot make."""
+    out = magic + bytes([version]) + struct.pack("<H", len(body)) + body
+    return out + struct.pack("<H", cfgcodec.crc16(out))
+
+
+def settings_block(deadpair=False, spam=SPAM_DEFAULT, rules=()):
+    """The extension block for these settings, empty when all are the defaults. rules: cfgcodec.ext_rule_field()
+    arguments (index, enabled, src bytes, rssi) of each rule with src= or rssi=."""
+    fields = [(cfgcodec.EXT_DEADPAIR, b"\1")] if deadpair else []
+    if spam != SPAM_DEFAULT:
+        fields.append((cfgcodec.EXT_SPAM, bytes([("off", "shadow", "drop").index(spam[0]), spam[1]])))
+    fields += [(cfgcodec.EXT_RULE, cfgcodec.ext_rule_field(*r)) for r in rules]
+    return cfgcodec.ext_block(fields) if fields else b""
+
+
+def rule_ext(line):
+    """A `filter list` line's rule for settings_block(), or None when it has neither src= nor rssi=."""
+    idx, _, body = line.partition(": ")
+    body = re.split(r" (?:region|sender|text)=", body)[0]      # printed after both; may hold anything
+    src = re.search(r" src=([0-9A-F,]+)", body)
+    iv = re.search(r" rssi=([\[(])([^,]+),([^\])]+)([\])])", body)
+    if not src and not iv:
+        return None
+    rssi = None
+    if iv:
+        flags = (iv.group(1) == "[") * IV_LO_INC | (iv.group(4) == "]") * IV_HI_INC
+        flags |= (iv.group(2) == "*") * IV_LO_ANY | (iv.group(3) == "*") * IV_HI_ANY
+        rssi = tuple(0 if v == "*" else int(v) for v in iv.group(2, 3)) + (flags or IV_SET,)
+    return (int(idx), not body.startswith("disabled "),
+            bytes.fromhex(src.group(1).replace(",", "")) if src else b"", rssi)
+
+
+def file_errors(data, snap):
+    """How a saved file differs from what a filter_snapshot() says it holds: header, extension block, and the
+    rule that a rule with src= or rssi= is disabled in its version 7 record."""
+    if not data or len(data) < cfgcodec.HEADER_BYTES:
+        return ["no filter file"]
+    rules = [] if snap["rules"] == ["no rules"] else snap["rules"]
+    v7, ext = cfgcodec.split(data)
+    out = []
+    want = cfgcodec.header(7, int(snap["on"]), len(rules), len(snap["chans"]), snap["hours"])
+    if v7[:cfgcodec.HEADER_BYTES] != want:
+        return ["header %s, want %s" % (v7[:cfgcodec.HEADER_BYTES].hex(), want.hex())]
+    cut = any(r.endswith("..") for r in rules)                # a rule too long for a listing: conditions not shown
+    exts = [rule_ext(r) for r in rules]
+    for i, r in enumerate(rules):
+        on = v7[cfgcodec.HEADER_BYTES + i * cfgcodec.RULE_RECORD]
+        if on != int(exts[i] is None and ": disabled " not in r[:14]) and not r.endswith(".."):
+            out.append("rule %d: enabled byte %d in its record: %r" % (i, on, r))
+    want = settings_block(snap["deadpair"], snap["spam"], [e for e in exts if e])
+    if ext != want and not cut:
+        out.append("extension block %s, want %s" % (ext.hex() or "none", want.hex() or "none"))
+    return out
 
 
 def fresh_diff(snap):
-    """How a snapshot differs from a fresh node's filter (off, PARITY #13; no rules; only Public; window 0),
-    one reason per difference; empty when fresh."""
+    """How a snapshot differs from a fresh node's filter (off, PARITY #13; no rules; only Public; window 0; dead
+    pairs and spam scorer off, threshold 80), one reason per difference; empty when fresh."""
     out = []
     if snap["on"] is None:
         out.append("`filter` gave no status line (%r)" % snap["status"])
@@ -815,6 +901,10 @@ def fresh_diff(snap):
         out.append("%d rule(s)" % len(snap["rules"]))
     if snap["chans"] != ["0:Public:11"]:
         out.append("channels %s, not only 0:Public:11" % (" ".join(snap["chans"]) or "none"))
+    if snap["deadpair"]:
+        out.append("dead-pair back-off on")
+    if snap["spam"] != SPAM_DEFAULT:
+        out.append("spam scorer %s, threshold %d" % snap["spam"])
     return out
 
 
@@ -833,8 +923,7 @@ def reset_fresh(con):
         name = items[-1][1]
         out.append(con.cmd('filter chan del "%s"' % name if " " in name else "filter chan del %s" % name).s)
     out.append(con.cmd("filter chan add Public %s" % PUBLIC_PSK_HEX).s)
-    out.append(con.cmd("filter ratelimit advert 0").s)
-    out.append(con.cmd("filter off").s)
-    out.append(con.cmd("filter ratelimit clear").s)
-    out.append(con.cmd("filter stats reset").s)
+    for c in ("ratelimit advert 0", "off", "ratelimit clear", "deadpair off", "deadpair clear", "spam off",
+              "spam threshold %d" % SPAM_DEFAULT[1], "spam reset", "stats reset"):
+        out.append(con.cmd("filter " + c).s)
     return out

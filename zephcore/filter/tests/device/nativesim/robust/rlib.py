@@ -180,7 +180,7 @@ def transport_code(region_name, ptype, payload):
 
 
 class Signer:
-    """Signed adverts from many origins (PyNaCl), so the limiter's cache can be filled and churned."""
+    """Signed adverts from many origins (PyNaCl), for the advert limiter's history."""
 
     def __init__(self, n, seed):
         import nacl.signing
@@ -269,6 +269,17 @@ class PacketMaker:
             payload = bytes([h, g.randrange(256)]) + bytes(g.randrange(256) for _ in range(g.randint(0, 150)))
         return self.wrap(ptype, payload)
 
+    def request(self):
+        """Flood REQ and ANON_REQ between 256 pairs of nodes, more than the dead-pair table holds, and now and
+        then an answer."""
+        g = self.rng
+        src, dst = g.randrange(16), 0x80 | g.randrange(16)
+        if g.random() < 0.1:
+            return oc.packet(ROUTE_FLOOD, g.choice([1, 2, 8]), bytes([src, dst]) + g.randbytes(20))
+        if g.random() < 0.3:
+            return oc.packet(ROUTE_FLOOD, 7, bytes([dst, src, 1, 2, 3]) + g.randbytes(50))
+        return oc.packet(ROUTE_FLOOD, 0, bytes([dst, src]) + g.randbytes(20))
+
     def mutate(self, wire):
         g = self.rng
         b = bytearray(wire)
@@ -302,8 +313,10 @@ class PacketMaker:
             w = self.group_text()
         elif x < 0.62:
             w = self.advert()
-        elif x < 0.70:
+        elif x < 0.66:
             w = self.addressed()
+        elif x < 0.70:
+            w = self.request()
         elif x < 0.80:
             w = self.junk()
         else:
@@ -389,8 +402,7 @@ class Admin:
 
 def fn_snapshot(fn, data):
     """filter_native's console view of a filter file: the state the firmware must show after loading it."""
-    fn.raw("cfg put %s" % data.hex() if data else "cfg put")
-    fn.raw("reboot")
+    fn.load(data)
     st = fn.cli(b"").decode("latin-1")
     p = devlib.parse_status(st)
     rules, chans = [], []
@@ -413,18 +425,19 @@ def fn_snapshot(fn, data):
         if nxt is None:
             break
         start = nxt
-    return {"on": p and p["on"], "hours": p and p["hours"], "rules": rules, "chans": chans, "status": st}
+    return {"on": p and p["on"], "hours": p and p["hours"], "rules": rules, "chans": chans,
+            "deadpair": fn.cli(b"deadpair").startswith(b"on; pairs "),
+            "spam": devlib.spam_setting(fn.cli(b"spam").decode("latin-1")), "status": st}
 
 
 def same_state(a, b):
     """Snapshots equal apart from the traffic counters in the status line."""
-    keys = ("on", "hours", "rules", "chans")
-    return all(a[k] == b[k] for k in keys)
+    return dict(a, status=None) == dict(b, status=None)
 
 
 def state_diff(a, b):
     out = []
-    for k in ("on", "hours"):
+    for k in ("on", "hours", "deadpair", "spam"):
         if a[k] != b[k]:
             out.append("%s %r vs %r" % (k, a[k], b[k]))
     for k in ("rules", "chans"):

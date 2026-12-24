@@ -1,6 +1,6 @@
 # ZephCore Filtering
 
-[ZephCore](https://github.com/liquidraver/ZephCore) with one addition: a packet filter for repeaters, ported from
+[ZephCore](https://github.com/liquidraver/ZephCore) for repeaters, with its own packet filter replaced by a port of
 [jhuebert's filter](https://github.com/jhuebert/MeshCore/blob/repeater-filter/FILTER.md).
 
 > [!WARNING]
@@ -14,7 +14,7 @@
 > this firmware: `filter on` switches your stored rules on, and `filter clear` deletes them. Check your scripts and
 > notes.
 
-This repository forks a ZephCore release and adds the filter. A repeater can:
+This repository forks a ZephCore release and changes only the filter. A repeater can:
 
 - drop packets by type, route, hop count, size, signal, path, region, channel, sender, or text;
 - limit how often each node's advert is relayed;
@@ -25,6 +25,14 @@ For more, see the [filter guide](zephcore/filter/docs/FILTER.md).
 
 Everything is set with `filter ...` commands, over serial or as a remote admin, and survives reboots. The filter is off
 until `filter on`.
+
+## ZephCore's own filter
+
+ZephCore has had a filter of its own since 1.19.1, on by default: it holds back requests to nodes that never answer. We
+leave it out and use jhuebert's instead, so that a repeater has one filter and one `filter` command.
+
+jhuebert's filter does the same job, but you have to switch it on: `filter on`, then `filter deadpair on`. If you go back
+to ZephCore, its filter returns with the settings it had.
 
 ## Where to look
 
@@ -40,8 +48,6 @@ For the filter, see the [guide](zephcore/filter/docs/FILTER.md), the
 - Updates keep your filter settings. See
   [Upgrading and going back](zephcore/filter/docs/FILTER.md#upgrading-and-going-back).
 - Versions read `1.19.1-zephcore-f2`: the ZephCore base, then this fork's revision.
-- ZephCore's own request filter, on by default since 1.19.1, is left out. `filter deadpair` does the same job, but you
-  switch it on yourself: `filter on`, then `filter deadpair on`.
 - The filter costs about <CHECK: 17> KB of RAM and <CHECK: 24> KB of flash more than ZephCore's repeater, less on
   small-RAM boards.
 - To build it, follow ZephCore's [build guide](https://github.com/liquidraver/ZephCore/blob/master/docs/BUILDING.md)
