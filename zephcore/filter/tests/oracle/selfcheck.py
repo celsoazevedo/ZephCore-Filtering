@@ -23,12 +23,15 @@ import random
 import sys
 import tempfile
 
+import errkinds
 from oracle_client import (PUBLIC_PSK, ROUTE_DIRECT, ROUTE_FLOOD, T_ADVERT, T_GRP_DATA, T_GRP_TXT, T_TRACE,
                            Oracle, advert_payload, channel_hash, group_payload, group_text,
                            hashtag_secret, packet, test_path)
 
 HERE = pathlib.Path(__file__).resolve().parent
 SELF = 0xEE   # default first byte of the oracle's node key
+T_REQ, T_RESPONSE, T_TXT_MSG, T_PATH, T_ANON_REQ = 0, 1, 2, 8, 7
+MIN = 60000
 
 CASES = []
 
@@ -53,6 +56,16 @@ def eq(got, want, what):
 def starts(got, prefix, what):
     if not got.startswith(prefix):
         raise Mismatch("%s: got %r, want prefix %r" % (what, got, prefix))
+
+
+def refused(o, command, kind):
+    """The command fails with the reference's short error, or in our driver with a text of that kind (PARITY #15)."""
+    got = o.cli(command)
+    if o.ours:
+        if not errkinds.same_kind(command, "Err - " + kind, got):
+            raise Mismatch("%s: %r is not an error of the kind %r" % (command, got, kind))
+    else:
+        eq(got, "Err - " + kind, command)
 
 
 def dump(o):
@@ -98,48 +111,51 @@ def regions(o, *names):
 
 @case("StatusLineFormat")
 def status_line(o):
-    eq(o.cli(""), "on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0",
+    eq(o.cli(""), "on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0",
        "status")
 
 
 @case("UnknownSubcommandPrintsUsage")
 def unknown_sub(o):
-    eq(o.cli("bogus"),
-       "Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats", "usage")
+    refused(o, "bogus", "usage")
 
 
 @case("AddRejectsBadValues")
 def add_rejects(o):
     regions(o, "TestNorth", "TestSouth", "TestNorthEast")
     cases = [
-        ("add foo=bar", "Err - unknown param"),
-        ("add nokeyvalue", "Err - expected key=value"),
-        ("add type=wat", "Err - unknown type"),
-        ("add route=sideways", "Err - route must be flood|direct"),
-        ("add hops=[2", "Err - bad hops interval"),
-        ("add hops=[a,b]", "Err - bad hops interval"),
-        ("add hops=70000", "Err - bad hops interval"),
-        ("add len=[2,*", "Err - bad len interval"),
-        ("add snr=abc", "Err - bad snr interval"),
-        ("add path=zz", "Err - bad path spec"),
-        ("add path=A", "Err - bad path spec"),
-        ("add hsize=5", "Err - hsize values are 1..4"),
-        ("add hsize=2x", "Err - hsize values are 1..4"),
-        ("add chanhash=ABCD", "Err - chanhash must be 2 hex chars"),
-        ("add chanhash=11223344", "Err - chanhash must be 2 hex chars"),
-        ("add chan=nosuchchan", "Err - unknown chan"),
-        ("add region=Nowhere", "Err - unknown region"),
-        ("add action=ban", "Err - action must be drop|forward"),
-        ("add action=logonly", "Err - action must be drop|forward"),
-        ("add sender=[a", "Err - bad/long sender regex"),
-        ("add text=[a", "Err - bad/long text regex"),
-        ("add text=", "Err - empty regex"),
-        ("add sender=", "Err - empty regex"),
-        ("add chan=#", "Err - empty chan name"),
-        ('add text="unterminated', "Err - unbalanced quotes"),
+        ("add foo=bar", "not found"),
+        ("add nokeyvalue", "value"),
+        ("add type=wat", "not found"),
+        ("add route=sideways", "value"),
+        ("add hops=[2", "value"),
+        ("add hops=[a,b]", "value"),
+        ("add hops=70000", "value"),
+        ("add len=[2,*", "value"),
+        ("add snr=abc", "value"),
+        ("add src=A", "value"),
+        ("add src=01,02,03,04,05", "range"),
+        ("add src=A7 type=advert", "value"),
+        ("add rssi=abc", "value"),
+        ("add path=zz", "value"),
+        ("add path=A", "value"),
+        ("add hsize=5", "range"),
+        ("add hsize=2x", "range"),
+        ("add chanhash=ABCD", "value"),
+        ("add chanhash=11223344", "value"),
+        ("add chan=nosuchchan", "not found"),
+        ("add region=Nowhere", "not found"),
+        ("add action=ban", "value"),
+        ("add action=logonly", "value"),
+        ("add sender=[a", "value"),
+        ("add text=[a", "value"),
+        ("add text=", "value"),
+        ("add sender=", "value"),
+        ("add chan=#", "name"),
+        ('add text="unterminated', "usage"),
     ]
-    for cmd, frag in cases:
-        starts(o.cli(cmd), frag, cmd)
+    for cmd, kind in cases:
+        refused(o, cmd, kind)
         eq(o.cli("list"), "no rules", "rolled back after " + cmd)
 
 
@@ -151,9 +167,9 @@ def get_enable_disable(o):
     starts(o.cli("get 0"), "disabled drop type=advert", "get disabled")
     eq(o.cli("enable 0"), "OK - rule 0 enabled", "enable")
     starts(o.cli("get 0"), "drop type=advert", "get enabled")
-    eq(o.cli("get 5"), "Err - no such rule", "get 5")
-    eq(o.cli("del 5"), "Err - no such rule", "del 5")
-    eq(o.cli("del"), "Err - rule index required", "del")
+    refused(o, "get 5", "not found")
+    refused(o, "del 5", "not found")
+    refused(o, "del", "value")
     eq(o.cli("add type=txt"), "OK - rule 1 added", "add txt")
     eq(o.cli("del 0"), "OK - rule 0 deleted", "del 0")
     eq(len(dump(o)[1]), 1, "rules left")
@@ -369,8 +385,9 @@ def limiter_window(o):
     eq(o.cli("ratelimit advert 1"), "OK - advert ratelimit 1h", "ratelimit")
     pkt = advert([9, 9, 9, 9])
     t0 = 1000
-    for t, want in ((t0, "allow"), (t0 + 59 * 60000, "drop"), (t0 + 61 * 60000, "allow"),
-                    (t0 + 61 * 60000 + 500, "drop")):
+    # 7 slices of 9 minutes: held for 63 to 72 minutes
+    for t, want in ((t0, "allow"), (t0 + 59 * MIN, "drop"), (t0 + 61 * MIN, "drop"), (t0 + 73 * MIN, "allow"),
+                    (t0 + 73 * MIN + 500, "drop")):
         o.ok("time %d" % t)
         eq(o.rx(pkt)["check"], want, "t=%d" % t)
 
@@ -387,6 +404,241 @@ def limiter_refused(o):
         r = o.rx(pkt, stock=stock)
         g = dump(o)[0]
         eq((r["check"], g["cache"], g["lim"]), (want_check, want_cache, want_lim), "t=%d" % t)
+
+
+# ---------------------------------------------------------------- src= and rssi=
+
+@case("SrcPredicateMatchesApplicableTypes + SrcPredicateRequiresApplicableType")
+def src_predicate(o):
+    eq(o.cli("add src=A7,11"), "OK - rule 0 added", "add")
+    for ptype, src, want in ((T_REQ, 0xA7, "drop"), (T_RESPONSE, 0x11, "drop"), (T_TXT_MSG, 0xA7, "drop"),
+                             (T_PATH, 0x11, "drop"), (T_TXT_MSG, 0x22, "allow"), (T_ANON_REQ, 0xA7, "allow"),
+                             (T_GRP_DATA, 0xA7, "allow")):
+        body = bytes([0x01, src]) + bytes(40)
+        eq(o.rx(packet(ROUTE_FLOOD, ptype, body))["check"], want, "type %d src %02X" % (ptype, src))
+
+
+@case("SrcRssiCliEchoAndFieldOrder + SrcRepeatedReplacesEarlierList")
+def src_rssi_echo(o):
+    regions(o, "TestNorth")
+    eq(o.cli("add region=TestNorth rssi=-40 src=a7"), "OK - rule 0 added", "add 0")
+    eq(o.cli("get 0"), "drop src=A7 rssi=[-40,-40] region=TestNorth hits=0 air=0s", "get 0")
+    eq(o.cli("add src=a7,11 src=22"), "OK - rule 1 added", "add 1")
+    eq(o.cli("get 1"), "drop src=22 hits=0 air=0s", "get 1")
+
+
+@case("RssiPredicateExact + RssiRangeWithOpenEnds + RssiSpanningZero + RssiRoundsRadioReading (radio readings)")
+def rssi_predicate(o):
+    pkt = plain(ROUTE_FLOOD, T_GRP_TXT)
+    for spec, readings in (("-50", ((-50, "drop"), (-49, "allow"), (-51, "allow"))),
+                           ("[*,-70]", ((-70, "drop"), (-80, "drop"), (-69, "allow"))),
+                           ("(-80,0)", ((-80, "allow"), (-40, "drop"), (0, "allow"))),
+                           ("-71", ((-70.75, "drop"), (-70.25, "allow")))):
+        eq(o.cli("add rssi=" + spec), "OK - rule 0 added", spec)
+        for dbm, want in readings:
+            eq(o.rx(pkt, rssi=int(dbm * 4))["check"], want, "rssi=%s at %s dBm" % (spec, dbm))
+        o.cli("clear")
+
+
+@case("RssiGatesContentRules + RssiContentUsesRecordedReading")
+def rssi_content(o):
+    eq(o.cli("add text=hello rssi=[*,-70]"), "OK - rule 0 added", "add")
+    wire = packet(ROUTE_FLOOD, T_GRP_TXT, group_payload(PUBLIC_PSK, group_text("Alice", "hello world", 1)))
+    for dbm, want in ((-75, "drop"), (-60, "allow"), (-70, "drop"), (-69, "allow")):
+        eq(o.rx(wire, rssi=dbm * 4)["content"], want, "%d dBm" % dbm)
+
+
+# ---------------------------------------------------------------- insert and replace
+
+def rules(o):
+    return [o.cli("get %d" % i).split(" hits=")[0] for i in range(len(dump(o)[1]))]
+
+
+@case("InsertAtPosition + InsertCarriesStateWithShiftedRules + InsertPlacesRuleBeforeExisting")
+def insert_position(o):
+    for h in (3, 7):
+        starts(o.cli("add hops=%d" % h), "OK - rule ", "add")
+    eq(o.rx(plain(ROUTE_FLOOD, T_GRP_TXT, 10, 7))["check"], "drop", "a hit on rule 1")
+    eq(o.cli("insert 1 hops=5"), "OK - rule 1 inserted", "in the middle")
+    eq(o.cli("insert 3 hops=9"), "OK - rule 3 inserted", "at the end")
+    eq(o.cli("insert 0"), "OK - rule 0 inserted", "at the start, no condition")
+    eq(rules(o), ["drop", "drop hops=[3,3]", "drop hops=[5,5]", "drop hops=[7,7]", "drop hops=[9,9]"], "order")
+    eq(hits(o), [0, 0, 0, 1, 0], "a rule keeps its count")
+    eq(o.rx(plain(ROUTE_FLOOD, T_GRP_TXT, 10, 7))["check"], "drop", "second packet")
+    eq(hits(o), [1, 0, 0, 1, 0], "the first rule matches first")
+
+
+@case("InsertRejects + InsertRejectsWhenFull")
+def insert_rejects(o):
+    for cmd, kind in (("insert 1 type=advert", "range"), ("insert", "value"), ("insert abc type=advert", "value"),
+                      ("insert -1 type=advert", "value"), ("insert 0x1 type=advert", "value"),
+                      ("insert 99999 type=advert", "range")):
+        refused(o, cmd, kind)
+        eq(len(dump(o)[1]), 0, "no rule after " + cmd)
+    eq(o.cli("add hops=7"), "OK - rule 0 added", "add")
+    refused(o, "insert 0 chan=#leaky type=wat", "not found")
+    refused(o, "insert 0 type=advert junk", "value")
+    eq((rules(o), o.cli("chan list")), (["drop hops=[7,7]"], "0:Public:11"), "nothing changed")
+    for i in range(31):
+        starts(o.cli("add hops=1"), "OK - rule ", "fill")
+    refused(o, "insert 0 type=advert", "full")
+    eq((len(rules(o)), rules(o)[0]), (32, "drop hops=[7,7]"), "still full, still first")
+
+
+@case("ReplaceInPlace + ReplaceWithoutConditionsIsCatchAllDrop + ReplaceChangesVerdict + ReplaceWorksWhenFull")
+def replace_in_place(o):
+    eq(o.cli("add type=advert"), "OK - rule 0 added", "add 0")
+    eq(o.cli("add hops=2 action=forward"), "OK - rule 1 added", "add 1")
+    pkt = plain(ROUTE_FLOOD, T_GRP_TXT, 10, 2)
+    eq(o.rx(pkt)["check"], "forward", "before")
+    eq(o.cli("disable 1"), "OK - rule 1 disabled", "disable")
+    eq(o.cli("replace 1 hops=2 chan=#bar"), "OK - rule 1 replaced", "replace")
+    eq((rules(o), hits(o)), (["drop type=advert", "drop hops=[2,2] chan=#bar"], [0, 0]), "a new rule, enabled")
+    eq(o.cli("chan list").startswith("0:Public:11 1:#bar:"), True, "its channel is added")
+    eq(o.cli("replace 1"), "OK - rule 1 replaced", "replace by a rule without conditions")
+    eq(o.rx(pkt)["check"], "drop", "after")
+    for i in range(30):
+        starts(o.cli("add hops=1"), "OK - rule ", "fill")
+    eq(o.cli("replace 31 hops=9"), "OK - rule 31 replaced", "in a full list")
+
+
+@case("ReplaceRejects")
+def replace_rejects(o):
+    refused(o, "replace 0 type=advert", "not found")
+    eq(o.cli("add type=advert"), "OK - rule 0 added", "add")
+    for cmd, kind in (("replace", "value"), ("replace abc type=txt", "value"), ("replace 1 type=txt", "not found"),
+                      ("replace -1 type=txt", "value"), ("replace 0x1 type=txt", "value"),
+                      ("replace 0 chan=#leaky type=wat", "not found"), ("replace 0 type=advert sender=^Bot$", "value")):
+        refused(o, cmd, kind)
+        eq((rules(o), o.cli("chan list")), (["drop type=advert"], "0:Public:11"), "unchanged by " + cmd)
+
+
+# ---------------------------------------------------------------- dead pairs
+
+def request(o, src=0xB1, dst=0x80, n=[0], air=0):
+    n[0] += 1   # another packet every time
+    return o.rx(packet(ROUTE_FLOOD, T_REQ, bytes([dst, src]) + n[0].to_bytes(4, "big")), air=air)["relay"]
+
+
+@case("DeadPairCliDefaultsAndToggle")
+def deadpair_cli(o):
+    eq(o.cli("deadpair"), "off; pairs 0/128; dead 0; refused req 0 anon 0; probes 0; timed out 0", "default")
+    eq(o.cli("deadpair on"), "OK - deadpair on", "on")
+    starts(o.cli("deadpair status"), "on; ", "status")
+    eq(o.cli("deadpair off"), "OK - deadpair off", "off")
+    for cmd in ("deadpair bad", "deadpair dead", "deadpair clear junk"):
+        refused(o, cmd, "usage")
+
+
+@case("DeadPairRefusesAfterTwoHoursAndBillsAirtime")
+def deadpair_refuses(o):
+    eq(o.cli("deadpair on"), "OK - deadpair on", "on")
+    for m in list(range(0, 40, 5)) + [120]:
+        o.ok("time %d" % (m * MIN))
+        eq(request(o), "1", "minute %d" % m)
+    for m, air in ((121, 250), (122, 0)):
+        o.ok("time %d" % (m * MIN))
+        eq(request(o, air=air), "0", "minute %d" % m)
+    eq(dump(o)[0]["saved"], "250", "airtime saved")
+    eq(o.cli("deadpair status"), "on; pairs 1/128; dead 1; refused req 2 anon 0; probes 1; timed out 0", "status")
+    eq(o.cli("stats reset"), "OK - filter stats reset", "reset")
+    eq(o.cli("deadpair status"), "on; pairs 1/128; dead 1; refused req 0 anon 0; probes 0; timed out 0", "pair kept")
+    eq(o.cli("deadpair clear"), "OK - deadpair cleared", "clear")
+    eq(o.cli("deadpair status"), "on; pairs 0/128; dead 0; refused req 0 anon 0; probes 0; timed out 0", "cleared")
+
+
+@case("DeadPairReplyRevivesThroughFilterHook")
+def deadpair_reply(o):
+    eq(o.cli("deadpair on"), "OK - deadpair on", "on")
+    for i in range(10):
+        o.ok("time %d" % (i * 15 * MIN))
+        request(o)
+    starts(o.cli("deadpair"), "on; pairs 1/128; dead 1;", "dead")
+    o.ok("time %d" % (140 * MIN))
+    eq(request(o), "0", "refused")
+    o.rx(packet(ROUTE_DIRECT, T_RESPONSE, bytes([0xB1, 0x80]) + bytes(8), path=bytes([0x42])), region="none")
+    starts(o.cli("deadpair"), "on; pairs 1/128; dead 0;", "revived by a reply that is not for this node")
+    eq(request(o), "1", "relayed again")
+
+
+@case("DeadPairFilterOffAndDeadPairSwitchGateLearning")
+def deadpair_gates(o):
+    for before, want in ((("deadpair off",), 0), (("deadpair on", "off"), 0), (("on",), 1), (("deadpair off",), 1)):
+        for cmd in before:
+            starts(o.cli(cmd), "OK - ", cmd)
+        request(o)
+        eq(o.cli("deadpair").split("; ")[1], "pairs %d/128" % want, "after " + ", ".join(before))
+
+
+# ---------------------------------------------------------------- spam
+
+SPAM = "Free solar panel quote today visit example.com now"
+
+
+def say(o, t, sender, text, hop=1):
+    """A Public message at second t; returns (content verdict, relay)."""
+    o.ok("time %d" % (t * 1000))
+    wire = packet(ROUTE_FLOOD, T_GRP_TXT, group_payload(PUBLIC_PSK, group_text(sender, text, t)), path=bytes([hop]))
+    r = o.rx(wire)
+    return r["content"], r["relay"]
+
+
+def warm_up(o):
+    """prewarmSpamScorer() through rx: 130 names, past the warm-up; returns the second it ends at."""
+    eq(o.cli("spam shadow"), "OK - spam shadow", "shadow")
+    for i in range(130):
+        eq(say(o, 1 + i * 200, "Warm%03d" % i, "Hi", 1 + i % 40)[1], "1", "warm-up %d" % i)
+    eq(o.cli("spam reset"), "OK - spam counters reset", "reset")
+    return 1 + 130 * 200
+
+
+def spam_counts(o):
+    return [int(p.rsplit(" ", 1)[1]) for p in o.cli("spam").split("; ")[2:5]]
+
+
+@case("SpamCliDefaultsAndCommands + SpamStatusReportsTimeWarmedUp")
+def spam_cli(o):
+    eq(o.cli("spam"), "spam off; threshold 80; scored 0; flagged 0; dropped 0", "default")
+    eq(o.cli("spam shadow"), "OK - spam shadow", "shadow")
+    eq(o.cli("spam threshold 70"), "OK - spam threshold 70", "threshold")
+    for cmd, kind in (("spam threshold 0", "range"), ("spam threshold 101", "range"), ("spam wat", "usage"),
+                      ("spam drop junk", "usage")):
+        refused(o, cmd, kind)
+    eq(o.cli("spam drop"), "OK - spam drop", "drop")
+    starts(o.cli("spam"), "spam drop; threshold 70;", "status")
+    eq("warming up" in o.cli("spam"), True, "warming up")
+    o.ok("time %d" % ((6 * 3600 + 60) * 1000))
+    eq("warmed up" in o.cli("spam"), True, "warmed up")
+    eq(o.cli("spam off"), "OK - spam off", "off")
+    eq("warm" in o.cli("spam"), False, "off says nothing about it")
+
+
+@case("SpamShadowCountsButNeverDrops + SpamDropUsesContentHookWithNoRules")
+def spam_shadow_drop(o):
+    t = warm_up(o)
+    for i, who in enumerate(("AliceNew", "BobNew", "CaraNew")):
+        eq(say(o, t + 30 * i, who, SPAM), ("allow", "1"), "shadow " + who)
+    scored, flagged, dropped = spam_counts(o)
+    eq((scored, flagged >= 1, dropped), (3, True, 0), "shadow counters")
+    eq(o.cli("spam drop"), "OK - spam drop", "drop")
+    eq(say(o, t + 90, "DaveNew", SPAM), ("drop", "0"), "drop")
+    eq(say(o, t + 120, "Warm001", "good morning all"), ("allow", "1"), "ordinary talk")
+    eq((spam_counts(o)[2], len(dump(o)[1])), (1, 0), "dropped, with no rule")
+
+
+@case("SpamLosesToForwardRuleAndFilterOff")
+def spam_forward_and_off(o):
+    t = warm_up(o)
+    eq(o.cli("spam drop"), "OK - spam drop", "drop")
+    for i, (who, want) in enumerate((("AliceNew", "allow"), ("BobNew", "allow"), ("CaraNew", "drop"))):
+        eq(say(o, t + 30 * i, who, SPAM)[0], want, who)
+    eq(o.cli("add sender=^j7k9p2ab$ action=forward"), "OK - rule 0 added", "add")
+    eq(say(o, t + 90, "j7k9p2ab", SPAM), ("forward", "1"), "the rule wins")
+    eq(spam_counts(o)[2], 1, "dropped")
+    eq(o.cli("off"), "OK - filter off", "off")
+    before = spam_counts(o)
+    eq(say(o, t + 120, "EveNew", SPAM)[1], "1", "filter off")
+    eq(spam_counts(o), before, "nothing scored")
 
 
 # ---------------------------------------------------------------- persistence
@@ -415,7 +667,7 @@ def roundtrip(o):
     before = (o.cli("get 0"), o.cli("chan list"))
     o.ok("flush")
     o.ok("reboot")
-    eq(o.cli("ratelimit"), "ratelimit advert 5h; cache 0/512", "ratelimit restored")
+    eq(o.cli("ratelimit"), "ratelimit advert 5h; cache 0", "ratelimit restored")
     starts(o.cli(""), "on;", "enabled restored")
     eq((o.cli("get 0"), o.cli("chan list")), before, "rule and channels restored")
 
@@ -426,6 +678,20 @@ def disabled_persists(o):
     o.ok("flush")
     o.ok("reboot")
     starts(o.cli(""), "off;", "restored off")
+
+
+@case("InsertReplacePersistOrderAndContent, with src=, rssi=, deadpair and spam (their settings, not what was learned)")
+def new_settings_persist(o):
+    for cmd in ("add hops=11", "add src=A7,11 rssi=[*,-70]", "insert 1 rssi=(-80,0) type=txt", "replace 0 hops=44",
+                "disable 2", "deadpair on", "spam drop", "spam threshold 65"):
+        starts(o.cli(cmd), "OK - ", cmd)
+    request(o)
+    before = rules(o)
+    o.ok("flush")
+    o.ok("reboot")
+    eq(rules(o), before, "rules")
+    eq(o.cli("deadpair"), "on; pairs 0/128; dead 0; refused req 0 anon 0; probes 0; timed out 0", "deadpair")
+    starts(o.cli("spam"), "spam drop; threshold 65; scored 0; flagged 0; dropped 0; warming up", "spam")
 
 
 @case("BeginProvisionsPublicChannelOnFreshNode")
@@ -445,8 +711,8 @@ def backup_repair(o):
     o.ok("flush")
     eq(o.cli("add type=txt"), "OK - rule 1 added", "add 1")
     o.ok("flush")
-    eq(o.ok("fs ls"), "/filter_cfg=437 /filter_cfg.bak=247", "canonical and backup")
-    o.ok("fs rm /filter_cfg")
+    eq(o.ok("fs ls"), "/fork_cfg=450 /fork_cfg.bak=260", "canonical and backup")
+    o.ok("fs rm /fork_cfg")
     o.ok("reboot")
     eq(o.cli("list"), "0: drop type=advert", "loaded the backup")
     eq(o.ok("flush"), "t=3000 save=1", "repair save")
@@ -463,9 +729,10 @@ def _verifies(secret32, src):
     return hmac.new(secret32, src[2:], hashlib.sha256).digest()[:2] == src[:2]
 
 
-def model_rx(wire, snr, region, stock, node, store):
+def model_rx(wire, snr, region, stock, node, store, ours):
     """PROTOCOL.md section 5 for a filter with no rules (every verdict is allow).
-    `store` lists the filter's channels in store order as (32-byte padded key, used length)."""
+    `store` lists the filter's channels in store order as (32-byte padded key, used length). ours: our core
+    refuses a login whose sender key is all zeros before it decrypts it (CORE#3)."""
     hdr = wire[0]
     route, ptype = hdr & 3, (hdr >> 2) & 15
     i = 1 + (4 if route in (0, 3) else 0)
@@ -502,7 +769,8 @@ def model_rx(wire, snr, region, stock, node, store):
             dec = "1" if any(_verifies(k, pay[1:]) for k in keys) else "0"
             if dec == "1":
                 content = "allow"
-        if ptype == 7 and len(pay) >= 36 and pay[0] == node[0] and _verifies(bytes(32), pay[33:]):
+        if (ptype == 7 and len(pay) >= 36 and pay[0] == node[0] and _verifies(bytes(32), pay[33:]) and
+                not (ours and pay[1:33] == bytes(32))):
             consumed = True
         need = {3: 4, 8: 5, 0: 5, 1: 5, 2: 5, 7: 36, T_GRP_TXT: 4, T_GRP_DATA: 4, T_ADVERT: 100}
         if flood and ptype in need and len(pay) >= need[ptype] and (cnt + 1) * hs <= 64 and not consumed:
@@ -547,7 +815,7 @@ def _random_packet(rnd, node, keys):
     return wire
 
 
-@case("(protocol) section 5 restated in Python agrees with the reference core on random packets")
+@case("(protocol) section 5 restated in Python agrees with the core on random packets")
 def core_model(o):
     rnd = random.Random(20261201)
     node = bytes([SELF]) * 32
@@ -561,20 +829,21 @@ def core_model(o):
         region = rnd.choice(["*", "none"])
         stock = rnd.randint(0, 1)
         got = o.ok("rx hex=%s snr=%d region=%s air=0 stock=%d" % (wire.hex(), snr, region, stock))
-        eq(got, model_rx(wire, snr, region, stock, node, store), "packet %d %s" % (n, wire.hex()))
+        eq(got, model_rx(wire, snr, region, stock, node, store, o.ours), "packet %d %s" % (n, wire.hex()))
     o.ok("cli off")
     pl = group_payload(PUBLIC_PSK, group_text("A", "b"))
     eq(o.ok("rx hex=%s snr=0 region=* air=0 stock=1" % packet(ROUTE_FLOOD, T_GRP_TXT, pl).hex()),
        "relay=1 hook=1 check=allow content=- cand=0 dec=0", "filter off offers no keys")
 
 
-def run(exe, prelude=()):
-    """Runs every case; returns {name: problem} for the cases that failed. prelude: commands sent first in
-    each case, to bring another driver to the reference fixture's state."""
+def run(exe, prelude=(), ours=False):
+    """Runs every case; returns {name: problem} for the cases that failed. ours: exe is our driver, whose error
+    texts are longer. prelude: commands sent first in each case, to bring it to the reference fixture's state."""
     failed = {}
     for name, ref, fn in CASES:
         with tempfile.TemporaryFile() as err:
             o = Oracle(str(exe), stderr=err)
+            o.ours = ours
             problem = None
             try:
                 for line in prelude:

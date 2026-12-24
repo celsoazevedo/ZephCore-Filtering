@@ -600,7 +600,7 @@ def cmd_selfcheck(args):
     import selfcheck
     os.environ.setdefault("ASAN_OPTIONS", "detect_leaks=0")
     os.environ.setdefault("UBSAN_OPTIONS", "print_stacktrace=1")
-    failed = selfcheck.run(native, prelude=("cli on",))   # the reference's fixture is on (PARITY #13)
+    failed = selfcheck.run(native, prelude=("cli on",), ours=True)   # the reference's fixture is on (PARITY #13)
     bad = 0
     for name, (prefix, why) in SELFCHECK_EXPECTED.items():
         if name not in failed:
