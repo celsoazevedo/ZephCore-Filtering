@@ -55,7 +55,7 @@ def unesc(text: str) -> bytes | None:
 
 
 def sessions():
-    """(name, [command lines], [(command, response)]) per session file."""
+    """(name, [command lines], [(command, response)]) per session file; ours too, where it differs (`!`)."""
     for path in sorted(SESSIONS.rglob("*.session")):
         cmds, pairs = [], []
         last = None
@@ -65,6 +65,8 @@ def sessions():
                 cmds.append(last)
             elif line.startswith("< ") and last is not None:
                 pairs.append((last, line[2:]))
+            elif line.startswith("! ") and last is not None:
+                pairs.append((last, line[2:].split(" ", 1)[1]))
         yield path.relative_to(SESSIONS).as_posix().replace("/", "_"), cmds, pairs
 
 
@@ -98,18 +100,34 @@ def files_in(pairs) -> list[bytes]:
         a = cmd.split(" ")
         if a[0] == "cfg" and len(a) == 3 and a[1] == "put":
             out.append(bytes.fromhex(a[2]))
-        elif a[0] == "fs" and len(a) == 4 and a[1] == "put" and a[2].endswith(("/filter", "/filter_cfg")):
+        elif a[0] == "fs" and len(a) == 4 and a[1] == "put" and a[2].endswith(("filter", "/filter_cfg")):
             out.append(bytes.fromhex(a[3]))
         if resp.startswith("ok hex=") and a[0] in ("cfg", "fs"):
-            out.append(bytes.fromhex(resp[7:]))
+            out.append(bytes.fromhex(resp[7:].split(" ")[0]))
     return out
+
+
+def waits(cmd: str) -> int:
+    """Milliseconds an `adv` command lets pass."""
+    m = re.fullmatch(r"adv (\d+)", cmd)
+    return int(m.group(1)) if m else 0
+
+
+def packet_clock(ms: int) -> bytes:
+    """fuzz_packet's time step: the coarsest unit that holds it."""
+    for sel, unit in ((0, 1), (1, 1000), (2, 60000), (3, 3600000)):
+        if ms // unit <= 0xFFFF:
+            return bytes([sel << 6]) + struct.pack("<H", ms // unit)
+    return b"\xc0\xff\xff"
 
 
 def cli_lines(cmds) -> list[bytes]:
     out = []
     for c in cmds:
-        if c.startswith("cli "):
-            t = unesc(c[4:])
+        if waits(c) >= 60000:
+            out.append(b"+%d" % min(waits(c) // 60000, 999999))
+        elif c.startswith(("cli ", "jcli ")):
+            t = unesc(c.split(" ", 1)[1])
             if t is not None and b"\n" not in t and b"\0" not in t:
                 out.append(t)
         elif c == "cli":
@@ -138,6 +156,71 @@ def pattern_pairs() -> list[tuple[bytes, bytes]]:
     return pairs
 
 
+def tlv(kind: int, value: bytes) -> bytes:
+    return bytes([kind, len(value)]) + value
+
+
+def extension(body: bytes) -> bytes:
+    """An extension block without its checksum: fuzz_load's flag bit 0 has the harness fill that in."""
+    return b"JFX\x1a\x01" + struct.pack("<H", len(body)) + body + b"\0\0"
+
+
+def new_features(out: Path) -> None:
+    """Short inputs for what takes long to reach by chance: dead pairs, the scorer past its warm-up, src=, rssi=,
+    and damaged or foreign extension blocks."""
+    src, rssi = tlv(1, b"\xa7"), tlv(2, struct.pack("<hhB", -90, -40, 0x13))
+    fields = {
+        "settings": tlv(1, b"\1") + tlv(2, b"\2\x32"),
+        "rules": tlv(3, b"\0\1" + src) + tlv(3, b"\1\0" + src + rssi) + tlv(3, b"\2\1" + rssi),
+        "twice": tlv(3, b"\0\1" + src) + tlv(3, b"\0\1" + rssi),
+        "none": tlv(3, b"\0\1") + tlv(3, b"\1\1" + tlv(1, b"")),
+        "unknown": tlv(9, b"xyz") + tlv(3, b"\0\1" + src + tlv(7, b"\1")) + tlv(3, b"\x1f\1" + src),
+        "ranges": tlv(2, b"\3\0") + tlv(3, b"\0\1" + tlv(1, b"\1\2\3\4\5")) + tlv(3, b"\1\2" + src),
+        "cut": tlv(1, b"\1") + b"\3\x20\0\1",
+        "empty": b"",
+    }
+    rule = bytes([1, 1, 0x10]) + bytes(185) + b"\0\0"
+    channel = b"Public".ljust(16, b"\0") + bytes.fromhex("8b3387e9c5cdea6ac9e5edbaa115cd72").ljust(32, b"\0") + b"\x10\x11"
+    for on in (0, 1):   # records that say enabled as well: only the block may decide for the rules it names
+        head = b"\x07\x01\x03\x01\x00\x0c\x00" + (bytes([on]) + rule[1:]) * 3 + channel
+        for body in fields.values():
+            f = head + extension(body)
+            write(out / "load", struct.pack("<HB", len(head) + 4, 1) + f)
+            write(out / "load", struct.pack("<HB", len(f) * 8 - 3, 0) + f)
+            state = bytes([0x83 | MODE_ON, 1]) + struct.pack("<HBB", 12, 3, 1) + (bytes([on]) + rule[1:188]) * 3 + channel
+            write(out / "cli", state + blob(body) + b"list\nenable 1\nget 1\ndeadpair\nspam")
+
+    write(out / "cli", bytes([MODE_FRESH | MODE_ON]) + b"\n".join([
+        b"add type=req src=A7,11 rssi=[-90,-40]", b"insert 0 rssi=(*,-120)", b"replace 1 src=01,02,03,04 hops=2",
+        b"get 0", b"get 1", b"list", b"move 0 1", b"del 0", b"deadpair on", b"deadpair status", b"+600", b"deadpair",
+        b"deadpair clear", b"deadpair off", b"spam shadow", b"spam threshold 42", b"spam", b"+400", b"spam drop",
+        b"spam reset", b"spam off", b"insert 9 hops=1", b"replace 9 hops=1", b"stats reset"]))
+
+    # flood REQ A7 -> 11 and a flood ANON_REQ to 22, 12 times 30 minutes apart, then the answer
+    on = b"\x06" + blob(b"deadpair on")
+    for wire in (bytes.fromhex("0100") + b"\x11\xa7" + bytes(18), bytes.fromhex("1d00") + b"\x22" + bytes(range(50))):
+        write(out / "packet", bytes([MODE_FRESH | MODE_ON]) + struct.pack("<I", 1000) + on + b"\x18" + blob(wire) +
+              b"\x0c\x1e" + struct.pack("<H", 100) + b"\x08" + blob(wire) + b"\x14\x3c" + struct.pack("<H", 100) +
+              b"\x0a\xc0\xa7\x00\x40\x01\x00" + b"\x08" + blob(wire) + b"\x09\x05" + struct.pack("<H", 100))
+
+    # the scorer after 7 hours: random names, one of them repeating itself
+    texts = [b"%c%c%c%d: line %d of nothing" % (97 + i * 7 % 26, 97 + i * 11 % 26, 98 + i * 3 % 25, i * 37 % 97, i // 3)
+             for i in range(12)] + [b"zqx9: buy now buy now"] * 8
+    seq = bytearray([MODE_FRESH | MODE_ON]) + struct.pack("<I", 1000) + b"\xe9\x02\x20"
+    lines = [b"cli on", b"cli spam drop", b"cli spam threshold 33", b"adv 25200000"]
+    for i, text in enumerate(texts):
+        plain = b"\0\0\0\0\0" + text
+        seq += b"\x01" + blob(bytes.fromhex("150100") + b"\x11" + bytes(19)) + b"\0\x01"
+        seq += (b"\xc0\x07\x00" if i == 0 else b"\x40\x05\x00") + b"\x64\x00" + b"\0\0" + blob(plain)
+        lines += [b"grp 0 1501a1 " + plain.hex().encode() + b" 0 * 100 1 -320", b"adv 5000"]
+    write(out / "packet", bytes(seq))
+    write(out / "mesh", b"\n".join(lines + [b"more", b"flush", b"reboot", b"more"]))
+    req = b"rx hex=010011a7" + b"00" * 18 + b" snr=0 region=* air=100 stock=1 rssi=-320"
+    write(out / "mesh", b"\n".join([b"cli on", b"cli deadpair on"] + [req, b"adv 1200000"] * 14 +
+                                   [b"rx hex=0600a711" + b"00" * 18 + b" snr=0 region=none air=100 stock=1", req,
+                                    b"more", b"cfg get", b"flush", b"cfg get"]))
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(__doc__.strip(), file=sys.stderr)
@@ -160,13 +243,15 @@ def main() -> int:
         # load: every config file, cut at its middle
         files = files_in(pairs)
         for f in files:
-            write(out / "load", struct.pack("<H", len(f) // 2) + f)
+            write(out / "load", struct.pack("<HB", len(f) // 2, 0) + f)
 
         # packet: the console lines and received packets in order, on a fresh node switched on
         seq = bytearray([MODE_FRESH | MODE_ON]) + struct.pack("<I", 1000)
+        passed = 1
         for c in cmds:
-            if c.startswith("cli "):
-                t = unesc(c[4:])
+            passed += waits(c)
+            if c.startswith(("cli ", "jcli ")):
+                t = unesc(c.split(" ", 1)[1])
                 if t is not None and len(t) < 256:
                     seq += b"\x06" + blob(t)
             elif c.startswith("rx "):
@@ -174,11 +259,13 @@ def main() -> int:
                 try:
                     wire = bytes.fromhex(f["hex"])
                     snr = int(f["snr"]) & 0xFF
+                    rssi = max(-128, min(127, int(f.get("rssi", "-320")) // 4)) & 0xFF
                     air = min(int(f["air"]), 0xFFFF)
                 except (KeyError, ValueError):
                     continue
-                seq += b"\x10" + blob(wire) + bytes([snr]) + region_sel(f.get("region", "none"))
-                seq += b"\x40" + struct.pack("<H", 1) + struct.pack("<H", air)
+                seq += b"\x90" + blob(wire) + bytes([snr, rssi]) + region_sel(f.get("region", "none"))
+                seq += packet_clock(passed) + struct.pack("<H", air)
+                passed = 1
         seq += b"\x01" + blob(group_txt + b"\x11" + bytes(19)) + b"\x00\x01" + b"\x00\x00\x00" + b"\x00\x00"
         seq += b"\x00\x00" + blob(plain)
         write(out / "packet", bytes(seq))
@@ -191,6 +278,7 @@ def main() -> int:
             write(out / "packet", bytes([MODE_FILE | MODE_ON]) + struct.pack("<H", len(f)) + f +
                   struct.pack("<I", 0) + b"\x10" + blob(bytes.fromhex("11000102") + bytes(120)))
 
+    new_features(out)
     for p, s in pattern_pairs():
         write(out / "pattern", b"\x2f" + struct.pack("<H", 4999) + blob(p) + s)
     return 0
