@@ -230,9 +230,8 @@ def as_reference(data):
 def ext_loaded(block, nrules):
     """What loading a file with this block must do beyond the version 7 part, when nrules rules load:
     (dead pairs on, spam mode, threshold, {rule: (enabled, src, rssi)}). A block that is not sound changes
-    nothing. A rule with a field that is not understood is None: it must be disabled, whatever its other fields
-    say. A rule named twice, which ours never writes, has the conditions of both fields and the enabled byte of
-    the last."""
+    nothing. A rule is None, and must be disabled, when its field is not understood, holds no condition, or is
+    not the only one that names it."""
     dp, spam, rules = 0, list(SPAM_DEFAULT), {}
     for fid, v in ext_fields(block) or ():
         if fid == EXT_DEADPAIR and len(v) == 1:
@@ -244,6 +243,5 @@ def ext_loaded(block, nrules):
                 spam[1] = v[1]
         elif fid == EXT_RULE and v and v[0] < nrules:
             rule = ext_rule(v[1:])
-            before = rules.get(v[0], (0, b"", None))
-            rules[v[0]] = rule and before and (rule[0], rule[1] or before[1], rule[2] or before[2])
+            rules[v[0]] = rule if v[0] not in rules and rule and (rule[1] or rule[2]) else None
     return dp, spam[0], spam[1], rules

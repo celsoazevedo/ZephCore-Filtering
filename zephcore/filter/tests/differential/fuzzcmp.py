@@ -1015,10 +1015,7 @@ class Comparator:
             glob, rules, chans = parse_dump(ref)
             a["want"] = want = cfgcodec.ext_loaded(cfgcodec.split(self.put_data)[1], len(rules))
             for idx, rule in want[3].items():
-                if rule is None:
-                    rules[idx]["en"] = "0"
-                elif rule[0] and (rule[1] or rule[2]):
-                    rules[idx]["en"] = "1"
+                rules[idx]["en"] = str(int(rule is not None and rule[0]))
             if parse_dump(ours) != (glob, rules, chans):
                 self.fail(i, cmd, ref, ours, "PARITY#16 probe: expected the version 7 state, with the rules enabled "
                           "that a sound block enables", "parity16:dump")

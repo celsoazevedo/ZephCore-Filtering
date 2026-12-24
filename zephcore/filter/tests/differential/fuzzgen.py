@@ -976,7 +976,7 @@ class Gen:
             fields.append((g.randint(4, 255), bytes(g.randrange(256) for _ in range(g.choice([0, 1, 7, 255])))))
         if g.random() < 0.1:
             fields.append((cfgcodec.EXT_RULE, cfgcodec.ext_rule_field(g.choice([n, n + 1, 31, 32, 255]), 1, b"\x01")))
-        if g.random() < 0.1 and extended:   # a rule named twice: the last field counts
+        if g.random() < 0.1 and extended:   # a rule named twice
             fields.append((cfgcodec.EXT_RULE, cfgcodec.ext_rule_field(self.pick(extended), g.randrange(2), b"\x77")))
         if g.random() < 0.2:
             g.shuffle(fields)
