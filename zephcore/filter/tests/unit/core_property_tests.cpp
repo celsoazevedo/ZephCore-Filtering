@@ -18,7 +18,7 @@ using namespace filter_test;
 
 static uint32_t pick(uint32_t &seed, uint32_t n)
 {
-	return nextRandom(seed) % n;
+	return (nextRandom(seed) >> 16) % n;   /* an LCG: its low bits repeat after a few draws */
 }
 
 static const char *const NAMES[] = { "alice", "bob", "Bot7", "x", "" };
@@ -73,6 +73,15 @@ static FilterRule randomRule(uint32_t &seed, int num_channels)
 	if (pick(seed, 4) == 0) strcpy(r.regions, REGIONS[pick(seed, 5)]);
 	if (pick(seed, 3) == 0) r.prob = (uint8_t)pick(seed, 101);
 	if (pick(seed, 4) == 0) r.throttle = (uint16_t)(1 + pick(seed, 5));
+	if (pick(seed, 5) == 0) {
+		r.src_count = (uint8_t)(1 + pick(seed, FILTER_SRC_MAX));
+		for (int i = 0; i < r.src_count; i++) r.src[i] = (uint8_t)pick(seed, 6);
+	}
+	if (pick(seed, 5) == 0) {
+		r.rssi = randomInterval(seed, 80, true);
+		r.rssi.lo = (uint16_t)(r.rssi.lo - 80);
+		r.rssi.hi = (uint16_t)(r.rssi.hi - 80);
+	}
 	CHECK(filterRuleValid(r));
 	return r;
 }
@@ -98,6 +107,8 @@ static void randomConfig(PacketFilter &f, uint32_t &seed)
 		CHECK(idx == i && f.updateRule(idx, randomRule(seed, f.numChannels())));
 	}
 	f.setAdvertRatelimit((uint16_t)pick(seed, 3));
+	f.setSpamThreshold((uint8_t)(20 + pick(seed, 60)));
+	f.setSpamMode((uint8_t)pick(seed, 3), 0);
 }
 
 struct Step {
@@ -107,6 +118,7 @@ struct Step {
 	uint64_t now;
 	const char *region;
 	uint32_t air;
+	float rssi;
 	bool relayed;          /* the stock checks after the filter pass */
 };
 
@@ -116,8 +128,8 @@ static Step randomStep(uint32_t &seed, uint64_t now, int num_channels)
 	PacketSpec spec;
 	spec.route = (uint8_t)pick(seed, 4);
 	const uint8_t types[] = { PAYLOAD_TYPE_GRP_TXT, PAYLOAD_TYPE_GRP_DATA, PAYLOAD_TYPE_ADVERT, PAYLOAD_TYPE_ACK,
-				  PAYLOAD_TYPE_TRACE, PAYLOAD_TYPE_REQ, PAYLOAD_TYPE_RAW_CUSTOM };
-	spec.type = types[pick(seed, 7)];
+				  PAYLOAD_TYPE_TRACE, PAYLOAD_TYPE_REQ, PAYLOAD_TYPE_RAW_CUSTOM, PAYLOAD_TYPE_TXT_MSG };
+	spec.type = types[pick(seed, 8)];
 	spec.hash_size = (uint8_t)(1 + pick(seed, 3));
 	spec.hops = (uint8_t)pick(seed, 5);
 	for (int i = 0; i < spec.hops * spec.hash_size; i++) spec.path.push_back(PATH_BYTES[pick(seed, 4)]);
@@ -128,6 +140,7 @@ static Step randomStep(uint32_t &seed, uint64_t now, int num_channels)
 		for (int k : { 8, 14, 20, 26 }) spec.payload[k] = (uint8_t)pick(seed, 3);   /* few origins */
 	}
 	if (!spec.payload.empty() && pick(seed, 2)) spec.payload[0] = (uint8_t)pick(seed, 4);
+	if (spec.payload.size() > 1 && pick(seed, 2)) spec.payload[1] = (uint8_t)pick(seed, 6);   /* a src= byte */
 	spec.snr_qdb = (int8_t)(pick(seed, 80) - 40);
 	if (spec.route == ROUTE_TYPE_TRANSPORT_FLOOD || spec.route == ROUTE_TYPE_TRANSPORT_DIRECT) {
 		spec.transport_codes[0] = (uint16_t)nextRandom(seed);
@@ -142,14 +155,16 @@ static Step randomStep(uint32_t &seed, uint64_t now, int num_channels)
 	s.now = now;
 	s.region = ARRIVAL[pick(seed, 5)];
 	s.air = pick(seed, 500);
+	s.rssi = -40.0f - (float)pick(seed, 900) / 10.0f;
 	s.relayed = pick(seed, 4) != 0;
 	return s;
 }
 
-/* One received packet as RepeaterMesh drives the filter: bracket, content check for a decrypted group
+/* One received packet as RepeaterMesh drives the filter: its RSSI recorded, bracket, content check for a decrypted group
  * packet, the forwarding check unless the content check dropped it, the commit when relayed. */
 static uint8_t receive(PacketFilter &f, Step &s)
 {
+	f.noteRxRssi(&s.pkt, s.rssi);
 	f.clearContentVerdict();
 	uint8_t v = FILTER_ACT_ALLOW;
 	bool stop = false;
