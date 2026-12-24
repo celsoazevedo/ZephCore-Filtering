@@ -756,3 +756,27 @@
 < ok
 > cli spam
 < ok spam off; threshold 80; scored 0; flagged 0; dropped 0
+# `filter on` with the filter off starts the scorer afresh (PARITY.md #27), with it on it changes nothing. The
+# reference never restarts: fuzz.py sends it `spam off` and `spam drop` after the second `on` below, and there alone.
+> cli spam drop
+< ok OK - spam drop
+> rx hex=150133115548c531d0e080313a5c94cb155a18f2c35cb87e2fc8e579d19e81bbce8288b0e27a snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 18000000
+< ok t=18000000
+> cli on
+< ok OK - filter on
+> cli spam
+< ok spam drop; threshold 80; scored 1; flagged 0; dropped 0; warming up 1h
+> cli off
+< ok OK - filter off
+> adv 7200000
+< ok t=25200000
+> cli spam
+< ok spam drop; threshold 80; scored 1; flagged 0; dropped 0; warmed up
+> cli on
+< ok OK - filter on
+> cli spam
+< ok spam drop; threshold 80; scored 1; flagged 0; dropped 0; warming up 6h
+> more
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:80 scored=1 flagged=0 dropped=0 warm=21600
