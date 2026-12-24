@@ -1261,6 +1261,8 @@ void filterCli(PacketFilter &filter, FilterRegionResolver &regions, const char *
 	char *cmd = nextToken(&p);
 	int idx = 0;
 
+	filter.deadPairs(now_ms);   /* pairs that timed out go before a switch or a counter changes */
+
 	if (cmd == NULL) {
 		cmdStatus(filter, reply, now_ms);
 	} else if (strcmp(cmd, "on") == 0 || strcmp(cmd, "off") == 0) {
