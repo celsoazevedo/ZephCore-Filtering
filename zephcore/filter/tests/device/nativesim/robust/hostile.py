@@ -13,13 +13,17 @@ console  random and malformed `filter` commands from the CLI grammar (tests/diff
          logged-in admin, with and without the `xx|` header, some with the alias `jfilter`.
 packets  a flood of fuzzgen-steered, valid, malformed, truncated and random packets through the stand-in
          radio while rules of every kind are active (content rules on stored channels, path, region,
-         throttle, prob, hops, len, snr, hsize, the advert limit), with console edits during the flood.
-storage  saves on a nearly full LittleFS volume, and the filter file corrupted between boots.
+         throttle, prob, hops, len, snr, rssi, src, hsize), with the advert limit, the dead-pair back-off and the
+         spam scorer, and with console edits during the flood.
+storage  saves on a nearly full LittleFS volume, and the filter file corrupted between boots, its extension
+         block also with a right CRC over wrong contents.
 powercut power cuts at random moments around the deferred save.
 
 Every phase watches for: the process dying, a sanitizer report, the console not answering within the probe
-timeout, and wrong state: after each phase the filter must reload to what the console showed, and the console
-after a boot must show what filter_native loads from the same file bytes. Exit 0 when nothing was found.
+timeout, and wrong state: after each phase the filter must reload to what the console showed, the console
+after a boot must show what filter_native loads from the same file bytes, and a saved file must have in its
+extension block what the console showed, with every rule that has src= or rssi= disabled in its own record.
+Exit 0 when nothing was found.
 A JSON summary goes to DIR/summary.json.
 """
 
@@ -104,6 +108,9 @@ class Phase:
         self.fw.stop()
         data = self.fw.file_get()
         want = rlib.fn_snapshot(self.fn, data or b"") if data is not None else None
+        wrong = devlib.file_errors(data, before)
+        if wrong:
+            raise Finding("%s: the saved file is not what the console showed: %s" % (label, "; ".join(wrong)))
         self.boot()
         self.probe("%s: after the boot" % label)
         after = self.snapshot()
@@ -345,6 +352,8 @@ BASE_RULES = [
     "add type=anonreq,response,path hops=(3,64]",
     "add sender=\"Test Bot\" text=\"hello world\"",
     "add text=^RX|^ID:\\d prob=70 throttle=3",
+    "add type=req,msg,path src=03,0a,AB prob=50",
+    "insert 0 rssi=[*,-110) type=txt,advert throttle=3",
 ]
 
 
@@ -372,8 +381,8 @@ class PacketPhase(Phase):
         for _ in range(8):
             txt = gen.gen_add()
             c.cmd(("filter " + txt)[:255])
-        c.cmd("filter ratelimit advert 1")
-        c.cmd("filter on")
+        for line in ("ratelimit advert 1", "deadpair on", "spam drop", "spam threshold 60", "on"):
+            c.cmd("filter " + line)
         if bad:
             self.notes.append("base rules refused: %s" % bad)
         return bad
@@ -390,7 +399,7 @@ class PacketPhase(Phase):
         bad = self.setup_rules()
         if bad:
             self.say("base rules refused (the test's own syntax, not a finding): %s" % bad)
-        signer = rlib.Signer(700, a.seed)           # more origins than the 512-entry advert cache
+        signer = rlib.Signer(700, a.seed)
         maker = rlib.PacketMaker(a.seed, self_hash, self.regions, self.channels, signer)
         edit_gen = fuzzgen.Gen(a.seed + 2)
         end = self.t0 + a.minutes * 60
@@ -426,7 +435,8 @@ class PacketPhase(Phase):
                         continue
                     self.con.cmd(line)
                     self.counts["edits"] += 1
-                self.con.cmd("filter stats")
+                for line in ("filter stats", "filter deadpair", "filter spam"):
+                    self.con.cmd(line)
                 next_edit = time.monotonic() + self.rng.uniform(5, 20)
             if time.monotonic() >= next_restore:
                 self.setup_rules()
@@ -449,9 +459,8 @@ class PacketPhase(Phase):
             time.sleep(0.2)
         st = self.probe("after the flood")
         self.notes.append("final status: %r" % st)
-        self.notes.append("final stats: %r" % self.con.cmd("filter stats").s)
-        if st["cache"] > st["max_cache"]:
-            raise Finding("advert cache above capacity: %r" % st)
+        for line in ("filter stats", "filter deadpair", "filter spam"):
+            self.notes.append("final %s: %r" % (line, self.con.cmd(line).s))
         self.reload_check("packet flood end")
 
 
@@ -568,6 +577,16 @@ class StoragePhase(Phase):
         b = bytearray(data)
         x = g.random()
         how = ""
+        if x < 0.2 and len(b) >= 7:
+            v7, ext = devlib.cfgcodec.split(data)
+            body = bytearray(ext[7:-2]) or bytearray(b"\1\1\1\2\2\2\x46")
+            for _ in range(g.randint(0, 3)):
+                body[g.randrange(len(body))] = g.choice([0, 1, 2, 3, 4, 5, 7, 9, 255, g.randrange(256)])
+            if g.random() < 0.3:
+                i = g.randrange(len(body) + 1)
+                body[i:i] = g.choice([b"\1\1\1", b"\7\2ab", b"\3\5\0\1\1\1\x0a", b"\3\x09\1\1\2\5\0\0\0\0\x0c"])
+            return v7 + devlib.ext_wrap(bytes(body)), "extension block changed, its CRC right"
+        x = (x - 0.2) / 0.8
         if x < 0.2 and b:
             for _ in range(g.randint(1, 8)):
                 i = g.randrange(len(b))
@@ -644,7 +663,8 @@ class StoragePhase(Phase):
             self.boot()
             self.probe("boot with a damaged file (%s)" % how)
             got = self.snapshot()
-            fresh = {"on": False, "hours": 0, "rules": ["no rules"], "chans": ["0:Public:11"]}
+            fresh = {"on": False, "hours": 0, "rules": ["no rules"], "chans": ["0:Public:11"], "deadpair": False,
+                     "spam": devlib.SPAM_DEFAULT}
             if source == "legacy" and data[:1] != b"\x07":              # not this filter's: a fresh node
                 want = fresh
             else:                                                        # moved, or loaded, as it is
@@ -687,6 +707,8 @@ class StoragePhase(Phase):
                 self.fw.stop()
                 if source == "legacy":
                     self.fw.file_rm(devlib.LEGACY_FILE)
+        if self.fw.proc is None:
+            self.boot()
         self.notes.append("corruption iterations: %d" % it)
 
     def run(self):
@@ -709,9 +731,14 @@ class PowercutPhase(Phase):
         if nrules >= 12 or (nrules > 2 and g.random() < 0.4):
             return "filter del %d" % g.randrange(nrules)
         x = g.random()
-        if x < 0.6:
+        if x < 0.3:
             pat = "".join(g.choice("abcxyz") for _ in range(g.randint(1, 60)))
             return "filter add sender=^%s type=txt hsize=4 action=forward" % pat
+        if x < 0.6:
+            verb = g.choice(["add", "insert 0", "replace %d" % max(0, nrules - 1)])
+            return "filter %s src=%02x rssi=[*,-%d)" % (verb, g.randrange(256), g.randint(60, 128))
+        if x < 0.7:
+            return "filter " + g.choice(["deadpair on", "deadpair off", "spam drop", "spam off", "spam threshold 55"])
         if x < 0.8:
             return "filter chan add #pc%d" % g.randrange(10000)
         return "filter ratelimit advert %d" % g.randint(1, 720)

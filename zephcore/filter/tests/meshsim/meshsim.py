@@ -12,8 +12,9 @@ Topology (links switched per scenario):
             \\________/                 R1..R4: repeaters with the filter (real firmware)
              via R4 (bypass)
 
-The line CA-R1-R2-R3-CB is always up. R4 is linked to R1 and R3 only in the bypass scenario, and to
-R2 (with X behind it) only in the path= scenario. Every expected result comes from docs/FILTER.md.
+The line CA-R1-R2-R3-CB is always up. R4 is linked to R1 and R3 only in the bypass scenarios, and to
+R2 (with X behind it) only in the path= and rssi= scenarios. X is in R2's own range, far away, only in the
+rssi= and spam scenarios. Every expected result comes from docs/FILTER.md.
 """
 
 import argparse
@@ -42,6 +43,7 @@ T_ADVERT, T_TXT_MSG, T_GRP_TXT, T_REQ, T_RESPONSE, T_PATH, T_ACK, T_ANON = 4, 2,
 LINE = [("CA", "R1"), ("R1", "R2"), ("R2", "R3"), ("R3", "CB")]
 BYPASS = [("R1", "R4"), ("R4", "R3")]
 SIDE = [("X", "R4"), ("R4", "R2")]
+FAR = [("X", "R2")]
 
 
 class Results:
@@ -99,6 +101,8 @@ class Mesh:
             self.air.link(a, b, snr=8, rssi=-85)
         for a, b in BYPASS + SIDE:
             self.air.link(a, b, snr=6, rssi=-90, up=False)
+        for a, b in FAR:
+            self.air.link(a, b, snr=-4, rssi=-115, up=False)
         self.air.start()
         seen = {}
         for n in self.reps.values():
@@ -141,7 +145,7 @@ class Mesh:
         self.log.close()
 
     def line_only(self):
-        for a, b in BYPASS + SIDE:
+        for a, b in BYPASS + SIDE + FAR:
             self.air.set_up(a, b, False)
 
     def reset_filters(self):
@@ -193,6 +197,15 @@ class Mesh:
         payload = bytes([0xEE, 0xDD, rng_byte]) + bytes((rng_byte * 7 + i) & 0xFF for i in range(17))
         wire = oc.packet(1, T_TXT_MSG, payload, hash_size=2)
         self.air.transmit("X", wire)
+        return payload
+
+    def x_public(self, name, text):
+        """X sends a message on Public under any name, and is silent until its airtime is over."""
+        self.msg_ts += 1
+        payload = oc.group_payload(PUBLIC_PSK, oc.group_text(name, text, ts=self.msg_ts))
+        self.air.transmit("X", oc.packet(1, T_GRP_TXT, payload, hash_size=2))
+        t = self.air.txs_since(0, sender="X")[-1]
+        time.sleep(t.t1 - t.t0 + 0.05)
         return payload
 
     def settle(self, quiet=2.5):
@@ -722,9 +735,138 @@ def s10_prob(m, res):
         m.air.set_up(a, b, False)
 
 
+def s11_src(m, res):
+    res.begin("s11", "src= stops one sender's direct messages and paths, by the ID byte it signs them with")
+    m.line_only()
+    m.reset_filters()
+    r2 = m.reps["R2"]
+    ca, cb = m.ca.pub[:1].hex().upper(), m.cb.pub[:1].hex().upper()
+    res.check("CA and CB have different ID bytes", ca != cb, "both %s" % ca)
+    r2.cmd("filter on")
+    res.check("rule src=<CA>", r2.cmd("filter add src=%s" % ca) == "OK - rule 0 added")
+    m.ca.reset_path(m.cb.pub)
+    since, t0 = m.air.mark(), m.air.now()
+    dm, route = m.dm("s11 from CA")
+    m.settle(4.0)
+    adv = m.comp_advert(m.ca)
+    m.settle()
+    pub = m.chan(m.ca, PUB, "s11 public")
+    m.settle()
+    expect_flow(res, m, "CA's DM (%s)" % route, dm, since, reach=False)
+    expect_flow(res, m, "CA's advert (its type has no source byte)", adv, since)
+    expect_flow(res, m, "CA's Public message (no source byte)", pub, since)
+    back = m.air.mark()
+    m.cb.send_dm(m.ca.pub, "s11 from CB")
+    m.settle(4.0)
+    got = [payload_of(t.wire) for t in m.air.txs_since(back, sender="CB") if ptype_of(t.wire) == T_TXT_MSG]
+    res.check("CB sent a DM", bool(got))
+    for p in got[:1]:
+        res.check("CB's DM (source %s) reaches CA" % cb, m.at(p, "CA", back))
+    has_src = (T_REQ, T_RESPONSE, T_TXT_MSG, T_PATH)
+    want = m.judged("R2", t0, lambda w: ptype_of(w) in has_src and payload_of(w)[1:2].hex().upper() == ca)
+    expect_hits(res, m, "R2", 0, want, "src= (request, response, message, and path packets from CA R2 judged)")
+
+
+def s12_rssi(m, res):
+    res.begin("s12", "rssi= stops what R2 hears weakly, by the signal of the hop into R2")
+    m.line_only()
+    m.reset_filters()
+    r2 = m.reps["R2"]
+    r2.cmd("filter on")
+    res.check("rule rssi=[*,-100)", r2.cmd("filter add rssi=[*,-100)") == "OK - rule 0 added")
+    for a, b in FAR:
+        m.air.set_up(a, b, True)
+    since = m.air.mark()
+    far = m.x_flood(101)
+    m.settle()
+    msg = m.chan(m.ca, PUB, "s12 near")
+    m.settle()
+    expect_flow(res, m, "X's flood heard at -115 dBm", far, since, reach=False)
+    expect_flow(res, m, "CA's message heard from R1 at -85 dBm", msg, since)
+    expect_hits(res, m, "R2", 0, 1, "rssi=[*,-100)")
+    for a, b in FAR:
+        m.air.set_up(a, b, False)
+    for a, b in SIDE:
+        m.air.set_up(a, b, True)
+    since = m.air.mark()
+    p = m.x_flood(102)
+    m.settle()
+    expect_flow(res, m, "X's flood relayed by R4, heard at -90 dBm", p, since)
+    expect_hits(res, m, "R2", 0, 1, "the relayed one is not weak")
+    m.line_only()
+    # the bounds: -115 is inside [-115,-115], outside (-115,*]
+    r2.cmd("filter clear")
+    r2.cmd("filter add rssi=(-115,-100]")
+    r2.cmd("filter add rssi=[-115,-115]")
+    for a, b in FAR:
+        m.air.set_up(a, b, True)
+    since = m.air.mark()
+    p = m.x_flood(103)
+    m.settle()
+    expect_flow(res, m, "X's flood, [-115,-115]", p, since, reach=False)
+    expect_hits(res, m, "R2", 0, 0, "(-115,-100] excludes -115")
+    expect_hits(res, m, "R2", 1, 1, "[-115,-115] includes it")
+    m.line_only()
+
+
+def s13_spam(m, res):
+    res.begin("s13", "filter spam on R2: new names repeating one line stop there, ordinary messages do not")
+    m.line_only()
+    m.reset_filters()
+    r2 = m.reps["R2"]
+    line = "cheap watches at example dot com, buy now"
+    r2.cmd("filter on")
+    res.check("filter spam drop", (r2.cmd("filter spam drop") or "").startswith("OK - "))
+    r2.cmd("filter add type=txt hops=0")            # X's messages are scored but not relayed, to save airtime
+    for a, b in FAR:
+        m.air.set_up(a, b, True)
+    since = m.air.mark()
+    p = [m.x_public("xQ7f%dZk9" % i, line) for i in range(8)][-1]
+    m.settle()
+    s = devlib.SPAM_RE.match(r2.cmd("filter spam") or "")
+    res.check("warming up: the line is flagged, and nothing is dropped as spam",
+              s and int(s.group(4)) > 0 and s.group(5) == "0" and s.group(6) == "warming up 6h", s and s.group(0))
+    r2.cmd("filter spam off")                       # forget that history
+    r2.cmd("filter spam drop")
+    for i in range(130):
+        m.x_public("Regular %d" % i, "good morning from number %d" % i)
+    m.settle()
+    s = devlib.SPAM_RE.match(r2.cmd("filter spam") or "")
+    res.check("128 names end the warm-up", s and s.group(6) == "warmed up", s and s.group(0))
+    r2.cmd("filter clear")
+    r2.cmd("filter spam reset")
+    since = m.air.mark()
+    spam = []
+    for i in range(8):
+        spam.append(m.x_public("xR8g%dYm4" % i, line))
+        m.settle()
+    talk = m.chan(m.ca, PUB, "anyone near the lake today?")
+    m.settle()
+    known = m.x_public("Regular 7", "lunch?")       # a short text: its hop's burst of new names is not held against it
+    m.settle()
+    other = m.chan(m.ca, GAMMA, line)
+    m.settle()
+    passed = [m.sent(p, "R2", since) for p in spam]
+    res.note("R2 relayed of the 8 copies: %r (all come over the hop of 130 new names)" % passed)
+    expect_flow(res, m, "the last copy", spam[-1], since, reach=False)
+    expect_flow(res, m, "CA's Public message", talk, since)
+    expect_flow(res, m, "a known name's short message over the same hop", known, since)
+    expect_flow(res, m, "the same line on #gamma, which R2 does not store", other, since)
+    s = devlib.SPAM_RE.match(r2.cmd("filter spam") or "")
+    res.check("R2 scored the 10 Public messages and counts %d drops" % passed.count(False),
+              s and s.group(3) == "10" and int(s.group(5)) == passed.count(False), s and s.group(0))
+    r2.cmd("filter spam shadow")
+    since = m.air.mark()
+    p = m.x_public("xR8g9Ym4", line)
+    m.settle()
+    expect_flow(res, m, "shadow: one more copy", p, since)
+    m.line_only()
+
+
 SCENARIOS = [("s0", s0_baseline), ("s1", s1_packet_rules), ("s2", s2_content), ("s3", s3_forward),
              ("s4", s4_advert_limit), ("s5", s5_path), ("s6", s6_runtime), ("s7", s7_remote),
-             ("s8", s8_bypass), ("s9", s9_lossy), ("s10", s10_prob)]
+             ("s8", s8_bypass), ("s9", s9_lossy), ("s10", s10_prob), ("s11", s11_src),
+             ("s12", s12_rssi), ("s13", s13_spam)]
 
 
 def main():

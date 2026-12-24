@@ -14,9 +14,12 @@ Groups (--only, comma-separated; default: every group the target supports):
   generated  cli-only sequences from the fuzzer's generator, expected replies from filter_native
   persist    save delay and power-cut boundary, one write per burst, `reboot` after an edit, first
              boot (the filter off), `filter on` kept across a restart, saved bytes against filter_native
+  extras     dead pairs, the spam scorer, `insert`, `replace`, src= and rssi=: replies and their length, what is
+             saved and that it reloads, the file without an extension block again when all are at the defaults
   capacity   32 rules and 32 channels at maximum length, saved and reloaded
   erase      factory reset (back to the filter off), and an edit followed quickly by `erase`
-  damaged    damaged filter files at boot (native only: the flash image is edited offline)
+  damaged    damaged filter files at boot, with and without an extension block (native only: the flash image
+             is edited offline)
   rx         injected packets through the receive hooks (native build with the lora_inject radio)
   absent     ZephCore's own dead-pair filter is not in the build: its commands reach this filter, its table
              refuses nothing, and neither its file nor its pref is read or changed (same build)
@@ -42,10 +45,15 @@ import traceback
 
 import devlib
 from devlib import (CheckError, LinkClosed, FilterNative, PUBLIC_PSK_HEX, SAVE_DELAY_S, filter_snapshot,
-                    fresh_diff, is_fresh, parse_status, reset_fresh, session_prefix)
+                    file_errors, fresh_diff, is_fresh, parse_status, read_caps, reset_fresh, session_prefix)
 
-FRESH_STATUS = "off; rules 0/{r}; chans 1/{c}; ratelimit advert 0h; cache 0/{n}; limiter 0; aborted 0"
-USAGE = "Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats"
+FRESH_STATUS = "off; rules 0/{r}; chans 1/{c}; ratelimit advert 0h; cache 0; limiter 0; aborted 0"
+USAGE = ("Err - usage: on|off|add|insert|replace|list|get|enable|disable|move|del|clear|chan|ratelimit|stats|"
+         "deadpair|spam")
+DEADPAIR_USAGE = "Err - usage: deadpair [on|off|status|clear]"
+SPAM_USAGE = "Err - usage: spam [off|shadow|drop|threshold <1..100>|reset]"
+NO_SCORER = "Err - no spam scorer in this build"
+REPLY_MAX = 156             # FilterCli.h FILTER_CLI_REPLY_MAX without the NUL
 PREFS_FILE = "/repeater/prefs.json"
 
 
@@ -126,6 +134,9 @@ class Ctx:
             return None
         return FilterNative(self.fn_exe)
 
+    def fresh_status(self):
+        return FRESH_STATUS.format(r=self.caps[0], c=self.caps[1])
+
     def wait_saved(self):
         time.sleep(SAVE_DELAY_S + 0.6)
 
@@ -144,12 +155,16 @@ def preflight(ctx):
         res.check("filter command present", False, "`filter` answered %r (on 1.19.1-zephcore-f1 this filter is "
                   "`jfilter`; plain ZephCore has none)" % st.s)
         return False
-    ctx.caps = (p["max_rules"], p["max_chans"], p["max_cache"])
-    res.info("capacity", "rules %d, channels %d, advert origins %d" % ctx.caps)
+    ctx.caps = read_caps(lambda text: ctx.cmd(("filter " + text).strip()).s)
+    if ctx.caps is None:
+        res.check("filter deadpair", False, "%r; this firmware is older than 1.19.1-zephcore-f2" %
+                  ctx.cmd("filter deadpair").s)
+        return False
+    res.info("capacity", "rules %d, channels %d, dead pairs %d, spam scorer %d" % ctx.caps)
     ctx.fn_exe = devlib.find_filter_native(ctx.args.filter_native, ctx.caps)
     res.info("filter_native", str(ctx.fn_exe) if ctx.fn_exe else
-             "none built at %d/%d/%d: checks against it are skipped (tests/differential/build.py --capacity "
-             "R,C,O)" % ctx.caps)
+             "none built at %d/%d/%d/%d: checks against it are skipped (tests/differential/build.py --capacity)"
+             % ctx.caps)
     snap = filter_snapshot(con)
     ctx.initial = snap
     ctx.region_initial = ctx.cmd("region").s
@@ -237,8 +252,7 @@ def salvage(ctx):
 def check_dispatch(ctx):
     res = ctx.res
     res.group = "dispatch"
-    r, c, n = ctx.caps
-    status = FRESH_STATUS.format(r=r, c=c, n=n)
+    status = ctx.fresh_status()
     # {w}: the word, and its alias of 1.19.1-zephcore-f1, which answers exactly the same
     cases = [
         ("{w}", status, "the filter's status line"),
@@ -256,6 +270,8 @@ def check_dispatch(ctx):
         ("ab|{w}", "ab|" + status, "remote 'xx|' header reflected, rest dispatched"),
         ("ab|{w} list", "ab|no rules", "remote header"),
         ("ab|{w}x", "ab|Unknown command", "remote header, then the stock CLI"),
+        ("ab| {w}", "ab|Unknown command", "no spaces skipped after the header"),
+        ("{w}  deadpair   status", DEADPAIR_FRESH.format("off", ctx.caps[2]), "spaces between the words"),
     ]
     cases = [(line.format(w=w), want, why) for w in ("filter", "jfilter") for line, want, why in cases]
     cases += [(line, "Unknown command", "not the word or its alias") for line in
@@ -297,8 +313,10 @@ COUNTERS = [
     (re.compile(rb"\bair=\d+s"), rb"air=#s"),
     (re.compile(rb"lim:\d+ abort:\d+ air:\d+s:\d+%"), rb"lim:# abort:# air:#s:#%"),
     (re.compile(rb"\b(\d+):\d+(?=( \d+:\d+)*$)"), rb"\1:#"),
-    (re.compile(rb"\bcache \d+/"), rb"cache #/"),
+    (re.compile(rb"\bcache \d+"), rb"cache #"),
     (re.compile(rb"\blimiter \d+; aborted \d+"), rb"limiter #; aborted #"),
+    (re.compile(rb"pairs \d+(/\d+); dead \d+; refused req \d+ anon \d+; probes \d+; timed out \d+"), rb"pairs #\1"),
+    (re.compile(rb"scored \d+; flagged \d+; dropped \d+"), rb"scored #; flagged #; dropped #"),
 ]
 
 
@@ -420,11 +438,11 @@ def check_replies(ctx):
             res.check("%s: saved file equals filter_native's" % name, got == want,
                       "got %s, want %s" % (got.hex() if got else got, want.hex() if want else want))
             ctx.boot()
-    res.info("summary", "capacity %d/%d/%d: %d sessions whole, %d as a prefix, %d skipped (no replayable "
+    res.info("summary", "capacity %d/%d/%d/%d: %d sessions whole, %d as a prefix, %d skipped (no replayable "
              "prefix), %d not replayed (recorded at another capacity); %d replies equal, %d differ" %
              (ctx.caps + (full, partial, skipped, other_cap, total_ok, total_bad)))
     if full + partial == 0:
-        res.skip("recorded sessions", "none recorded at this device's capacity %d/%d/%d" % ctx.caps)
+        res.skip("recorded sessions", "none recorded at this device's capacity %d/%d/%d/%d" % ctx.caps)
     if ctx.counter_only:
         res.info("live traffic", "%d of the equal replies differed only in traffic counters (see the log)"
                  % ctx.counter_only)
@@ -440,9 +458,12 @@ def check_generated(ctx):
         return
     import fuzzgen
     total = bad = 0
+    # the device does not show its bucket size, and no command depends on it
+    capacity = ctx.caps[:2] + fuzzgen.DEFAULT_CAPACITY[2:3] + ctx.caps[2:]
     for seed in range(ctx.args.gen_seeds):
+        lines = fuzzgen.flatten(fuzzgen.generate(1000 + seed, capacity=capacity))
         items = devlib.sessions.items(devlib.sessions.parse("\n".join(
-            "> " + x for x in fuzzgen.flatten(fuzzgen.generate(1000 + seed, capacity=ctx.caps)) if not x.startswith("#!"))))
+            "> " + x for x in lines if not x.startswith("#!"))))
         fresh_for_replay(ctx)
         fn = ctx.fn()
         steps = []
@@ -544,9 +565,7 @@ def persist_native(ctx):
     res.check("first-boot file: filter off, no rules, Public (PARITY #13)",
               got is not None and got[:4] == bytes([7, 0, 0, 1]), "file %r" % (got.hex() if got else got))
     ctx.boot()
-    r_, c_, n_ = ctx.caps
-    res.expect("first boot status: the filter is off (PARITY #13)", ctx.cmd("filter").s,
-               FRESH_STATUS.format(r=r_, c=c_, n=n_))
+    res.expect("first boot status: the filter is off (PARITY #13)", ctx.cmd("filter").s, ctx.fresh_status())
     res.expect("first boot channels", ctx.cmd("filter chan list").s, "0:Public:11")
 
     # delay measured on the firmware's own clock: CLI log line to save log line
@@ -581,12 +600,13 @@ def persist_native(ctx):
 
     # what writes and what does not (the filter is still off, as on a first boot)
     quiet_cmds = ["filter", "filter list", "filter get 0", "filter stats", "filter stats reset",
-                  "filter ratelimit", "filter ratelimit clear", "filter chan", "filter chan list", "filter off"]
+                  "filter ratelimit", "filter ratelimit clear", "filter chan", "filter chan list", "filter off",
+                  "filter deadpair", "filter deadpair off", "filter deadpair clear", "filter spam", "filter spam reset"]
     mark = t.out_mark()
     for c in quiet_cmds:
         ctx.cmd(c)
     time.sleep(SAVE_DELAY_S + 0.6)
-    res.check("show commands, stats reset, ratelimit clear and a no-op `off` write nothing",
+    res.check("show commands, stats, dead-pair and spam resets, ratelimit clear and a no-op `off` write nothing",
               t.saves_since(mark) == [], "saves %r" % t.saves_since(mark))
     mark = t.out_mark()
     rr = ctx.cmd("filter on")
@@ -603,7 +623,9 @@ def persist_native(ctx):
     st = parse_status(ctx.cmd("filter").s)
     res.check("`filter on` survives a power cycle", st is not None and st["on"] is True, repr(st))
     for c, why in (("filter add foo=bar", "a rejected add"), ("filter ratelimit advert 0", "window set to its value"),
-                   ("filter enable 0", "enabling an enabled rule")):
+                   ("filter enable 0", "enabling an enabled rule"), ("filter deadpair on", "`deadpair on`"),
+                   ("filter insert 0 src=7 type=msg", "a rejected insert"),
+                   ("filter replace 0 type=advert src=7a,7b type=msg", "a replaced rule")):
         mark = t.out_mark()
         rr = ctx.cmd(c)
         time.sleep(SAVE_DELAY_S + 0.6)
@@ -786,10 +808,215 @@ def persist_serial(ctx):
                  "nothing); observable on the native build")
 
 
+# ---------------------------------------------------------------- dead pairs, spam scorer, insert, replace, src=, rssi=
+
+DEADPAIR_FRESH = "{}; pairs 0/{}; dead 0; refused req 0 anon 0; probes 0; timed out 0"
+SPAM_FRESH = "spam {}; threshold {}; scored 0; flagged 0; dropped 0"
+SRC_ONLY = "Err - src= only matches req/response/msg/path traffic"
+
+# (command, reply), from FilterCli.cpp; None: filter_native's reply alone. Run in order on a fresh filter.
+DEADPAIR_REPLIES = [
+    ("deadpair", DEADPAIR_FRESH.format("off", "{slots}")),
+    ("deadpair status", DEADPAIR_FRESH.format("off", "{slots}")),
+    ("deadpair on", "OK - deadpair on"),
+    ("deadpair", DEADPAIR_FRESH.format("on", "{slots}")),
+    ("deadpair clear", "OK - deadpair cleared"),
+    ("deadpair off", "OK - deadpair off"),
+    ("deadpair ON", DEADPAIR_USAGE),
+    ("deadpair on now", DEADPAIR_USAGE),
+    ("deadpair status x", DEADPAIR_USAGE),
+    ("deadpair dead", DEADPAIR_USAGE),
+    ("deadpairs", USAGE),
+]
+SPAM_REPLIES = [
+    ("spam", SPAM_FRESH.format("off", 80)),
+    ("spam shadow", "OK - spam shadow"),
+    ("spam", SPAM_FRESH.format("shadow", 80) + "; warming up 6h"),
+    ("spam drop", "OK - spam drop"),
+    ("spam threshold 1", "OK - spam threshold 1"),
+    ("spam", SPAM_FRESH.format("drop", 1) + "; warming up 6h"),
+    ("spam threshold 100", "OK - spam threshold 100"),
+    ("spam threshold 0", "Err - threshold must be 1..100"),
+    ("spam threshold 101", "Err - threshold must be 1..100"),
+    ("spam threshold", "Err - threshold must be 1..100"),
+    ("spam threshold 7x", "Err - threshold must be 1..100"),
+    ("spam threshold 70 x", SPAM_USAGE),
+    ("spam reset", "OK - spam counters reset"),
+    ("spam reset x", SPAM_USAGE),
+    ("spam status", SPAM_USAGE),
+    ("spam DROP", SPAM_USAGE),
+    ("spam off", "OK - spam off"),
+    ("spam", SPAM_FRESH.format("off", 100)),
+    ("spam threshold 80", "OK - spam threshold 80"),
+]
+EDIT_REPLIES = [
+    ("insert", "Err - rule index required"),
+    ("insert x type=ack", "Err - rule index required"),
+    ("insert 1 type=ack", "Err - insert index must be 0..0"),
+    ("insert 0 type=ack", "OK - rule 0 inserted"),
+    ("insert 0 type=msg", "OK - rule 0 inserted"),
+    ("insert 1 type=path action=forward", "OK - rule 1 inserted"),
+    ("insert 3 type=req", "OK - rule 3 inserted"),
+    ("insert 5 type=req", "Err - insert index must be 0..4"),
+    ("insert 2 type=nope", None),
+    ("insert 0 chan=#ins type=ack", "Err - sender=/text=/chan= only match group traffic"),
+    ("chan list", "0:Public:11"),
+    ("list", "0: drop type=msg\n1: forward type=path\n2: drop type=ack\n3: drop type=req"),
+    ("replace", "Err - rule index required"),
+    ("replace 4 type=req", "Err - no such rule"),
+    ("replace 1 type=response hops=2", "OK - rule 1 replaced"),
+    ("get 1", "drop type=response hops=[2,2] hits=0 air=0s"),
+    ("disable 1", "OK - rule 1 disabled"),
+    ("replace 1 type=data", "OK - rule 1 replaced"),
+    ("get 1", "drop type=data hits=0 air=0s"),
+    ("replace 1 chan=#rep prob=0", None),
+    ("chan list", "0:Public:11"),
+    ("get 1", "drop type=data hits=0 air=0s"),
+    ("replace 0", "OK - rule 0 replaced"),
+    ("get 0", "drop hits=0 air=0s"),
+    ("clear", "OK - rules cleared (chans kept)"),
+]
+CONDITION_REPLIES = [
+    ("add type=req src=AA,0b", "OK - rule 0 added"),
+    ("list", "0: drop type=req src=AA,0B"),
+    ("replace 0 src=01,02,03,04 type=advert,msg", "OK - rule 0 replaced"),
+    ("list", "0: drop type=advert,msg src=01,02,03,04"),
+    ("replace 0 src=01,02 src=ff", "OK - rule 0 replaced"),
+    ("list", "0: drop src=FF"),
+    ("add src=01,02,03,04,05", "Err - src takes at most 4 entries"),
+    ("add src=", "Err - src entries must be 2 hex chars"),
+    ("add src=a", "Err - src entries must be 2 hex chars"),
+    ("add src=aab", "Err - src entries must be 2 hex chars"),
+    ("add src=aa,", "Err - src entries must be 2 hex chars"),
+    ("add src=0x", "Err - src entries must be 2 hex chars"),
+    ("add src=aa type=advert", SRC_ONLY),
+    ("add src=aa chanhash=11", SRC_ONLY),
+    ("add src=aa text=x", SRC_ONLY),
+    ("replace 0 rssi=-90", "OK - rule 0 replaced"),
+    ("list", "0: drop rssi=[-90,-90]"),
+    ("replace 0 rssi=(-100,-80] src=7f snr=-3", "OK - rule 0 replaced"),
+    ("list", "0: drop snr=[-3.00,-3.00] src=7F rssi=(-100,-80]"),
+    ("replace 0 rssi=(-100,-80) region=unscoped", "OK - rule 0 replaced"),
+    ("list", "0: drop rssi=(-100,-80) region=unscoped"),
+    ("replace 0 rssi=[*,-95) type=txt text=x", "OK - rule 0 replaced"),
+    ("list", "0: drop type=txt rssi=[*,-95) text=x"),
+    ("replace 0 rssi=(*,*) type=ack", "OK - rule 0 replaced"),
+    ("list", "0: drop type=ack"),
+    ("replace 0 rssi=-90.5", "Err - bad rssi interval"),
+    ("replace 0 rssi=[-40000,0]", "Err - bad rssi interval"),
+    ("replace 0 rssi=", "Err - bad rssi interval"),
+    ("replace 0 rssi=[-90]", "Err - bad rssi interval"),
+    ("get 0", "drop type=ack hits=0 air=0s"),
+]
+# Rules at their longest: `list` and `get` cut them.
+LONG_REPLIES = [
+    ("replace 0 type=req,response,msg,path route=flood hops=(1,12) len=[10,184] snr=[-20.25,10.5] "
+     "path=^a1b2c3d4>e5f6a7b8>c9d0e1f2$ hsize=2,3 src=01,02,03,04 rssi=[-120,-20) prob=50",
+     "OK - rule 0 replaced"),
+    ("list", None),
+    ("get 0", None),
+    ("replace 0 type=req,response,msg,path route=direct len=[10,184] snr=[-20.25,10.5] src=01,02,03,04 "
+     "rssi=[-120,-20) region=unscoped prob=50 throttle=65535", "OK - rule 0 replaced"),
+    ("list", None),
+    ("get 0", None),
+]
+EXTRA_EDITS = [
+    "filter clear", "filter add type=msg src=0a", "filter add type=advert hsize=4",
+    "filter add type=txt rssi=[*,-100] action=forward", "filter disable 2",
+    "filter insert 0 type=req src=01,02,ff rssi=(-90,-20)", "filter add rssi=-90 chan=#extra",
+    "filter move 1 3", "filter replace 1 type=ack hsize=4", "filter deadpair on",
+]
+SPAM_EDITS = ["filter spam drop", "filter spam threshold 70"]
+
+
+def check_extras(ctx):
+    res = ctx.res
+    res.group = "extras"
+    ctx.dirty = True
+    if ctx.native:
+        ctx.fresh_boot()
+    else:
+        reset_fresh(ctx.con)
+    fn = ctx.fn()
+    scorer = ctx.caps[3]
+    longest = 0
+    tables = DEADPAIR_REPLIES + (SPAM_REPLIES if scorer else [(c, NO_SCORER) for c, _ in SPAM_REPLIES])
+    for cmd, want in tables + EDIT_REPLIES + CONDITION_REPLIES + LONG_REPLIES:
+        got = ctx.cmd("filter " + cmd).s
+        longest = max(longest, len(got or ""))
+        if want is not None:
+            res.expect("%r" % cmd, got, want.replace("{slots}", str(ctx.caps[2])))
+        if fn:
+            model = fn.cli(cmd.encode()).decode("latin-1")
+            if got != model or want is None:
+                res.expect("%r: filter_native's reply" % cmd, got, model)
+    if fn:
+        fn.close()
+    res.check("no reply above %d characters" % REPLY_MAX, longest <= REPLY_MAX, "%d" % longest)
+
+    edits = EXTRA_EDITS + (SPAM_EDITS if scorer else [])
+    refused = [c for c in edits if not (ctx.cmd(c).s or "").startswith("OK")]
+    res.expect("edits accepted", refused, [])
+    before = filter_snapshot(ctx.con)
+    res.expect("settings after the edits", (before["deadpair"], before["spam"], before["rules"]),
+               (True, ("drop", 70) if scorer else devlib.SPAM_DEFAULT,
+                ["0: drop type=req src=01,02,FF rssi=(-90,-20)", "1: drop type=ack hsize=4",
+                 "2: disabled forward type=txt rssi=[*,-100]", "3: drop type=msg src=0A",
+                 "4: drop chan=#extra rssi=[-90,-90]"]))
+    ctx.wait_saved()
+
+    def saved(label, snap, lines):
+        ctx.t.stop()
+        data = ctx.t.file_get()
+        ctx.boot()
+        res.expect("%s: saved header, extension block, and enabled bytes" % label, file_errors(data, snap), [])
+        if ctx.fn_exe:
+            res.check("%s: saved bytes equal filter_native's" % label, data == run_fn(ctx, lines),
+                      "got %s" % (data and data.hex()))
+        return data
+
+    if ctx.native:
+        saved("extras", before, edits)
+    else:
+        ctx.restart()
+    res.expect("the same settings after a restart", dict(filter_snapshot(ctx.con), status=None),
+               dict(before, status=None))
+    if scorer:
+        res.expect("the scorer warms up again", ctx.cmd("filter spam").s,
+                   SPAM_FRESH.format("drop", 70) + "; warming up 6h")
+
+    # all of it back at the defaults: the file has no extension block, as one of 1.19.1-zephcore-f1
+    back = ["filter deadpair off", "filter replace 0 type=req", "filter del 2", "filter del 2", "filter del 2"]
+    back += ["filter spam off", "filter spam threshold 80"] if scorer else []
+    for c in back:
+        ctx.cmd(c)
+    ctx.wait_saved()
+    snap = filter_snapshot(ctx.con)
+    if ctx.native:
+        data = saved("back at the defaults", snap, edits + back)
+        res.expect("back at the defaults: no extension block", len(data or b""), 7 + 2 * 190 + 2 * 50)
+    else:
+        ctx.restart()
+    res.expect("the same after another restart", dict(filter_snapshot(ctx.con), status=None), dict(snap, status=None))
+
+    if ctx.native and not scorer:
+        # a file from a build with the scorer: its setting is kept for the next such build
+        ctx.t.stop()
+        kept = devlib.settings_block(spam=("shadow", 33))
+        ctx.t.file_put(devlib.cfgcodec.split(ctx.t.file_get())[0] + kept)
+        ctx.boot()
+        ctx.cmd("filter ratelimit advert 7")
+        ctx.wait_saved()
+        ctx.t.stop()
+        res.expect("no scorer: a saved mode and threshold are kept", devlib.cfgcodec.split(ctx.t.file_get())[1].hex(),
+                   kept.hex())
+        ctx.boot()
+
+
 # ---------------------------------------------------------------- capacity
 
 def capacity_commands(caps):
-    rules, chans, _ = caps
+    rules, chans = caps[:2]
     cmds = []
     names = []
     for i in range(1, chans):
@@ -812,6 +1039,10 @@ def capacity_commands(caps):
             text = ("^T%02d" % i + "abcdefghijklmnop|qrstuvwxyz0123456|789ABCDEFGHIJKLMN").ljust(63, "Q")[:63]
             c = "filter add sender=%s text=%s path=^a1b2c3d4>e5f6a7b8>c9d0e1f2>a3b4c5%02x hsize=4 chan=%s" % (
                 sender, text, i, chq)
+        elif i % 4 == 1:
+            c = ("filter add type=req,response,msg,path route=flood hops=(2,%d) len=[10,184] snr=[-20.25,10.5] "
+                 "hsize=4 src=%02x,a1,a2,a3 rssi=[-120,-%d) prob=%d throttle=65535 action=forward"
+                 % (i + 3, i, i + 1, i % 100 + 1))
         else:
             c = ("filter add type=advert,txt,data,msg,ack,req,response,path route=flood hops=(2,%d) "
                  "len=[10,184] snr=[-20.25,10.5] hsize=4 chanhash=%02x prob=%d throttle=65535 action=forward"
@@ -823,13 +1054,15 @@ def capacity_commands(caps):
 def check_capacity(ctx):
     res = ctx.res
     res.group = "capacity"
-    rules, chans, _ = ctx.caps
+    rules, chans = ctx.caps[:2]
     ctx.dirty = True
     if ctx.native:
         ctx.fresh_boot()
     else:
         reset_fresh(ctx.con)
-    cmds = capacity_commands(ctx.caps)
+    cmds = capacity_commands(ctx.caps) + ["filter deadpair on"]
+    if ctx.caps[3]:
+        cmds += ["filter spam drop", "filter spam threshold 100"]
     bad = []
     for i, c in enumerate(cmds):
         assert len(c) - len("filter ") <= 184, c
@@ -842,7 +1075,8 @@ def check_capacity(ctx):
                        "Err - bad psk or store full")
             res.expect("`filter add chan=#new` on a full store", ctx.cmd("filter add chan=#one-more hsize=4").s,
                        "Err - chan store full")
-    res.check("%d channel and %d rule commands accepted" % (chans - 1, rules), not bad, repr(bad[:3]))
+    res.check("%d channel and %d rule commands and the two switches accepted" % (chans - 1, rules), not bad,
+              repr(bad[:3]))
     st = parse_status(ctx.cmd("filter").s)
     res.check("store full", st and st["rules"] == rules and st["chans"] == chans, repr(st))
     res.expect("one rule more is refused", ctx.cmd("filter add type=advert hsize=4").s, "Err - rule list full")
@@ -853,7 +1087,13 @@ def check_capacity(ctx):
         ctx.t.stop()
         data = ctx.t.file_get()
         size = len(data) if data else 0
-        res.expect("file size: 7 + 190 per rule + 50 per channel", size, 7 + 190 * rules + 50 * chans)
+        exts = [e for e in map(devlib.rule_ext, before["rules"]) if e]
+        res.expect("rules with src= and rssi=", len(exts), len(range(1, rules, 4)))
+        ext = devlib.settings_block(True, before["spam"], exts)
+        res.expect("file size: 7 + 190 per rule + 50 per channel + the extension block", size,
+                   7 + 190 * rules + 50 * chans + len(ext))
+        res.expect("full file: its extension block", devlib.cfgcodec.split(data)[1].hex(), ext.hex())
+        res.expect("full file: header, and the enabled bytes of its records", file_errors(data, before), [])
         df = ctx.t.df()
         used, total, blk = int(df["used"]), int(df["total"]), int(df["block"])
         res.info("filesystem", "filter file %d bytes; volume %d of %d blocks of %d bytes in use (%d KB free)"
@@ -863,7 +1103,6 @@ def check_capacity(ctx):
             res.check("full file equals filter_native's", data == want, "differs")
         ctx.boot()
     else:
-        res.info("file size", "%d bytes by the format (not observable here)" % (7 + 190 * rules + 50 * chans))
         ctx.restart()
     after = filter_snapshot(ctx.con)
     res.check("listings identical after restart", after == before, "before %r, after %r" % (before, after))
@@ -909,6 +1148,10 @@ def check_erase(ctx):
     ctx.cmd("filter add type=advert hsize=4")
     ctx.cmd("filter chan add #erase-test")
     ctx.cmd("filter ratelimit advert 5")
+    ctx.cmd("filter add src=01 rssi=[*,-100]")
+    ctx.cmd("filter deadpair on")
+    ctx.cmd("filter spam drop")
+    ctx.cmd("filter spam threshold 70")
     ctx.wait_saved()
     ok, saves, reply = do_erase()
     res.check("erase answers and reboots", ok, "reply %r" % reply)
@@ -1012,10 +1255,110 @@ def check_damaged(ctx):
         t.stop()
         after = t.file_get()
         res.check("%s: file left as it is" % label, after == data, "rewritten: %s" % (after.hex() if after else after))
+    damaged_extension(ctx)
     t.stop()
     t.file_rm()
     ctx.boot()
     res.check("absent file: a fresh node (Public stored)", is_fresh(filter_snapshot(ctx.con)), "")
+
+
+def damaged_extension(ctx):
+    """Files whose extension block is damaged, cut, or of a later version. No rule with src= or rssi= may come
+    back enabled without all of its conditions."""
+    res = ctx.res
+    t = ctx.t
+    ctx.fresh_boot()
+    for c in ("filter on", "filter add type=msg src=0a", "filter add type=advert hsize=4",
+              "filter add type=txt rssi=[*,-100] action=forward", "filter disable 2",
+              "filter add type=req src=01,02 rssi=(-90,-20)", "filter chan add #dmg", "filter deadpair on"):
+        ctx.cmd(c)
+    ctx.wait_saved()
+    t.stop()
+    v7 = devlib.cfgcodec.split(t.file_get())[0]
+    whole = {"on": True, "hours": 0, "chans": None, "deadpair": True, "spam": ("drop", 70),
+             "rules": ["drop type=msg src=0A", "drop type=advert hsize=4",
+                       "disabled forward type=txt rssi=[*,-100]", "drop type=req src=01,02 rssi=(-90,-20)"]}
+    none = dict(whole, deadpair=False, spam=devlib.SPAM_DEFAULT,
+                rules=["disabled drop type=msg", whole["rules"][1], "disabled forward type=txt",
+                       "disabled drop type=req"])
+    F_PAIRS, F_SPAM = b"\1\1\1", b"\2\2\2\x46"
+    F_R0, F_R2 = b"\3\5\0\1\1\1\x0a", b"\3\x09\2\0\2\5\0\0\x9c\xff\x07"
+    F_R3 = b"\3\x0d\3\1\1\2\1\2\2\5\xa6\xff\xec\xff\x10"
+    wrap = devlib.ext_wrap
+    body = F_PAIRS + F_SPAM + F_R0 + F_R2 + F_R3
+    ext = wrap(body)
+    bad = bytearray(ext)
+    bad[9] ^= 1
+    one = lambda i, rule: dict(whole, rules=whole["rules"][:i] + [rule] + whole["rules"][i + 1:])
+    variants = [
+        ("the whole block", ext, whole),
+        ("no block", b"", none),
+        ("a flipped bit", bytes(bad), none),
+        ("wrong CRC", ext[:-1] + bytes([ext[-1] ^ 1]), none),
+        ("cut in its header", ext[:5], none),
+        ("cut after its header", ext[:7], none),
+        ("cut in a field", ext[:20], none),
+        ("cut in its CRC", ext[:-1], none),
+        ("a byte after it", ext + b"\0", none),
+        ("a second block after it", ext + ext, none),
+        ("another magic", wrap(body, magic=b"JFY\x1a"), none),
+        ("version 2", wrap(body, version=2), none),
+        ("a body length of 65535", ext[:5] + b"\xff\xff" + ext[7:], none),
+        ("a field longer than the body", wrap(body[:-15] + b"\3\x20" + body[-13:]), none),
+        ("an unknown field, with the rest known", wrap(b"\x09\3abc" + body), whole),
+        ("a field for a rule that is not there", wrap(body + b"\3\5\x09\1\1\1\x0a"), whole),
+        ("a rule field of 0 bytes", wrap(b"\3\0" + body), whole),
+        ("a rule named twice", wrap(body + F_R0), one(0, "disabled drop type=msg src=0A")),
+        ("a condition of a later version", wrap(F_PAIRS + F_SPAM + b"\3\x08\0\1\1\1\x0a\x07\1\x55" + F_R2 + F_R3),
+         one(0, "disabled drop type=msg src=0A")),
+        ("enabled byte 2", wrap(F_PAIRS + F_SPAM + b"\3\5\0\2\1\1\x0a" + F_R2 + F_R3),
+         one(0, "disabled drop type=msg")),
+        ("a rule field without conditions", wrap(F_PAIRS + F_SPAM + b"\3\2\0\1" + F_R2 + F_R3),
+         one(0, "disabled drop type=msg")),
+        ("five sources", wrap(F_PAIRS + F_SPAM + b"\3\x09\0\1\1\5\1\2\3\4\5" + F_R2 + F_R3),
+         one(0, "disabled drop type=msg")),
+        ("rssi= without flags", wrap(F_PAIRS + F_SPAM + F_R0 + F_R2 + b"\3\x09\3\1\2\5\xa6\xff\xec\xff\0"),
+         one(3, "disabled drop type=req")),
+        ("dead pairs 2, spam mode 3, threshold 0", wrap(b"\1\1\2" + b"\2\2\3\0" + F_R0 + F_R2 + F_R3),
+         dict(whole, deadpair=False, spam=devlib.SPAM_DEFAULT)),
+        ("no rule fields", wrap(F_PAIRS + F_SPAM), dict(none, deadpair=True, spam=("drop", 70))),
+    ]
+    data = [(label, v7 + e, want) for label, e, want in variants]
+    broken = bytearray(v7)
+    broken[7 + 2 * 190 + 10] ^= 1
+    data.append(("rule 2's record damaged, a whole block", bytes(broken) + ext, dict(whole, rules=whole["rules"][:2])))
+    cut = v7[:-1]
+    data.append(("cut in the last channel, then a whole block", cut + ext, None))
+    for label, image, want in data:
+        t.stop()
+        t.file_put(image)
+        ctx.boot()
+        snap = filter_snapshot(ctx.con)
+        if want is not None:
+            want = dict(want, chans=["0:Public:11", snap["chans"][-1] if len(snap["chans"]) == 2 else "1:#dmg"],
+                        rules=["%d: %s" % r for r in enumerate(want["rules"])],
+                        spam=want["spam"] if ctx.caps[3] else devlib.SPAM_DEFAULT)
+            res.expect("extension, %s" % label, dict(snap, status=None), dict(want, status=None))
+        if ctx.fn_exe:
+            fn = ctx.fn()
+            fn.load(image)
+            ask = lambda c: fn.cli(c.encode()).decode("latin-1")
+            res.expect("extension, %s: state equals filter_native's" % label,
+                       (snap["status"], snap["rules"], snap["deadpair"], snap["spam"]),
+                       (ask(""), ask("list").split("\n"), ask("deadpair").startswith("on; "),
+                        devlib.spam_setting(ask("spam"))))
+            fn.close()
+        time.sleep(SAVE_DELAY_S + 0.6)
+        t.stop()
+        res.check("extension, %s: file left as it is" % label, t.file_get() == image, "rewritten")
+        ctx.boot()
+        ctx.cmd("filter ratelimit advert 9")
+        ctx.wait_saved()
+        snap = filter_snapshot(ctx.con)
+        t.stop()
+        after = t.file_get()
+        if ctx.caps[3]:
+            res.expect("extension, %s: the next save is sound" % label, file_errors(after, snap), [])
 
 
 # ---------------------------------------------------------------- receive path (lora_inject build)
@@ -1049,9 +1392,9 @@ class Radio:
     def inject_ok(self, wire):
         return self.t.inject_armed(wire)
 
-    def send(self, wire, wait=3.0):
+    def send(self, wire, wait=3.0, rssi=-60):
         """Inject one packet; True if the repeater retransmitted its payload within `wait` seconds."""
-        n0 = self.inject_ok(wire)
+        n0 = self.t.inject_armed(wire, rssi=rssi)
         payload = parse_wire(wire)[3]
         end = time.monotonic() + wait
         while time.monotonic() < end:
@@ -1099,8 +1442,7 @@ def check_rx(ctx):
     ctx.dirty = True
 
     # a fresh node: the filter is off (PARITY #13), so Public is stored but nothing is decrypted or counted
-    r_, c_, n_ = ctx.caps
-    res.expect("fresh node: the filter is off", ctx.cmd("filter").s, FRESH_STATUS.format(r=r_, c=c_, n=n_))
+    res.expect("fresh node: the filter is off", ctx.cmd("filter").s, ctx.fresh_status())
     res.expect("off: content rule added", ctx.cmd("filter add chan=Public text=^drop-me").s, "OK - rule 0 added")
     res.check("off: a Public message matching the rule is relayed",
               radio.send(radio.group_text(psk, "Alice", "drop-me 0")), "not relayed")
@@ -1135,6 +1477,28 @@ def check_rx(ctx):
     res.check("filter on: dropped again", not radio.send(radio.flood_msg()), "relayed")
     ctx.cmd("filter clear")
 
+    # src= and rssi=: the source byte is payload[1] of req, response, msg, and path; the RSSI is the reception's
+    src = (radio.self_hash + 8) & 0xFF                              # flood_msg()'s source
+    ctx.cmd("filter add src=%02x" % src)
+    res.check("src=: a message from that source is dropped", not radio.send(radio.flood_msg()), "relayed")
+    res.check("src=: a request from it too", not radio.send(radio.flood_msg(ptype=0)), "relayed")
+    ctx.cmd("filter replace 0 src=%02x,%02x" % (src ^ 1, src ^ 2))
+    res.check("src=: another source is relayed", radio.send(radio.flood_msg()), "not relayed")
+    group = oc.packet(1, 5, bytes([src ^ 1, src ^ 1]) + radio.unique(20))
+    res.check("src=: a group text with those bytes is relayed", radio.send(group), "not relayed")
+    ctx.cmd("filter replace 0 rssi=[*,-100)")
+    for dbm, relayed in ((-99, True), (-100, True), (-101, False), (-128, False), (0, True)):
+        res.check("rssi=[*,-100): %d dBm %s" % (dbm, "relayed" if relayed else "dropped"),
+                  radio.send(radio.flood_msg(), rssi=dbm) == relayed, "not so")
+    g = ctx.cmd("filter get 0").s or ""
+    res.check("rssi=: hits 2", g.startswith("drop rssi=[*,-100) hits=2 "), repr(g))
+    ctx.cmd("filter replace 0 rssi=[-80,-70] chan=Public")
+    res.check("rssi= with chan=: a Public message at -75 dBm is dropped",
+              not radio.send(radio.group_text(psk, "Alice", "one"), rssi=-75), "relayed")
+    res.check("rssi= with chan=: at -60 dBm it is relayed",
+              radio.send(radio.group_text(psk, "Alice", "two"), rssi=-60), "not relayed")
+    ctx.cmd("filter clear")
+
     # content rules: Public is stored on a fresh node, so its messages are decrypted once the filter is on
     res.expect("content rule", ctx.cmd("filter add chan=Public text=^drop-me").s, "OK - rule 0 added")
     res.check("content rule: matching Public message not relayed",
@@ -1154,6 +1518,8 @@ def check_rx(ctx):
               radio.send(radio.group_text(psk, "Alice", "drop-me 3")), "not relayed")
     ctx.cmd("filter clear")
     ctx.cmd("filter chan add Public %s" % PUBLIC_PSK_HEX)
+
+    rx_spam(ctx, radio, psk)
 
     # regions: the arrival region the repeater derives from a transport code (RepeaterFilter.cpp
     # packetFilterRegion), against region= rules resolved by name prefix
@@ -1223,6 +1589,80 @@ def check_rx(ctx):
     ctx.cmd("filter ratelimit advert 0")
 
 
+def rx_spam(ctx, radio, psk):
+    """The spam scorer on received Public texts: every one is scored, whatever a rule decides; nothing is dropped
+    during the warm-up; 128 names end it; then a new name repeating a line is dropped. The counts are those of
+    filter_native, given the same packets at the same uptimes."""
+    res = ctx.res
+    if not ctx.caps[3]:
+        res.expect("no scorer in this build", ctx.cmd("filter spam drop").s, NO_SCORER)
+        res.check("no scorer: Public messages relayed", radio.send(radio.group_text(psk, "Alice", "hi")), "not relayed")
+        return
+    fn = ctx.fn()
+    lines = ["filter off", "filter clear", "filter stats reset", "filter ratelimit advert 0", "filter on",
+             "filter spam drop", "filter add type=txt hops=0"]
+    for c in lines:
+        r = ctx.cmd(c).s
+        if not (r or "").startswith("OK"):
+            res.check(c, False, repr(r))
+    n0 = len(ctx.t.radio_events())
+    if fn:
+        for c in lines:
+            fn.cli(c[len("filter "):].encode())
+
+    def feed():
+        """Give filter_native what the radio received since the last call."""
+        nonlocal n0
+        evs = ctx.t.radio_events()[n0:]
+        n0 += len(evs)
+        for ev in evs:
+            if fn and ev[0] == "rx" and ev[3] == "ok":
+                fn.raw("time %d" % ev[1])
+                fn.raw("rx hex=%s snr=32 region=* air=0 stock=1" % ev[2].hex())
+
+    def same(label):
+        time.sleep(0.5)
+        feed()
+        got = ctx.cmd("filter spam").s
+        if fn:
+            res.expect("spam: %s: filter_native's counts" % label, got, fn.cli(b"spam").decode("latin-1"))
+        return devlib.SPAM_RE.match(got or "")
+
+    # the rule drops them, so none takes airtime; the scorer learns their names all the same
+    for i in range(20):
+        radio.inject_ok(radio.group_text(psk, "Regular %d" % i, "good morning from number %d" % i))
+    m = same("20 names during the warm-up")
+    res.check("spam: messages a rule drops are scored", m and m.group(3) == "20" and m.group(5) == "0" and
+              m.group(6) == "warming up 6h", m and m.group(0))
+    for i in range(20, 130):
+        radio.inject_ok(radio.group_text(psk, "Regular %d" % i, "good morning from number %d" % i))
+    m = same("130 names")
+    res.check("spam: 128 names end the warm-up", m and m.group(6) == "warmed up", m and m.group(0))
+    ctx.cmd("filter clear")
+    if fn:
+        fn.cli(b"clear")
+    res.check("spam: a known name's message is relayed", radio.send(radio.group_text(psk, "Regular 3", "lunch?")),
+              "not relayed")
+    sent = [radio.send(radio.group_text(psk, "xQ7f%dZk9" % i, "cheap watches at example dot com, buy now"), wait=1.5)
+            for i in range(8)]
+    m = same("8 new names with one line")
+    res.check("spam: the last of 8 new names repeating a line is dropped", not sent[-1], "relayed: %r" % sent)
+    res.check("spam: the drops are counted", m and int(m.group(5)) == sent.count(False), "%s; relayed %r" %
+              (m and m.group(0), sent))
+    ctx.cmd("filter spam shadow")
+    ctx.cmd("filter spam reset")
+    if fn:
+        fn.cli(b"spam shadow")
+        fn.cli(b"spam reset")
+    res.check("spam shadow: the same message is relayed",
+              radio.send(radio.group_text(psk, "xQ7f9Zk9", "cheap watches at example dot com, buy now")), "not relayed")
+    m = same("shadow")
+    res.check("spam shadow: flagged, not dropped", m and m.group(3, 4, 5) == ("1", "1", "0"), m and m.group(0))
+    ctx.cmd("filter spam off")
+    if fn:
+        fn.close()
+
+
 # ---------------------------------------------------------------- ZephCore's own filter is not in the build
 
 def up_table(src, dst):
@@ -1250,11 +1690,10 @@ def check_absent(ctx):
     ctx.cmd("set name absent")                    # an edit of the prefs, so prefs.json holds them all
     time.sleep(1)
     src, dst = (radio.self_hash + 0x40) & 0xFF, (radio.self_hash + 0x41) & 0xFF
-    r_, c_, n_ = ctx.caps
-    fresh = FRESH_STATUS.format(r=r_, c=c_, n=n_)
+    fresh = ctx.fresh_status()
 
     def pref():
-        m = re.search(rb'"fwd_filter"\s*:\s*(\w+)', t.file_get(PREFS_FILE) or b"")
+        m = re.search(rb"\bfwd_filter:(\w+)", t.file_get(PREFS_FILE) or b"")
         return m and m.group(1)
 
     t.stop()
@@ -1269,7 +1708,7 @@ def check_absent(ctx):
         t.file_rm(devlib.LEGACY_FILE)
         if data is not None:
             t.file_put(data, devlib.LEGACY_FILE)
-        t.file_put(re.sub(rb'("fwd_filter"\s*:\s*)\w+', rb"\g<1>" + want_pref, t.file_get(PREFS_FILE)), PREFS_FILE)
+        t.file_put(re.sub(rb"\b(fwd_filter:)\w+", rb"\g<1>" + want_pref, t.file_get(PREFS_FILE)), PREFS_FILE)
         ctx.boot()
         res.expect("%s: this filter starts fresh" % label, ctx.cmd("filter").s, fresh)
         for sub in ("status", "dead", "top"):
@@ -1383,8 +1822,7 @@ def check_remote(ctx):
             res.expect("remote %r" % cmd, got, want)
         res.check("remote %r equals the console's reply" % cmd, got == local, "remote %r, console %r" % (got, local))
 
-    r_, c_, n_ = ctx.caps
-    same("filter", FRESH_STATUS.format(r=r_, c=c_, n=n_).encode())
+    same("filter", ctx.fresh_status().encode())
     mark = ctx.t.out_mark()
     got = remote("filter add type=advert hsize=4")
     res.expect("remote edit", got, b"OK - rule 0 added")
@@ -1405,6 +1843,23 @@ def check_remote(ctx):
     same("filterx", b"Unknown command")
     same("jfilterx", b"Unknown command")
     same("filter status", USAGE.encode())
+    same("filter deadpair")
+    same("ab|jfilter deadpair status")
+    same("filter spam")
+    for cmd, want in (("filter insert 1 type=msg src=0a rssi=[*,-100)", b"OK - rule 1 inserted"),
+                      ("filter replace 0 type=req,response,msg,path route=direct len=[10,184] snr=[-20.25,10.5] "
+                       "src=01,02,03,04 rssi=[-120,-20) region=unscoped prob=50 throttle=65535",
+                       b"OK - rule 0 replaced"),
+                      ("jfilter deadpair on", b"OK - deadpair on"),
+                      ("filter spam threshold 70", b"OK - spam threshold 70" if ctx.caps[3] else NO_SCORER.encode())):
+        res.expect("remote %r" % cmd, remote(cmd), want)
+    same("filter get 0")
+    same("filter list")
+    same("filter list 1")
+    same("filter deadpair")
+    same("filter spam")
+    ctx.cmd("filter deadpair off")
+    ctx.cmd("filter spam threshold 80")
     got = remote("filter clear")
     res.expect("remote clear", got, b"OK - rules cleared (chans kept)")
     res.expect("cleared on the console", ctx.cmd("filter list").s, "no rules")
@@ -1444,7 +1899,7 @@ def check_remote(ctx):
 # ---------------------------------------------------------------- main
 
 GROUPS = [("dispatch", check_dispatch), ("replies", check_replies), ("generated", check_generated),
-          ("persist", check_persist), ("capacity", check_capacity), ("erase", check_erase),
+          ("persist", check_persist), ("extras", check_extras), ("capacity", check_capacity), ("erase", check_erase),
           ("damaged", check_damaged), ("rx", check_rx), ("absent", check_absent), ("remote", check_remote)]
 
 
@@ -1459,7 +1914,7 @@ def main():
     ap.add_argument("--inject", action="store_true", help="native: the build has the lora_inject radio")
     ap.add_argument("--filter-native", action="append",
                     help="filter_native executable; repeat for several capacities, the one matching the "
-                    "device is used (default: build-filter-tests/native[-RxCxO])")
+                    "device is used (default: build-filter-tests/native*)")
     ap.add_argument("--only", help="comma-separated groups (default: all)")
     ap.add_argument("--skip", help="comma-separated groups to leave out")
     ap.add_argument("--reset", choices=("boot", "cli"), default=None,
