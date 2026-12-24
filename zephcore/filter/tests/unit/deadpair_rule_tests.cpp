@@ -459,7 +459,7 @@ TEST(counters, "FILT-DEADPAIR-007", "Refusals count by request type, probes and 
 
 /* ---------------------------------------------------------------- upkeep */
 
-TEST(upkeep, "FILT-DEADPAIR-008", "Hourly: rates halve and spans are latched; a pair unheard for 7 days is forgotten, not a minute sooner")
+TEST(upkeep, "FILT-DEADPAIR-008", "Hourly: rates halve and spans are latched; a pair goes at the first hour that finds it unheard for 7 days")
 {
 	if (!slotsFit("three pairs", 3)) return;
 	const mesh::Packet p = req(0x80, 0xB1);
@@ -493,7 +493,7 @@ TEST(upkeep, "FILT-DEADPAIR-008", "Hourly: rates halve and spans are latched; a 
 		d.advance(180 * MIN);
 		CHECK((d.slot(1).flags & D::F_SPAN) && !(d.slot(2).flags & D::F_SPAN));
 	}
-	/* in a table in use, a pair goes at the first hour that finds it unheard for 7 days */
+	/* in a table in use */
 	for (uint32_t heard : { 0u, 1u, 59u, 60u }) {
 		D d;
 		on(d);
@@ -512,25 +512,58 @@ TEST(upkeep, "FILT-DEADPAIR-008", "Hourly: rates halve and spans are latched; a 
 		CHECK(d.numUsed() == 1 && d.timedOut() == 1);
 		CHECK(indexOf(d, 0xB1, 0x80) == -1 && indexOf(d, 0xB2, 0x81) == 0);
 	}
-	/* an idle table is emptied once nothing at all has come for 7 days, to the millisecond */
+	/* in a table idle since minute 30, all the same: a week and 30 min later. The hours go on as they were,
+	 * also after the longer gaps that are not walked hour by hour. */
 	{
 		D d;
 		on(d);
-		const uint64_t t0 = 30 * MIN + 500;
+		const uint64_t t0 = 30 * MIN + 500, week = 7 * 24 * 60 * MIN, hour = 60 * MIN;
 		CHECK(!d.refusesRequest(&other, 0, SELF));
 		CHECK(!d.refusesRequest(&p, t0, SELF));
-		const uint64_t week = 7 * 24 * 60 * MIN;
+		for (uint64_t t : { t0 + week - 1, t0 + week, week + hour - 1 }) {
+			D e = d;
+			e.advance(t);
+			CHECK(e.numUsed() == 1 && e.timedOut() == 1);   /* `other` at its hour, p not yet */
+		}
+		for (uint64_t t : { week + hour, week + hour + 1, t0 + week + hour - 1, t0 + week + hour, week + 2 * hour - 1,
+				    week + 2 * hour, week + 2 * hour + 1, 500 * week + 17 * MIN }) {
+			D e = d;
+			e.advance(t);
+			CHECK(e.numUsed() == 0 && e.timedOut() == 2);
+			CHECK(!e.refusesRequest(&p, t, SELF) && !e.refusesRequest(&p, t, SELF));
+			const uint64_t next = (t / hour + 1) * hour;
+			e.advance(next - 1);
+			CHECK(e.slot(0).rate == 2);
+			e.advance(next);
+			CHECK(e.slot(0).rate == 1);
+		}
+	}
+	/* a table switched on after 7 days off is emptied at once, to the millisecond, and its hours start over */
+	{
+		D d;
+		on(d);
+		const uint64_t t0 = 30 * MIN + 500, week = 7 * 24 * 60 * MIN;
+		CHECK(!d.refusesRequest(&other, 0, SELF));
+		CHECK(!d.refusesRequest(&p, t0, SELF));
 		D e = d;
-		e.advance(t0 + week - 1);
-		CHECK(e.numUsed() == 1 && e.timedOut() == 1);   /* `other` at its hour, p not yet */
-		d.advance(t0 + week);
+		e.resume(t0 + week - 1);
+		CHECK(e.numUsed() == 1 && e.timedOut() == 1);
+		d.resume(t0 + week);
 		CHECK(d.numUsed() == 0 && d.timedOut() == 2);
-		/* the hour starts over with that call */
 		CHECK(!d.refusesRequest(&p, t0 + week, SELF) && !d.refusesRequest(&p, t0 + week, SELF));
 		d.advance(t0 + week + 60 * MIN - 1);
 		CHECK(d.slot(0).rate == 2);
 		d.advance(t0 + week + 60 * MIN);
 		CHECK(d.slot(0).rate == 1);
+		/* the first time a table is switched on, its hours start there, whatever the uptime */
+		D n;
+		on(n);
+		n.resume(3 * week + MIN);
+		CHECK(!n.refusesRequest(&p, 3 * week + 40 * MIN, SELF) && !n.refusesRequest(&p, 3 * week + 40 * MIN, SELF));
+		n.advance(3 * week + 61 * MIN - 1);
+		CHECK(n.slot(0).rate == 2);
+		n.advance(3 * week + 61 * MIN);
+		CHECK(n.slot(0).rate == 1 && n.timedOut() == 0);
 	}
 	/* UNIT-FILTER-005: a reply keeps the pair past the timeout */
 	{

@@ -232,6 +232,29 @@ TEST(CliDeadPairIdle, "FILT-CLI-145",
 		n.cli(std::string(word) + "on");
 		n.expect("deadpair", "on; " + pairs(0, 0, 0, 0, 0, 1));
 	}
+
+	/* switched on after 7 days off, the pair goes there and then; `on` again to one that was on all the time
+	 * changes nothing, and the pair goes on the hour */
+	for (const char *word : { "", "deadpair " }) {
+		for (bool off : { true, false }) {
+			CliNode n;
+			n.expect("deadpair on", "OK - deadpair on");
+			killPair(n);
+			n.f.resetStats();
+			if (off) n.cli(std::string(word) + "off");
+			CliNode early = n;
+			early.now_ms = 135 * MIN + 7 * DAY - 1;
+			early.cli(std::string(word) + "on");
+			early.expect("deadpair", "on; " + pairs(1, 1, 0, 0, 0, 0));
+			n.now_ms = 135 * MIN + 7 * DAY;
+			n.cli(std::string(word) + "on");
+			n.expect("deadpair", "on; " + (off ? pairs(0, 0, 0, 0, 0, 1) : pairs(1, 1, 0, 0, 0, 0)));
+			n.now_ms = 180 * MIN + 7 * DAY - 1;
+			n.expect("deadpair", "on; " + (off ? pairs(0, 0, 0, 0, 0, 1) : pairs(1, 1, 0, 0, 0, 0)));
+			n.now_ms++;
+			n.expect("deadpair", "on; " + pairs(0, 0, 0, 0, 0, 1));
+		}
+	}
 }
 
 TEST(CliSpam, "FILT-CLI-146", "spam: off at first, modes, threshold, reset, warm-up, and its usage; a build without the scorer says so")

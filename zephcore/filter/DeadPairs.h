@@ -12,7 +12,8 @@
  * Slot times are minutes of the caller's 64-bit uptime, cut to 16 bits (they wrap after 45 days). Every entry
  * point that takes a time first runs the hourly upkeep that is due, which forgets a pair unheard for
  * TIMEOUT_MIN and latches F_SPAN, so no age is ever read across a wrap, however long the table was idle or
- * switched off. A table that is off is frozen, and ages when it is next used.
+ * switched off. A pair is thus forgotten on the first of those hours at or after TIMEOUT_MIN. A table that is
+ * off is frozen, and ages when it is switched on again.
  */
 
 #pragma once
@@ -67,8 +68,12 @@ public:
 	 * off. */
 	void noteReply(const mesh::Packet *pkt, uint64_t now_ms);
 
-	/* Run the hourly upkeep due by now_ms. */
+	/* Run the hourly upkeep due by now_ms. The hours count from the first call. */
 	void advance(uint64_t now_ms);
+
+	/* advance() for a table that was switched off until now: after TIMEOUT_MIN without an advance() every pair
+	 * is forgotten at once and the hours start over. */
+	void resume(uint64_t now_ms);
 
 	int numUsed() const;
 	int numDead() const;
@@ -79,6 +84,7 @@ public:
 	uint32_t timedOut() const { return _timed_out; }
 
 private:
+	void forgetAll();
 	Slot *find(bool anon, const uint8_t key[4], uint8_t dst);
 	Slot *allocate(uint16_t now);
 	void hourly(uint16_t now);

@@ -39,7 +39,7 @@
     },
     {
       "id": "FILT-DEADPAIR-008",
-      "name": "Hourly: rates halve and spans are latched; a pair unheard for 7 days is forgotten, not a minute sooner",
+      "name": "Hourly: rates halve and spans are latched; a pair goes at the first hour that finds it unheard for 7 days",
       "source": "zephcore/filter/tests/unit/deadpair_rule_tests.cpp"
     },
     {
@@ -54,7 +54,7 @@
     },
     {
       "id": "FILT-DEADPAIR-020",
-      "name": "After any idle gap, across the minute clock's wrap too, a pair is as it was or, from 7 days on, forgotten",
+      "name": "After any idle gap, across the minute clock's wrap too, a pair is as it was or, from the hour after 7 days on, forgotten",
       "source": "zephcore/filter/tests/unit/deadpair_time_tests.cpp"
     },
     {
@@ -64,7 +64,7 @@
     },
     {
       "id": "FILT-DEADPAIR-022",
-      "name": "A table switched off for a gap ages as if idle, whatever arrives meanwhile, and shows no old time as recent",
+      "name": "A table switched off for a gap ages as if idle, but after 7 days off is emptied at once; whatever arrives meanwhile, no old time looks recent",
       "source": "zephcore/filter/tests/unit/deadpair_time_tests.cpp"
     },
     {

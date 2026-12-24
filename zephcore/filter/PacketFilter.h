@@ -174,6 +174,9 @@ public:
 	/* The table and its counters, brought up to now_ms while the back-off works. */
 	const DeadPairs &deadPairs(uint64_t now_ms);
 
+	/* Call after setEnabled() or setDeadPairEnabled(): the pairs age by the time they were switched off. */
+	void resumeDeadPairs(uint64_t now_ms) { if (deadPairActive()) _dead_pairs.resume(now_ms); }
+
 	/* Forget every pair and zero the dead-pair counters. Not an edit. */
 	void clearDeadPairs() { _dead_pairs.clear(); }
 

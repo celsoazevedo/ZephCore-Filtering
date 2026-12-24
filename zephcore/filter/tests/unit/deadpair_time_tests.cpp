@@ -45,9 +45,20 @@ static std::vector<uint64_t> starts()
 
 /* ---------------------------------------------------------------- one pair over a gap */
 
-/* Four histories, each beginning at `start` and heard last at start + LAST. */
+/* Four histories, each heard first at start + firstOf() and last at start + LAST. */
 enum State { DEAD, UNANSWERED_8, UNANSWERED_3, ANSWERED, STATES };
 static const uint64_t LAST = 135;
+
+static uint64_t firstOf(State state)
+{
+	return state == DEAD ? 0 : state == UNANSWERED_8 ? LAST - 7 : state == UNANSWERED_3 ? LAST - 2 : LAST - 9;
+}
+
+/* The gap after LAST that ends on the first hour at or after a week; the hours count from the first request. */
+static uint64_t forgottenAfter(State state)
+{
+	return WEEK + 60 - (LAST - firstOf(state)) % 60;
+}
 
 static D history(State state, uint64_t start)
 {
@@ -83,10 +94,10 @@ static int passedAfter(D &d, uint64_t start, uint64_t gap)
 	return n;
 }
 
-/* What passedAfter() must be: a pair unheard for a week is new, and a new one is not refused within 9 minutes. */
-static int passesDue(State state, uint64_t gap)
+/* What passedAfter() must be: a forgotten pair is new, and a new one is not refused within 9 minutes. */
+static int passesDue(State state, uint64_t gap, bool forgotten)
 {
-	if (gap >= WEEK || state == ANSWERED) return 9;
+	if (forgotten || state == ANSWERED) return 9;
 	if (state == DEAD) return gap + 30 >= 60 ? 1 : 0;   /* last let through 30 min before LAST */
 	/* the first of the 9 is this far into the streak; those before minute 120 pass, and enough to make 8 */
 	const uint64_t into = gap + (state == UNANSWERED_8 ? 7 : 2);
@@ -102,7 +113,11 @@ static int passesDue(State state, uint64_t gap)
 static std::vector<uint64_t> gaps()
 {
 	std::vector<uint64_t> g = { 1, 29, 30, 59, 60, 61, 104, 112, 113, 23 * 60, WEEK - 60, WEEK - 1, WEEK, WEEK + 1,
-				    WEEK + 59, WEEK + 60, 45 * 1440, 46 * 1440, 100 * 1440 };
+				    WEEK + 59, WEEK + 60, WEEK + 61, 45 * 1440, 46 * 1440, 100 * 1440 };
+	for (int s = 0; s < STATES; s++) {
+		g.push_back(forgottenAfter((State)s) - 1);
+		g.push_back(forgottenAfter((State)s));
+	}
 	for (uint64_t k = 1; k <= 3; k++) {
 		const uint64_t near_by[] = { 0, 1, 29, 59, 120, WEEK - 1 };
 		for (uint64_t near : near_by) {
@@ -113,30 +128,30 @@ static std::vector<uint64_t> gaps()
 	return g;
 }
 
-TEST(idleGaps, "FILT-DEADPAIR-020", "After any idle gap, across the minute clock's wrap too, a pair is as it was or, from 7 days on, forgotten")
+TEST(idleGaps, "FILT-DEADPAIR-020", "After any idle gap, across the minute clock's wrap too, a pair is as it was or, from the hour after 7 days on, forgotten")
 {
 	for (uint64_t start : starts()) {
 		for (int s = 0; s < STATES; s++) {
 			const D before = history((State)s, start);
 			for (uint64_t gap : gaps()) {
 				D d = before;
+				const bool forgotten = gap >= forgottenAfter((State)s);
 				const int got = passedAfter(d, start, gap);
-				if (got != passesDue((State)s, gap)) {
+				const int due = passesDue((State)s, gap, forgotten);
+				if (got != due) {
 					fprintf(stderr, "start %llu, state %d, gap %llu: %d passed, %d due\n",
-						(unsigned long long)start, s, (unsigned long long)gap, got,
-						passesDue((State)s, gap));
+						(unsigned long long)start, s, (unsigned long long)gap, got, due);
 				}
-				CHECK(got == passesDue((State)s, gap));
-				CHECK(d.timedOut() == (gap >= WEEK ? 1u : 0u) && d.numUsed() == 1);
+				CHECK(got == due);
+				CHECK(d.timedOut() == (forgotten ? 1u : 0u) && d.numUsed() == 1);
 
 				/* the rate has halved on every hour since the first request */
-				const uint64_t first = s == DEAD ? 0 : s == UNANSWERED_8 ? LAST - 7 :
-						       s == UNANSWERED_3 ? LAST - 2 : LAST - 9;
+				const uint64_t first = firstOf((State)s);
 				const uint64_t hours = (LAST + gap - first) / 60 - (LAST - first) / 60;
 				const int rate = before.slot(0).rate;
 				D e = before;
 				e.advance((start + LAST + gap) * MIN);
-				if (gap >= WEEK) CHECK(e.numUsed() == 0 && e.numDead() == 0);
+				if (forgotten) CHECK(e.numUsed() == 0 && e.numDead() == 0);
 				else CHECK(e.slot(0).rate == (hours < 8 ? rate >> hours : 0));
 			}
 		}
@@ -149,18 +164,19 @@ TEST(everyGap, "FILT-DEADPAIR-021", "Every gap from 1 minute to three wraps: a d
 	const uint64_t start = WRAP - 3000;
 	const D dead = history(DEAD, start);
 	const D live = history(UNANSWERED_8, start);
+	const uint64_t dead_gone = forgottenAfter(DEAD), live_gone = forgottenAfter(UNANSWERED_8);
 	for (uint64_t gap = 1; gap < 3 * WRAP + 200; gap++) {
 		const uint64_t now = (start + LAST + gap) * MIN;
 		D d = dead;
 		CHECK(d.refusesRequest(&p, now, SELF) == (gap < 30));
-		CHECK(d.refusesRequest(&p, now, SELF) == (gap < WEEK));
+		CHECK(d.refusesRequest(&p, now, SELF) == (gap < dead_gone));
 		D l = live;
 		CHECK(!l.refusesRequest(&p, now, SELF));
-		CHECK(l.refusesRequest(&p, now, SELF) == (gap + 7 >= 120 && gap < WEEK));
+		CHECK(l.refusesRequest(&p, now, SELF) == (gap + 7 >= 120 && gap < live_gone));
 	}
 }
 
-TEST(switchedOff, "FILT-DEADPAIR-022", "A table switched off for a gap ages as if idle, whatever arrives meanwhile, and shows no old time as recent")
+TEST(switchedOff, "FILT-DEADPAIR-022", "A table switched off for a gap ages as if idle, but after 7 days off is emptied at once; whatever arrives meanwhile, no old time looks recent")
 {
 	const mesh::Packet p = req(0x80, 0xB1);
 	const mesh::Packet r = reply(0xB1, 0x80);
@@ -179,14 +195,14 @@ TEST(switchedOff, "FILT-DEADPAIR-022", "A table switched off for a gap ages as i
 				CHECK(memcmp(&d.slot(0), &before.slot(0), sizeof(D::Slot)) == 0);
 				D early = d;
 				d.setEnabled(true);
-				CHECK(passedAfter(d, start, gap) == passesDue((State)s, gap));
+				d.resume((start + LAST + gap) * MIN);
+				CHECK(passedAfter(d, start, gap) == passesDue((State)s, gap, gap >= WEEK));
 
-				/* on again half way: a table in use forgets a pair on the hour, so up to an hour late */
+				/* on again half way: as a table that was never off, if that was within 7 days */
 				early.setEnabled(true);
-				early.advance((start + LAST) * MIN + gap * MIN / 2);
-				const int got = passedAfter(early, start, gap);
-				CHECK(got == passesDue((State)s, gap) ||
-				      (gap >= WEEK && gap < WEEK + 60 && got == passesDue((State)s, WEEK - 1)));
+				early.resume((start + LAST) * MIN + gap * MIN / 2);
+				CHECK(passedAfter(early, start, gap) ==
+				      passesDue((State)s, gap, gap >= forgottenAfter((State)s)));
 			}
 		}
 	}
@@ -195,7 +211,7 @@ TEST(switchedOff, "FILT-DEADPAIR-022", "A table switched off for a gap ages as i
 	for (uint64_t t = LAST; t < 365 * 1440; t += 6 * 1440) {
 		d.setEnabled(false);
 		d.setEnabled(true);
-		d.advance(t * MIN);
+		d.resume(t * MIN);
 		CHECK(d.numUsed() == (t < LAST + WEEK ? 1 : 0) && d.numDead() == d.numUsed());
 	}
 	CHECK(d.timedOut() == 1);
@@ -274,7 +290,10 @@ static std::string script(uint64_t start, uint32_t seed)
 		else ms += below(20 * MIN);
 		const uint64_t now = start * MIN + ms;
 		const uint8_t src = (uint8_t)(1 + below(12));
-		if (below(400) == 0) d.setEnabled(!d.isEnabled());
+		if (below(400) == 0) {
+			d.setEnabled(!d.isEnabled());
+			if (d.isEnabled()) d.resume(now);
+		}
 		if (below(12) == 0) {
 			const mesh::Packet r = reply(src, 0x80);
 			d.noteReply(&r, now);
