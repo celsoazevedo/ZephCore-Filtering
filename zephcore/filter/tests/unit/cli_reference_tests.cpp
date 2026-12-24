@@ -8,8 +8,7 @@
  * first of TestNorth, TestSouth, TestNorthEast. Where the reference sets a counter directly (hits,
  * throttle_pass), the counter is produced here by evaluating packets, which this engine's API requires.
  * Channel hashes are the real SHA-256 values (the reference suite builds with fake SHA-256); where a
- * test printed one, the value is the oracle's (tests/oracle). The two `chan` usage replies name this port's
- * command word, `jfilter`, where the reference's name `filter`.
+ * test printed one, the value is the oracle's (tests/oracle).
  */
 
 #include "test.h"
@@ -60,7 +59,7 @@ struct Fixture {
 	{
 		char buf[FILTER_CLI_REPLY_MAX + 1];
 		memset(buf, 0xA5, sizeof(buf));
-		filterCli(f, regions, cmd.c_str(), buf);
+		filterCli(f, regions, cmd.c_str(), buf, 0);
 		CHECK((uint8_t)buf[FILTER_CLI_REPLY_MAX] == 0xA5);
 		CHECK(memchr(buf, 0, FILTER_CLI_REPLY_MAX) != NULL);
 		return std::string(buf);
@@ -191,8 +190,8 @@ TEST(cliStatusOnOff, "FILT-CLI-001", "Reference: status line, on/off keep the ru
 		/* StatusLineFormat, with this build's capacities */
 		Fixture t;
 		char want[FILTER_CLI_REPLY_MAX];
-		snprintf(want, sizeof(want), "on; rules 0/%d; chans 1/%d; ratelimit advert 0h; cache 0/%d; limiter 0; aborted 0",
-			 FILTER_MAX_RULES, FILTER_MAX_CHANNELS, FILTER_ADVERT_CACHE_SIZE);
+		snprintf(want, sizeof(want), "on; rules 0/%d; chans 1/%d; ratelimit advert 0h; cache 0; limiter 0; aborted 0",
+			 FILTER_MAX_RULES, FILTER_MAX_CHANNELS);
 		expectReply(t.cli(""), want);
 	}
 	{
@@ -209,7 +208,7 @@ TEST(cliStatusOnOff, "FILT-CLI-001", "Reference: status line, on/off keep the ru
 		/* UnknownSubcommandPrintsUsage */
 		Fixture t;
 		expectReply(t.cli("bogus"),
-			    "Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats");
+			    "Err - usage: on|off|add|insert|replace|list|get|enable|disable|move|del|clear|chan|ratelimit|stats|deadpair|spam");
 	}
 }
 
@@ -946,7 +945,7 @@ TEST(cliChanAdd, "FILT-CLI-020", "Reference: chan add: usage, bare '#', keys, du
 		/* ChanAddRejectsBareHash */
 		Fixture t;
 		expectReply(t.cli("chan add #"), "Err - empty chan name");
-		expectReply(t.cli("chan add"), "Err - usage: jfilter chan add <name> [<psk-hex>]");
+		expectReply(t.cli("chan add"), "Err - usage: filter chan add <name> [<psk-hex>]");
 	}
 	{
 		/* ChanAddNamedRequiresPsk */
@@ -963,7 +962,7 @@ TEST(cliChanAdd, "FILT-CLI-020", "Reference: chan add: usage, bare '#', keys, du
 		/* ChanAddErrors */
 		Fixture t;
 		CHECK(t.cli("chan") == t.cli("chan list"));
-		expectReply(t.cli("chan add"), "Err - usage: jfilter chan add <name> [<psk-hex>]");
+		expectReply(t.cli("chan add"), "Err - usage: filter chan add <name> [<psk-hex>]");
 		expectReply(t.cli("chan add Public"), "Err - channel exists");
 		expectReply(t.cli("chan add #x deadbeef"), "Err - psk must be 32 or 64 hex chars");
 		expectReply(t.cli("chan add " + std::string(FILTER_CHAN_NAME_LEN, 'n')), "Err - name too long");
@@ -1248,7 +1247,7 @@ TEST(cliRatelimit, "FILT-CLI-027", "Reference: ratelimit show/advert/clear; clea
 	{
 		/* RatelimitCommands */
 		Fixture t;
-		expectReply(t.cli("ratelimit"), "ratelimit advert 0h; cache 0/" + std::to_string(FILTER_ADVERT_CACHE_SIZE));
+		expectReply(t.cli("ratelimit"), "ratelimit advert 0h; cache 0");
 		expectReply(t.cli("ratelimit advert 48"), "OK - advert ratelimit 48h");
 		CHECK(t.f.advertRatelimit() == 48);
 		expectReply(t.cli("ratelimit advert 721"), "Err - hours must be 0..720 (0=off)");
@@ -1273,7 +1272,7 @@ TEST(cliRatelimit, "FILT-CLI-027", "Reference: ratelimit show/advert/clear; clea
 		CHECK(t.f.checkPacket(&a, 2000, NULL, 0) == FILTER_ACT_DROP);
 		CHECK(t.f.limiterDrops() == 1);
 		expectReply(t.cli("ratelimit clear"), "OK - advert cache cleared");
-		CHECK(t.f.advertCacheCount() == 0);
+		CHECK(t.f.advertCacheCount(2000) == 0);
 		CHECK(t.f.limiterDrops() == 1);
 	}
 }
@@ -1288,7 +1287,7 @@ TEST(cliStatsReset, "FILT-CLI-028", "Reference: stats reset zeroes counters and 
 	mesh::Packet relayed = advert(key);
 	CHECK(t.f.checkPacket(&relayed, 1000, NULL, 0) == FILTER_ACT_ALLOW);
 	t.f.onForwardAllowed(&relayed, 1000);
-	CHECK(t.f.advertCacheCount() == 1);
+	CHECK(t.f.advertCacheCount(2000) == 1);
 
 	expectReply(t.cli("add type=advert throttle=60"), "OK - rule 0 added");
 	const uint8_t other_key[4] = { 0x55, 0x66, 0x77, 0x88 };
@@ -1303,7 +1302,7 @@ TEST(cliStatsReset, "FILT-CLI-028", "Reference: stats reset zeroes counters and 
 	CHECK(t.f.ruleStats(0).air_ms == 0);
 	CHECK(t.f.limiterDrops() == 0);
 	CHECK(t.f.ruleStats(0).throttle_pass == 0);
-	CHECK(t.f.advertCacheCount() == 1);
+	CHECK(t.f.advertCacheCount(2000) == 1);
 	CHECK(t.f.advertRatelimit() == 48);
 	CHECK(startsWith(t.cli("stats"), "lim:"));
 	mesh::Packet within = advert(other_key);
@@ -1364,7 +1363,7 @@ TEST(cliAirtime, "FILT-CLI-029", "Reference: saved airtime in stats (seconds and
 		t.f.checkPacket(&a, 0, NULL, UINT32_MAX);
 		char reply[FILTER_CLI_REPLY_MAX + 1] = {};
 		reply[FILTER_CLI_REPLY_MAX] = '!';
-		filterCli(t.f, t.regions, "stats", reply);
+		filterCli(t.f, t.regions, "stats", reply, 0);
 		CHECK(reply[FILTER_CLI_REPLY_MAX] == '!');
 		if (whole.size() < (size_t)FILTER_CLI_REPLY_MAX) {
 			expectReply(reply, whole);
@@ -1399,8 +1398,8 @@ TEST(cliExtraTokens, "FILT-CLI-030", "Reference: a trailing token is refused wit
 			{ "ratelimit clear junk", "Err - usage: ratelimit clear" },
 			{ "stats junk", "Err - usage: stats [reset]" },
 			{ "chan list 0 junk", "Err - usage: chan list [<start-idx>]" },
-			{ "chan add #x 00112233445566778899aabbccddeeff junk", "Err - usage: jfilter chan add <name> [<psk-hex>]" },
-			{ "chan del Public junk", "Err - usage: jfilter chan del <name>" },
+			{ "chan add #x 00112233445566778899aabbccddeeff junk", "Err - usage: filter chan add <name> [<psk-hex>]" },
+			{ "chan del Public junk", "Err - usage: filter chan del <name>" },
 		};
 		for (const auto &c : cases) {
 			expectReply(t.cli(c.cmd), two || strncmp(c.cmd, "move", 4) != 0 ? c.usage : "Err - no such rule");
@@ -1427,10 +1426,10 @@ TEST(cliExtraTokens, "FILT-CLI-030", "Reference: a trailing token is refused wit
 		/* RejectedChanTailsLeaveTheStoreUntouched */
 		Fixture t;
 		expectReply(t.cli("chan add #new 00112233445566778899aabbccddeeff junk"),
-			    "Err - usage: jfilter chan add <name> [<psk-hex>]");
+			    "Err - usage: filter chan add <name> [<psk-hex>]");
 		CHECK(t.f.indexOfChannel("#new") < 0);
 		CHECK(t.f.indexOfChannel("Public") >= 0);
-		expectReply(t.cli("chan del Public junk"), "Err - usage: jfilter chan del <name>");
+		expectReply(t.cli("chan del Public junk"), "Err - usage: filter chan del <name>");
 		CHECK(t.f.indexOfChannel("Public") >= 0);
 		CHECK(t.f.numChannels() == 1);
 		if (fitsCli("RejectedChanTailsLeaveTheStoreUntouched", 0, 2)) {

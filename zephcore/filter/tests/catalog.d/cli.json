@@ -319,7 +319,7 @@
     },
     {
       "id": "FILT-CLI-118",
-      "name": "The status line shows cache 0 while the advert window is 0, ratelimit the real count",
+      "name": "Status and ratelimit show the origins held, and 0 while the advert window is 0",
       "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
     },
     {

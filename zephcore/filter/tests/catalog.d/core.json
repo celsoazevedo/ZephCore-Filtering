@@ -374,12 +374,12 @@
     },
     {
       "id": "FILT-CORE-114",
-      "name": "The advert cache remembers the last N origins relayed: after N+33 relays exactly the first 33 are forgotten",
+      "name": "The advert history forgets no origin within the window, however many are relayed; an all-zero key is no special case",
       "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
     },
     {
       "id": "FILT-CORE-115",
-      "name": "The advert window ends exactly hours x 60 minutes after the relay",
+      "name": "A one-hour advert window relayed at boot ends exactly 72 minutes later: seven slices of 9 minutes, and one more",
       "source": "zephcore/filter/tests/unit/core_gap_tests.cpp"
     },
     {

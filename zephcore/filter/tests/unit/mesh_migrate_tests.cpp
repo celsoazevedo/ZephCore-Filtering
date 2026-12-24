@@ -72,7 +72,7 @@ struct Boot : BasicMeshFixture<FilterMesh> {
 	std::string cli(const char *args)
 	{
 		char reply[CLI_REPLY_SIZE] = { 0 };
-		const std::string command = std::string("jfilter") + (args[0] ? " " : "") + args;
+		const std::string command = std::string("filter") + (args[0] ? " " : "") + args;
 		CHECK(mesh.handlePacketFilterCommand(command.c_str(), reply));
 		return reply;
 	}
@@ -87,8 +87,8 @@ struct Boot : BasicMeshFixture<FilterMesh> {
 std::string status(const char *state, int rules, int chans, int hours)
 {
 	char want[FILTER_CLI_REPLY_MAX];
-	snprintf(want, sizeof(want), "%s; rules %d/%d; chans %d/%d; ratelimit advert %dh; cache 0/%d; limiter 0; aborted 0",
-		 state, rules, FILTER_MAX_RULES, chans, FILTER_MAX_CHANNELS, hours, FILTER_ADVERT_CACHE_SIZE);
+	snprintf(want, sizeof(want), "%s; rules %d/%d; chans %d/%d; ratelimit advert %dh; cache 0; limiter 0; aborted 0",
+		 state, rules, FILTER_MAX_RULES, chans, FILTER_MAX_CHANNELS, hours);
 	return want;
 }
 

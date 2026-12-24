@@ -5,8 +5,8 @@
  * The session tables are the replies of the reference oracle (tests/oracle, reference @ 602d3f4b) to the
  * same commands, starting from a first boot (Public stored) with the listed regions defined; "@flush" is
  * whether the reference then wrote its config (an edit happened), "@cfg" the bytes it wrote. The
- * exhaustive tests compare against the reference's own formulas (strtol, strtof + lroundf, "%.2f"). The two
- * `chan` usage replies name this port's command word, `jfilter`, where the reference's name `filter`.
+ * exhaustive tests compare against the reference's own formulas (strtol, strtof + lroundf, "%.2f").
+ * `cache <n>` and the list of commands in the usage reply are those of the reference @ 06cfe802.
  */
 
 #include "test.h"
@@ -60,7 +60,7 @@ std::string run(PacketFilter &f, FilterRegionResolver &r, const std::string &cmd
 {
 	char buf[FILTER_CLI_REPLY_MAX + 1];
 	memset(buf, 0xA5, sizeof(buf));
-	filterCli(f, r, cmd.c_str(), buf);
+	filterCli(f, r, cmd.c_str(), buf, 0);
 	CHECK((uint8_t)buf[FILTER_CLI_REPLY_MAX] == 0xA5);
 	CHECK(memchr(buf, 0, FILTER_CLI_REPLY_MAX) != NULL);
 	return std::string(buf);
@@ -92,8 +92,7 @@ bool refParseIntRange(const char *tok, long lo, long hi, long *out);
 /* The capacities the oracle was built with: the reference's defaults. */
 #define REF_RULES    32
 #define REF_CHANNELS 32
-#define REF_CAPACITY (FILTER_MAX_RULES == REF_RULES && FILTER_MAX_CHANNELS == REF_CHANNELS && \
-		      FILTER_ADVERT_CACHE_SIZE == 512)
+#define REF_CAPACITY (FILTER_MAX_RULES == REF_RULES && FILTER_MAX_CHANNELS == REF_CHANNELS)
 
 bool startsWith(const std::string &s, const char *prefix)
 {
@@ -217,16 +216,16 @@ bool Replay::expect(const Step &s, std::string *want)
 	if (t.empty()) {
 		/* the status line with this build's counts and capacities */
 		char state[4];
-		int nr, mr, nc, mc, cache, mcache;
+		int nr, mr, nc, mc, cache;
 		unsigned hours;
 		unsigned long lim, aborted;
-		CHECK(sscanf(s.reply, "%3[^;]; rules %d/%d; chans %d/%d; ratelimit advert %uh; cache %d/%d; limiter %lu; "
-			     "aborted %lu", state, &nr, &mr, &nc, &mc, &hours, &cache, &mcache, &lim, &aborted) == 10);
+		CHECK(sscanf(s.reply, "%3[^;]; rules %d/%d; chans %d/%d; ratelimit advert %uh; cache %d; limiter %lu; "
+			     "aborted %lu", state, &nr, &mr, &nc, &mc, &hours, &cache, &lim, &aborted) == 9);
 		CHECK(nr == ref_rules && nc == (int)ref_chans.names.size());
 		char b[FILTER_CLI_REPLY_MAX];
-		snprintf(b, sizeof(b), "%s; rules %d/%d; chans %d/%d; ratelimit advert %uh; cache %d/%d; limiter %lu; "
+		snprintf(b, sizeof(b), "%s; rules %d/%d; chans %d/%d; ratelimit advert %uh; cache %d; limiter %lu; "
 			 "aborted %lu", state, rules, FILTER_MAX_RULES, (int)chans.names.size(), FILTER_MAX_CHANNELS, hours,
-			 cache, FILTER_ADVERT_CACHE_SIZE, lim, aborted);
+			 cache, lim, aborted);
 		*want = b;
 		return true;
 	}
@@ -258,13 +257,6 @@ bool Replay::expect(const Step &s, std::string *want)
 	if (c == "clear" && startsWith(s.reply, "OK - ")) {
 		ref_rules = rules = 0;
 		rules_differ = false;
-	}
-	if (c == "ratelimit" && t.size() == 1) {
-		unsigned hours;
-		int cache, mcache;
-		CHECK(sscanf(s.reply, "ratelimit advert %uh; cache %d/%d", &hours, &cache, &mcache) == 3);
-		*want = "ratelimit advert " + std::to_string(hours) + "h; cache " + std::to_string(cache) + "/" +
-			std::to_string(FILTER_ADVERT_CACHE_SIZE);
 	}
 	return true;
 }
@@ -424,13 +416,13 @@ void runSession(const char *const *regions, size_t nregions, const Step *steps, 
 
 static const char *const DOC_REGIONS[] = { "Foo", "Bar", "XX" };
 static const Step DOC[] = {
-	{ "", "on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0" },
+	{ "", "on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0" },
 	{ "on", "OK - filter on" },
 	{ "off", "OK - filter off" },
-	{ "", "off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0" },
+	{ "", "off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0" },
 	{ "on", "OK - filter on" },
 	{ "add chan=#memes", "OK - rule 0 added" },
-	{ "", "on; rules 1/32; chans 2/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0" },
+	{ "", "on; rules 1/32; chans 2/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0" },
 	{ "list", "0: drop chan=#memes" },
 	{ "list 0", "0: drop chan=#memes" },
 	{ "stats", "lim:0 abort:0 air:0s:0%; hits: 0:0" },
@@ -453,13 +445,13 @@ static const Step DOC[] = {
 	{ "chan", "0:Public:11 1:#memes:1F 2:backup:A8 3:#weather:03 4:big:47" },
 	{ "chan del backup", "OK - chan backup deleted" },
 	{ "chan", "0:Public:11 1:#memes:1F 2:#weather:03 3:big:47" },
-	{ "ratelimit", "ratelimit advert 0h; cache 0/512" },
+	{ "ratelimit", "ratelimit advert 0h; cache 0" },
 	{ "ratelimit advert 48", "OK - advert ratelimit 48h" },
-	{ "ratelimit", "ratelimit advert 48h; cache 0/512" },
+	{ "ratelimit", "ratelimit advert 48h; cache 0" },
 	{ "ratelimit clear", "OK - advert cache cleared" },
 	{ "ratelimit advert 0", "OK - advert ratelimit 0h" },
 	{ "stats", "lim:0 abort:0 air:0s:0%; hits:" },
-	{ "frobnicate", "Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats" },
+	{ "frobnicate", "Err - usage: on|off|add|insert|replace|list|get|enable|disable|move|del|clear|chan|ratelimit|stats|deadpair|spam" },
 	{ "add chan=#test sender=^SpamBot$ text=^BEACON hops=[2,*]", "OK - rule 0 added" },
 	{ "add chan=#test sender=^SpamBot$", "OK - rule 1 added" },
 	{ "add chan=#test text=^BEACON", "OK - rule 2 added" },
@@ -597,7 +589,7 @@ static const Step DOC[] = {
 	{ "get 0", "drop chan=#chat sender=^Bot prob=50 hits=0 air=0s" },
 	{ "get 8", "forward chan=#test sender=^bob throttle=60 hits=0 pass=0 air=0s" },
 	{ "get 26", "forward chan=#test sender=^Bot[0-9]+$ text=^BEACON hits=0 air=0s" },
-	{ "", "on; rules 27/32; chans 12/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0" },
+	{ "", "on; rules 27/32; chans 12/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0" },
 };
 
 static const char *const REPLIES_REGIONS[] = { "Foo", "FooBar", "#Baz" };
@@ -608,15 +600,15 @@ static const Step REPLIES[] = {
 	{ "off junk", "Err - usage: off" },
 	{ "\"on\"", "OK - filter on" },
 	{ "o\"n\"", "OK - filter on" },
-	{ "\"\"", "Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats" },
-	{ "ON", "Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats" },
+	{ "\"\"", "Err - usage: on|off|add|insert|replace|list|get|enable|disable|move|del|clear|chan|ratelimit|stats|deadpair|spam" },
+	{ "ON", "Err - usage: on|off|add|insert|replace|list|get|enable|disable|move|del|clear|chan|ratelimit|stats|deadpair|spam" },
 	{ "add text=\"", "Err - unbalanced quotes" },
 	{ "chan bogus", "Err - usage: chan list [<start-idx>]|add <name> [<psk-hex>]|del <name>" },
 	{ "chan list x", "Err - chan list start index must be 0..31" },
 	{ "chan list 32", "Err - chan list start index must be 0..31" },
 	{ "chan list -1", "Err - chan list start index must be 0..31" },
 	{ "chan list 0 junk", "Err - usage: chan list [<start-idx>]" },
-	{ "chan add", "Err - usage: jfilter chan add <name> [<psk-hex>]" },
+	{ "chan add", "Err - usage: filter chan add <name> [<psk-hex>]" },
 	{ "chan add #", "Err - empty chan name" },
 	{ "chan add nnnnnnnnnnnnnnnn", "Err - name too long" },
 	{ "chan add nnnnnnnnnnnnnnn", "Err - psk required for non-# names" },
@@ -631,11 +623,11 @@ static const Step REPLIES[] = {
 	{ "chan add x #a12233445566778899aabbccddeeff0", "Err - bad psk or store full" },
 	{ "chan add #x \"\"", "OK - chan #x h=4C" },
 	{ "chan add #y 00112233445566778899aabbccddeeff", "OK - chan #y h=A8" },
-	{ "chan add x 00112233445566778899aabbccddeeff extra", "Err - usage: jfilter chan add <name> [<psk-hex>]" },
+	{ "chan add x 00112233445566778899aabbccddeeff extra", "Err - usage: filter chan add <name> [<psk-hex>]" },
 	{ "chan add plain", "Err - psk required for non-# names" },
-	{ "chan del", "Err - usage: jfilter chan del <name>" },
+	{ "chan del", "Err - usage: filter chan del <name>" },
 	{ "chan del nosuch", "Err - unknown channel" },
-	{ "chan del Public junk", "Err - usage: jfilter chan del <name>" },
+	{ "chan del Public junk", "Err - usage: filter chan del <name>" },
 	{ "chan del #x", "OK - chan #x deleted" },
 	{ "chan del #y", "OK - chan #y deleted" },
 	{ "chan list 1", "Err - start index 1 is past the last channel (0)" },
@@ -731,7 +723,7 @@ static const Step REPLIES[] = {
 	{ "ratelimit advert 720 junk", "Err - usage: ratelimit advert <hours>" },
 	{ "ratelimit advert 720", "OK - advert ratelimit 720h" },
 	{ "ratelimit clear junk", "Err - usage: ratelimit clear" },
-	{ "ratelimit", "ratelimit advert 720h; cache 0/512" },
+	{ "ratelimit", "ratelimit advert 720h; cache 0" },
 	{ "stats junk", "Err - usage: stats [reset]" },
 	{ "stats reset junk", "Err - usage: stats [reset]" },
 	{ "stats", "lim:0 abort:0 air:0s:0%; hits: 0:0 1:0 2:0 3:0 4:0" },
@@ -1166,7 +1158,7 @@ static const Step LIMITS[] = {
 static const char *const EDITS_REGIONS[] = { "Region-Number-One-Is-Long", "Foo" };
 static const Step EDITS[] = {
 	{ "@flush", "save=1" },
-	{ "", "on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0" },
+	{ "", "on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0" },
 	{ "@flush", "save=0" },
 	{ "list", "no rules" },
 	{ "@flush", "save=0" },
@@ -1174,11 +1166,11 @@ static const Step EDITS[] = {
 	{ "@flush", "save=0" },
 	{ "chan", "0:Public:11" },
 	{ "@flush", "save=0" },
-	{ "ratelimit", "ratelimit advert 0h; cache 0/512" },
+	{ "ratelimit", "ratelimit advert 0h; cache 0" },
 	{ "@flush", "save=0" },
 	{ "get 0", "Err - no such rule" },
 	{ "@flush", "save=0" },
-	{ "frobnicate", "Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats" },
+	{ "frobnicate", "Err - usage: on|off|add|insert|replace|list|get|enable|disable|move|del|clear|chan|ratelimit|stats|deadpair|spam" },
 	{ "@flush", "save=0" },
 	{ "add x", "Err - expected key=value, got 'x'" },
 	{ "@flush", "save=1" },

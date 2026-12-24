@@ -123,7 +123,7 @@
     },
     {
       "id": "FILT-MESH-025",
-      "name": "The hook takes jfilter, alone or before a space; filter, upstream's dead-pair filter command, and other words pass on untouched",
+      "name": "The hook takes filter, and jfilter as the same command, alone or before a space; other words pass on untouched",
       "source": "zephcore/filter/tests/unit/mesh_default_tests.cpp"
     },
     {

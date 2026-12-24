@@ -179,7 +179,7 @@ TEST(propEmpty, "FILT-CORE-090", "Property: with no rules every packet is allowe
 		Step s = randomStep(seed, (uint64_t)i * 1000, 1);
 		CHECK(receive(f, s) == FILTER_ACT_ALLOW);
 	}
-	CHECK(f.airSavedMs() == 0 && f.limiterDrops() == 0 && f.budgetAborts() == 0 && f.advertCacheCount() == 0);
+	CHECK(f.airSavedMs() == 0 && f.limiterDrops() == 0 && f.budgetAborts() == 0 && f.advertCacheCount(0) == 0);
 	CHECK(f.airEvaluatedMs() > 0);
 }
 
@@ -200,7 +200,7 @@ TEST(propDisabled, "FILT-CORE-091", "Property: a disabled filter allows everythi
 			}
 		}
 		CHECK(f.airSavedMs() == 0 && f.airEvaluatedMs() == 0 && f.limiterDrops() == 0);
-		CHECK(f.budgetAborts() == 0 && f.advertCacheCount() == 0);
+		CHECK(f.budgetAborts() == 0 && f.advertCacheCount(0) == 0);
 		for (int r = 0; r < f.numRules(); r++) {
 			CHECK(f.ruleStats(r).hits == 0 && f.ruleStats(r).throttle_pass == 0 && f.ruleStats(r).air_ms == 0);
 		}
@@ -239,7 +239,7 @@ TEST(propPersist, "FILT-CORE-092", "Property: save then load preserves every ver
 		}
 		CHECK(a.airSavedMs() == b.airSavedMs() && a.airEvaluatedMs() == b.airEvaluatedMs());
 		CHECK(a.limiterDrops() == b.limiterDrops() && a.budgetAborts() == b.budgetAborts());
-		CHECK(a.advertCacheCount() == b.advertCacheCount());
+		CHECK(a.advertCacheCount(now) == b.advertCacheCount(now));
 		CHECK(saveBytes(b) == bytes);
 	}
 	CHECK(decided > 500);   /* the generated rules do decide packets */
@@ -293,6 +293,36 @@ TEST(propSearch, "FILT-CORE-093", "Property: searchChannelsByHash offers each di
 	}
 }
 
+namespace {
+
+/* An extension block (layout in FilterCodec.h) of random fields, known and unknown, with a sound length and CRC. */
+void appendRandomBlock(uint32_t &seed, std::vector<uint8_t> &b)
+{
+	std::vector<uint8_t> body;
+	for (uint32_t n = pick(seed, 6); n > 0; n--) {
+		const uint8_t id = (uint8_t)pick(seed, 5);
+		std::vector<uint8_t> value(pick(seed, 12));
+		for (uint8_t &x : value) x = (uint8_t)pick(seed, 8);
+		if (id == FILTER_EXT_RULE && pick(seed, 2)) {
+			/* rule, enabled, src= with one entry, rssi= with a lower limit */
+			value = { (uint8_t)pick(seed, 2), 1, 1, 1, (uint8_t)nextRandom(seed), 2, 5, (uint8_t)nextRandom(seed),
+				  0xFF, 0, 0, 1 };
+		}
+		body.push_back(id);
+		body.push_back((uint8_t)value.size());
+		body.insert(body.end(), value.begin(), value.end());
+	}
+	uint8_t hdr[FILTER_EXT_HEADER_BYTES];
+	filterEncodeExtHeader((uint16_t)body.size(), hdr);
+	const uint16_t crc = filterCrc16(body.data(), body.size(), filterCrc16(hdr, sizeof(hdr)));
+	b.insert(b.end(), hdr, hdr + sizeof(hdr));
+	b.insert(b.end(), body.begin(), body.end());
+	b.push_back((uint8_t)crc);
+	b.push_back((uint8_t)(crc >> 8));
+}
+
+}
+
 TEST(propLoadAnything, "FILT-CORE-094", "Property: any byte string loads to a valid state that saves and reloads unchanged")
 {
 	/* Random files: random bytes, then the same with a version-7 header in range and rule records whose
@@ -300,6 +330,7 @@ TEST(propLoadAnything, "FILT-CORE-094", "Property: any byte string loads to a va
 	uint32_t seed = 0x5EED;
 	int outcomes[4] = { 0, 0, 0, 0 };
 	int adopted_rules = 0;
+	int extended_rules = 0;
 	for (int round = 0; round < 3000; round++) {
 		std::vector<uint8_t> b(pick(seed, 7 + 6 * 190 + 6 * 50));
 		for (uint8_t &x : b) x = (uint8_t)nextRandom(seed);
@@ -310,6 +341,12 @@ TEST(propLoadAnything, "FILT-CORE-094", "Property: any byte string loads to a va
 			b[3] = (uint8_t)pick(seed, 7);
 			b[5] = (uint8_t)pick(seed, 0xD1);
 			b[6] = (uint8_t)pick(seed, 3);
+			const size_t records = 7 + 190u * b[2] + 50u * b[3];
+			if (round % 3 == 2) {   /* a file whole to its last record, and maybe a block after it */
+				while (b.size() < records) b.push_back((uint8_t)nextRandom(seed));
+				b.resize(records);
+				if (pick(seed, 2)) appendRandomBlock(seed, b);
+			}
 			for (size_t off = 7; off + 190 <= b.size() && off < 7 + 190u * b[2]; off += 190) {
 				uint8_t *rec = &b[off];
 				/* plausible field values, so some records pass every check */
@@ -351,6 +388,7 @@ TEST(propLoadAnything, "FILT-CORE-094", "Property: any byte string loads to a va
 		CHECK(f.advertRatelimit() <= FILTER_ADVERT_HOURS_MAX);
 		for (int i = 0; i < f.numRules(); i++) {
 			CHECK(filterRuleValid(f.rule(i)));
+			if (f.rule(i).enabled && filterRuleIsExtended(f.rule(i))) extended_rules++;
 			CHECK((f.rule(i).chan_mask >> f.numChannels()) == 0 || f.numChannels() >= 32);
 		}
 		for (int i = 0; i < f.numChannels(); i++) {
@@ -369,5 +407,5 @@ TEST(propLoadAnything, "FILT-CORE-094", "Property: any byte string loads to a va
 	}
 	/* every outcome was reached, and records got past the CRC into the field checks */
 	for (int o = 0; o < 4; o++) CHECK(outcomes[o] > 0);
-	CHECK(adopted_rules > 100);
+	CHECK(adopted_rules > 100 && extended_rules > 10);
 }

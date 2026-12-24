@@ -44,7 +44,7 @@ std::string runCli(PacketFilter &f, Regions &r, const std::string &cmd)
 	c[len] = 0;
 	char *reply = new char[FILTER_CLI_REPLY_MAX];
 	memset(reply, 0xA5, FILTER_CLI_REPLY_MAX);
-	filterCli(f, r, c, reply);
+	filterCli(f, r, c, reply, 0);
 	const void *nul = memchr(reply, 0, FILTER_CLI_REPLY_MAX);
 	CHECK(nul != NULL);
 	std::string out(reply);
@@ -180,7 +180,7 @@ TEST(cliReplyBound, "FILT-CLI-063", "A reply ends within 157 bytes, NUL included
 		char buf[FILTER_CLI_REPLY_MAX + 64];
 		memset(buf, 0x5A, sizeof(buf));
 		const std::string c = cmd.substr(0, strnlen(cmd.data(), cmd.size()));
-		filterCli(f, r, c.c_str(), buf);
+		filterCli(f, r, c.c_str(), buf, 0);
 		CHECK(memchr(buf, 0, FILTER_CLI_REPLY_MAX) != NULL);
 		for (size_t k = FILTER_CLI_REPLY_MAX; k < sizeof(buf); k++) CHECK((uint8_t)buf[k] == 0x5A);
 	}

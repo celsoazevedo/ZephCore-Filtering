@@ -32,7 +32,7 @@ config ZEPHCORE_FILTER_MAX_RULES
 	default 32
 	range 2 32
 	help
-	  Rules the filter holds (about 235 bytes of RAM each). The default
+	  Rules the filter holds (240 bytes of RAM each). The default
 	  is 8 on a SoC with 64 KB of RAM or less.
 
 config ZEPHCORE_FILTER_MAX_CHANNELS
