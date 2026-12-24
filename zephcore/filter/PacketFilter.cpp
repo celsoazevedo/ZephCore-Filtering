@@ -916,6 +916,7 @@ FilterLoadResult PacketFilter::load(FilterReader &in)
 	if (truncated || !loadExtension(in) || bad_channel) salvaged = true;
 
 	_enabled = h.enabled != 0;
+	deadPairs(0);   /* starts their hours at boot */
 	_limiter.setHours(h.ratelimit_hours);
 
 	/* a mask bit naming a channel that was not adopted is dropped; MASK_SET with no bits matches nothing */

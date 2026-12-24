@@ -1147,6 +1147,7 @@ static void cmdDeadPair(PacketFilter &filter, char *p, char *reply, uint64_t now
 		       (unsigned long)dp.timedOut());
 	} else if (strcmp(sub, "on") == 0 || strcmp(sub, "off") == 0) {
 		filter.setDeadPairEnabled(strcmp(sub, "on") == 0);
+		filter.resumeDeadPairs(now_ms);
 		replyf(reply, "OK - deadpair %s", sub);
 	} else if (strcmp(sub, "clear") == 0) {
 		filter.clearDeadPairs();
@@ -1269,6 +1270,7 @@ void filterCli(PacketFilter &filter, FilterRegionResolver &regions, const char *
 		const bool on = strcmp(cmd, "on") == 0;
 		if (!noExtra(p, reply, on ? "Err - usage: on" : "Err - usage: off")) return;
 		filter.setEnabled(on);
+		filter.resumeDeadPairs(now_ms);
 		replys(reply, on ? "OK - filter on" : "OK - filter off");
 	} else if (strcmp(cmd, "chan") == 0) {
 		cmdChan(filter, p, reply);

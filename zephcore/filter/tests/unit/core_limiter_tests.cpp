@@ -21,6 +21,7 @@
 
 #include "AdvertLimiter.h"
 #include "PacketFilter.h"
+#include "mem_stream.h"
 #include "packet_builder.h"
 
 using namespace filter_test;
@@ -1012,5 +1013,24 @@ TEST(filterDeadPairs, "FILT-CORE-180", "Dead pairs in PacketFilter: off at first
 		CHECK(f.deadPairs(127 * MIN + 7 * DAY - 1).numUsed() == 1);
 		CHECK(f.deadPairs(127 * MIN + 7 * DAY + HOUR).numUsed() == 0);
 		CHECK(f.deadPairs(127 * MIN + 7 * DAY + HOUR).timedOut() == 1);
+	}
+	/* from a file with both switches on, the hours that forget a pair count from the boot; with either off,
+	 * from when both are on */
+	for (int off = 0; off < 3; off++) {
+		PacketFilter saved, f;
+		fixture(saved);
+		saved.setDeadPairEnabled(off != 1);
+		saved.setEnabled(off != 2);
+		CHECK(loadBytes(f, saveBytes(saved)) == FilterLoadResult::Loaded);
+		const uint64_t start = off ? 20 * MIN : 0;
+		if (off) {
+			f.setDeadPairEnabled(true);
+			f.setEnabled(true);
+			f.resumeDeadPairs(start);
+		}
+		CHECK(!f.refusesRequest(&p, 30 * MIN, 0x42, 0));
+		const uint64_t due = start + 7 * DAY + HOUR;   /* the first hour that finds minute 30 a week ago */
+		CHECK(f.deadPairs(due - 1).numUsed() == 1);
+		CHECK(f.deadPairs(due).numUsed() == 0);
 	}
 }

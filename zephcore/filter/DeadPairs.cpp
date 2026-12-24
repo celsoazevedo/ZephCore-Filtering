@@ -10,6 +10,7 @@
 
 #define MINUTE_MS  60000u
 #define HOUR_MS    (60u * MINUTE_MS)
+#define TIMEOUT_MS ((uint64_t)DeadPairs::TIMEOUT_MIN * MINUTE_MS)
 
 static_assert(sizeof(DeadPairs::Slot) == 14, "a slot is 14 bytes of RAM");
 
@@ -47,16 +48,30 @@ void DeadPairs::resetCounters()
 	_timed_out = 0;
 }
 
-/* At most TIMEOUT_MIN / 60 hourly walks of the table: after a longer gap every pair has timed out. */
+void DeadPairs::forgetAll()
+{
+	_timed_out += (uint32_t)numUsed();
+	memset(_slots, 0, sizeof(_slots));
+}
+
+void DeadPairs::resume(uint64_t now_ms)
+{
+	if (_clock_started && now_ms - _last_ms >= TIMEOUT_MS) {
+		forgetAll();
+		_clock_started = false;
+	}
+	advance(now_ms);
+}
+
+/* At most TIMEOUT_MIN / 60 + 1 walks of the table: after a longer gap the last hour due forgets every pair. */
 void DeadPairs::advance(uint64_t now_ms)
 {
 	if (!_clock_started) {
 		_clock_started = true;
 		_next_hour_ms = now_ms + HOUR_MS;
-	} else if (now_ms - _last_ms >= (uint64_t)TIMEOUT_MIN * MINUTE_MS) {
-		_timed_out += (uint32_t)numUsed();
-		memset(_slots, 0, sizeof(_slots));
-		_next_hour_ms = now_ms + HOUR_MS;
+	} else if (now_ms - _last_ms >= TIMEOUT_MS + HOUR_MS) {
+		forgetAll();
+		_next_hour_ms += ((now_ms - _next_hour_ms) / HOUR_MS + 1) * HOUR_MS;
 	} else {
 		while (now_ms >= _next_hour_ms) {
 			hourly(minuteOf(_next_hour_ms));

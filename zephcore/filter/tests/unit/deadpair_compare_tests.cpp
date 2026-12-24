@@ -195,18 +195,20 @@ public:
 				if (e.streak > 0 && !e.span) e.span = age((int64_t)(_hour / MIN), e.streak_at) >= 120;
 			}
 		}
-		/* An idle table is emptied after a week to the minute, not on the hour, and its hours start over. */
-		if (ms - _last >= WEEK && _last != 0) {
-			for (Entry &e : table) {
-				if (!e.used) continue;
-				const int64_t unheard = age((int64_t)(ms / MIN), e.heard_at);
-				CHECK(unheard >= 10080 && unheard < 10080 + 60);
-				e = Entry();
-				timed_out++;
-			}
-			_hour = ms + HOUR;
-		}
 		_last = ms;
+	}
+
+	/* Switched on: a table that did nothing for a week is emptied, and its hours start over. */
+	void resume(uint64_t ms)
+	{
+		if (_started && ms - _last >= WEEK) {
+			for (Entry &e : table) {
+				timed_out += e.used ? 1 : 0;
+				e = Entry();
+			}
+			_started = false;
+		}
+		advance(ms);
 	}
 
 	bool request(const Pair &p, uint64_t ms)
@@ -319,12 +321,18 @@ static uint32_t againstModel(uint32_t seed, uint64_t start, int regular, int onc
 	d.setEnabled(true);
 	Model m;
 	uint32_t refused = 0;
+	auto turn = [&](bool on, uint64_t ms) {
+		m.enabled = on;
+		d.setEnabled(on);
+		if (!on) return;
+		m.resume(ms);
+		d.resume(ms);
+	};
 	for (int i = 0; i < events; i++) {
 		const Event e = traffic.next();
 		switch (traffic.below(8000)) {
 		case 0: case 1: case 2:
-			m.enabled = !m.enabled;
-			d.setEnabled(m.enabled);
+			turn(!m.enabled, e.ms);
 			break;
 		case 3:
 			if (traffic.below(8) == 0) {
@@ -346,8 +354,7 @@ static uint32_t againstModel(uint32_t seed, uint64_t start, int regular, int onc
 			break;
 		}
 		if (i % 5000 == 0 && !m.enabled) {   /* never off for the rest of the run */
-			m.enabled = true;
-			d.setEnabled(true);
+			turn(true, e.ms);
 		}
 
 		/* every packet is offered to both hooks, as the repeater does */
@@ -416,39 +423,31 @@ static void compareCounts(const D &d, const FwdFilter &f)
 }
 
 /* The same packets through DeadPairs and FwdFilter, whose hourly() the harness calls as RepeaterMesh's
- * filterTick() does. Returns how many pairs FwdFilter had to forget early (see below). */
+ * filterTick() does. Returns how many packets found a pair unheard for a week and not yet forgotten. */
 static int againstUpstream(uint32_t seed, uint64_t start, int regular, int once, int events)
 {
 	Traffic traffic(seed, start, regular, once);
 	D d;
 	d.setEnabled(true);
 	FwdFilter f;
-	uint64_t tick = 0, last = 0;
+	uint64_t tick = 0;
 	bool started = false;
 	uint32_t refused = 0;
-	int early = 0;
+	int overdue = 0;
 	for (int i = 0; i < events; i++) {
 		const Event e = traffic.next();
 		if (e.kind != Event::OTHER) {
-			/* Difference 1, the phase: the firmware counts its hours from boot, DeadPairs from the first
-			 * packet it tracks. Here both start with that packet. */
+			/* The hours of both count from the first packet here. */
 			if (!started) tick = e.ms + HOUR;
 			for (; tick <= e.ms; tick += HOUR) f.hourly(minuteOf(tick));
-			/* Difference 2, a table idle for 7 days: DeadPairs empties it there and then, and counts its
-			 * hours from that packet; FwdFilter would forget the last pairs on its next hour. */
-			if (started && e.ms - last >= WEEK) {
-				for (int k = 0; k < FwdFilter::SLOTS; k++) {
-					if (!(f.slot(k).flags & FwdFilter::F_USED)) continue;
-					const uint16_t unheard = (uint16_t)(minuteOf(e.ms) - f.slot(k).t_use);
-					CHECK(unheard >= 10080 && unheard < 10080 + 60);
-					early++;
-				}
-				f.hourly(minuteOf(e.ms));
-				CHECK(f.numUsed() == 0);
-				tick = e.ms + HOUR;
-			}
 			started = true;
-			last = e.ms;
+			for (int k = 0; k < FwdFilter::SLOTS; k++) {
+				const FwdFilter::Slot &s = f.slot(k);
+				if ((s.flags & FwdFilter::F_USED) && (uint16_t)(minuteOf(e.ms) - s.t_use) >= 10080) {
+					overdue++;
+					break;
+				}
+			}
 		}
 		f.noteReply(&e.pkt, minuteOf(e.ms));
 		d.noteReply(&e.pkt, e.ms);
@@ -468,16 +467,16 @@ static int againstUpstream(uint32_t seed, uint64_t start, int regular, int once,
 	compareSlots(d, f);
 	compareCounts(d, f);
 	CHECK(refused > 0 && d.timedOut() > 0);
-	return early;
+	return overdue;
 }
 
 TEST(upstreamRoom, "FILT-DEADPAIR-050", "The same decisions, slots, and counters as ZephCore's own filter over months: a table with room")
 {
-	int early = 0;
+	int overdue = 0;
 	for (uint32_t seed = 101; seed <= 120; seed++) {
-		early += againstUpstream(seed, seed % 2 ? 0 : 65536 * MIN - DAY, std::min(D::SLOTS, 40), 0, 15000);
+		overdue += againstUpstream(seed, seed % 2 ? 0 : 65536 * MIN - DAY, std::min(D::SLOTS, 40), 0, 15000);
 	}
-	CHECK(early > 0);   /* the second difference did occur */
+	CHECK(overdue > 0);   /* the hour between the 7 days and the upkeep did occur */
 }
 
 TEST(upstreamFull, "FILT-DEADPAIR-051", "The same decisions, slots, and counters as ZephCore's own filter over months: a table that overflows")
