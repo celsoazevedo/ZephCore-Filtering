@@ -3,7 +3,7 @@
 """Self-test of the differential fuzzer: build the native driver from a copy of zephcore/filter with one
 deliberate defect, fuzz it against the oracle, and report how fast the defect is found.
 
-    mutate.py [--only NAME ...] [--sessions N] [--jobs J] [--keep]
+    mutate.py [--capacity SIZE] [--only NAME ...] [--sessions N] [--jobs J] [--keep]
 
 Each copy lives in a temporary directory (deleted afterwards unless --keep); the repository is never
 modified. Needs the oracle (built as ../oracle/README.md says) and CMake/Ninja on PATH.
@@ -113,7 +113,7 @@ MUTATIONS = [
 ]
 
 
-def build_mutant(name, rel, old, new, workdir):
+def build_mutant(name, rel, old, new, workdir, capacity=fuzz.fuzzgen.DEFAULT_CAPACITY):
     copy = pathlib.Path(workdir) / name / "filter"
     shutil.copytree(FILTER, copy, ignore=shutil.ignore_patterns("__pycache__", "build*"))
     path = copy / rel
@@ -123,7 +123,8 @@ def build_mutant(name, rel, old, new, workdir):
     path.write_text(text.replace(old, new, 1))
     build = pathlib.Path(workdir) / name / "build"
     cmake = shutil.which("cmake")
-    cfg = [cmake, "-S", str(copy / "tests" / "differential"), "-B", str(build), "-DFILTER_NATIVE_REPO=%s" % REPO]
+    cfg = [cmake, "-S", str(copy / "tests" / "differential"), "-B", str(build), "-DFILTER_NATIVE_REPO=%s" % REPO,
+           "-DFILTER_NATIVE_CAPACITY=" + ",".join(map(str, capacity))]
     if shutil.which("ninja"):
         cfg += ["-G", "Ninja"]
     for cmd in (cfg, [cmake, "--build", str(build)]):
@@ -133,11 +134,11 @@ def build_mutant(name, rel, old, new, workdir):
     return str(build / "filter_native")
 
 
-def hunt(oracle, native, sessions, jobs, out, seed=1):
+def hunt(oracle, native, sessions, jobs, out, seed=1, capacity=fuzz.fuzzgen.DEFAULT_CAPACITY):
     """Sessions until the first mismatch: (sessions run, commands run, seconds, signature, file, shrunk size)."""
     t0 = time.time()
     commands = 0
-    jobs_it = ((seed + i, oracle, native, None, out, None, True, fuzz.fuzzgen.DEFAULT_CAPACITY)
+    jobs_it = ((seed + i, oracle, native, None, out, None, True, capacity)
                for i in range(sessions))
     n = 0
     with multiprocessing.Pool(jobs) as pool:
@@ -153,6 +154,7 @@ def hunt(oracle, native, sessions, jobs, out, seed=1):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--oracle", help="oracle executable (default: build it)")
+    ap.add_argument("--capacity", default="default", help="of both drivers (some defects show at one size alone)")
     ap.add_argument("--only", nargs="*", help="mutation names")
     ap.add_argument("--sessions", type=int, default=2000, help="give up after this many sessions")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
@@ -161,7 +163,8 @@ def main():
     if args.oracle is None:
         sys.path.insert(0, str(HERE.parent / "oracle"))
         import build as obuild
-        args.oracle = str(obuild.build(quiet=True))
+        args.oracle = str(obuild.build(quiet=True, capacity=args.capacity))
+    caps = fuzz.parse_capacity(args.capacity)
     workdir = tempfile.mkdtemp(prefix="filter-mutants-")
     missed = 0
     try:
@@ -171,9 +174,9 @@ def main():
         for name, rel, old, new, what in MUTATIONS:
             if args.only and name not in args.only:
                 continue
-            exe = build_mutant(name, rel, old, new, workdir)
+            exe = build_mutant(name, rel, old, new, workdir, caps)
             n, cmds, secs, sig, path, small = hunt(args.oracle, exe, args.sessions, args.jobs,
-                                                   str(pathlib.Path(workdir) / name / "out"))
+                                                   str(pathlib.Path(workdir) / name / "out"), capacity=caps)
             if sig is None:
                 missed += 1
                 print("MISSED  %-26s after %d sessions (%d commands, %.1f s): %s" % (name, n, cmds, secs, what))

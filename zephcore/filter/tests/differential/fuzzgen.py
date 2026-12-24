@@ -24,6 +24,7 @@ ZephCore finishes one before it reads the next.
 import hashlib
 import os
 import random
+import re
 import struct
 import sys
 
@@ -188,6 +189,7 @@ class Gen:
         n = self.rng.choice([40, 80, 150, 300, 500, 800]) if length is None else length
         self.length = n
         self.max_rules, self.max_chans, self.bucket, self.pairs, self.scorer = capacity
+        self.slice_origins = slice_origins(self.bucket)
 
     # ------------------------------------------------------------ helpers
 
@@ -328,6 +330,8 @@ class Gen:
                     p = o + bytes(g.randrange(256) for _ in range(68))
                     wire = packet(R_FLOOD, T_ADVERT, p, path=bytes([0x10, 0x20]))
                     self.emit(self.rx(wire, air=g.randint(0, 900), stock=1 if g.random() < 0.97 else 0))
+                    if self.slice_origins and rep == 0 and g.random() < 1.2 / self.slice_origins:
+                        self.step(slice_ms + 60000)   # the next slice takes new origins again
                     if g.random() < 0.02:
                         self.step(g.choice([1000, 60000, slice_ms // 3]))
                 if g.random() < 0.7:
@@ -1657,8 +1661,51 @@ class Gen:
         return wire
 
 
+def slice_origins(bucket):
+    """The advert origins one time slice of our limiter holds, or None: a small bucket stops recording there, the
+    reference's never does (PARITY #19)."""
+    return bucket // 2 if bucket < 512 else None
+
+
+def limit_origins(blocks, most):
+    """The blocks with at most `most` advert origins in any one slice of the limiter's window: a further one becomes
+    an origin already heard in it. Where the window is not known it is taken for the longest."""
+    t, hours = 0, 0
+    heard = {}   # origin -> when it was last sent
+    out = []
+    for block in blocks:
+        items = []
+        for it in block:
+            verb, _, rest = it.partition(" ")
+            if verb in ("adv", "time") and rest.isdigit():
+                t = t + int(rest) if verb == "adv" else max(t, int(rest))
+            elif it == "flush":
+                t += 3000
+            elif it in ("reboot", "wipe"):
+                t, hours, heard = 0, None if it == "reboot" else 0, {}
+            elif verb in ("cli", "jcli") and "ratelimit advert " in rest.replace('"', ""):
+                n = re.fullmatch(r"ratelimit advert (\d{1,3})", rest)
+                hours = int(n.group(1)) if n and int(n.group(1)) <= 720 else None
+            pkt = fuzzcmp.parse_wire(bytes.fromhex(rest[4:].split(" ")[0])) if re.match(
+                "rx hex=(?:[0-9a-f]{2})+ ", it) else None
+            if pkt is not None and pkt[0] in (0, 1) and pkt[1] == T_ADVERT and len(pkt[3]) >= 100:
+                origin = pkt[3][:32].hex()
+                slice_ms = -(-60 * (720 if hours is None else hours) // 7) * 60000
+                now = [o for o, at in heard.items() if t - at < slice_ms]
+                if origin not in now and len(now) >= most:
+                    other = now[pkt[3][0] % len(now)]
+                    it = it.replace(origin, other, 1)
+                    origin = other
+                heard[origin] = t
+            items.append(it)
+        out.append(tuple(items))
+    return out
+
+
 def generate(seed, length=None, capacity=DEFAULT_CAPACITY):
-    return Gen(seed, length, capacity).generate()
+    gen = Gen(seed, length, capacity)
+    blocks = gen.generate()
+    return limit_origins(blocks, gen.slice_origins) if gen.slice_origins else blocks
 
 
 def flatten(blocks):
