@@ -185,7 +185,7 @@ python3 zephcore/filter/tests/device/shadow.py --port /dev/ttyACM0 --minutes 30
 ```
 
 Like `check.py` it refuses a filter that is not fresh, changing nothing, unless
-`--discard-filter-config` is given. It switches the filter on, installs ten counting rules (on a board
+`--discard-filter-config` is given. It switches the filter on, installs eleven counting rules (on a board
 that holds 8, the first seven and the catch-all; `action=forward`, nothing is dropped), records for the
 given time (plus 30 s of settling), reads `filter stats`, restores the fresh filter (off), and prints a
 table: per rule, the repeater's count, the predicted count from the receptions it can decide, and the

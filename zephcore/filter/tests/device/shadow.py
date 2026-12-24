@@ -46,6 +46,7 @@ DEFAULT_RULES = [
     "filter add chan=Public type=txt action=forward",
     "filter add route=direct action=forward",
     "filter add type=advert hops=[2,*] action=forward",
+    "filter add type=advert rssi=[*,-90) action=forward",
     "filter add type=advert action=forward",
     "filter add type=txt action=forward",
     "filter add type=msg,req,response,anonreq action=forward",
@@ -315,17 +316,17 @@ def selftest_traffic(t, node_pub):
         import nacl.signing
         key = nacl.signing.SigningKey(bytes([9]) * 32)
         pub = bytes(key.verify_key)
-        for ts in (1800000000, 1800000300):
+        for ts, path in ((1800000000, b"\x10\x20"), (1800000300, b""), (1800000600, b"")):
             app = bytes([0x81]) + b"shadow"
             sig = key.sign(pub + struct.pack("<I", ts) + app).signature
-            pkts.append(oc.packet(1, 4, pub + struct.pack("<I", ts) + sig + app, path=b"\x10\x20"))
+            pkts.append(oc.packet(1, 4, pub + struct.pack("<I", ts) + sig + app, path=path))
         forged = bytearray(pkts[-1])
         forged[-1] ^= 1
         pkts.append(bytes(forged))
     except ImportError:
         pass
     for i, w in enumerate(pkts):
-        t.inject_armed(w, snr=(i % 15) - 10)
+        t.inject_armed(w, snr=(i % 15) - 10, rssi=-60 if i % 2 else -110)
         time.sleep(0.1)
     time.sleep(3)
 
