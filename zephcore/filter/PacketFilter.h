@@ -90,7 +90,7 @@ public:
 	bool isDirty() const { return _dirty; }
 
 	/* True when an edit happened since the previous call. The caller arms (or re-arms) its save
-	 * deadline on true: the reference saves a fixed delay after the latest edit. */
+	 * deadline on true, so a save follows the latest edit (PARITY #2). */
 	bool takeEdited();
 
 	/* The state as of the last save() has been committed to storage. */
