@@ -904,6 +904,43 @@ TEST(limiterLongUptime, "FILT-CORE-059", "The same adverts get the same answers 
 	}
 }
 
+TEST(limiterReferenceBits, "FILT-CORE-181", "The origins held by mistake are the very ones the reference's limiter holds")
+{
+	/* from the reference's AdvertRateLimiter, fed as below */
+	const struct {
+		int bucket_bytes, count, held;
+		uint32_t digest;
+	} recorded[] = { { 512, 3133, 1290, 0x9a86aac7 }, { 64, 393, 1415, 0xb4efe9ae } };
+	for (const auto &want : recorded) {
+		if (want.bucket_bytes != FILTER_ADVERT_BUCKET_BYTES) continue;
+		AdvertLimiter lim;
+		lim.setHours(48);
+		uint32_t rng = 1;
+		auto next = [&] {
+			Key k;
+			for (uint8_t &b : k) b = (uint8_t)(nextRandom(rng) >> 16);
+			return advertOf(k);
+		};
+		/* more origins than the buckets can tell apart, over 2000 minutes */
+		const int n = FILTER_ADVERT_BUCKET_BYTES * 8;
+		for (int i = 0; i < n; i++) {
+			const mesh::Packet p = next();
+			lim.recordForward(&p, (uint64_t)i * MIN * 2000 / n);
+		}
+		int count = 0;
+		uint32_t digest = 0x811c9dc5;   /* FNV-1a over the answers for 4000 origins never relayed */
+		for (int i = 0; i < 4000; i++) {
+			const bool d = held(lim, next(), 2000 * MIN);
+			count += d;
+			digest = (digest ^ (uint32_t)d) * 0x01000193;
+		}
+		CHECK(lim.cacheCount(2000 * MIN) == want.count);
+		CHECK(count == want.held && digest == want.digest);
+		return;
+	}
+	fprintf(stderr, "note: nothing recorded for %d bytes a bucket\n", FILTER_ADVERT_BUCKET_BYTES);
+}
+
 /* ---------------------------------------------------------------- dead pairs through PacketFilter */
 
 static mesh::Packet deadPairReq(uint8_t dst, uint8_t src)

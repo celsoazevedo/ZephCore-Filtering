@@ -424,7 +424,8 @@ TEST(CliSpamAndRules, "FILT-CLI-148",
 }
 
 TEST(CliSpamInput, "FILT-CLI-149",
-     "The scorer gets every group text once, with an empty name when it has none, and no group data")
+     "The scorer gets every group text once, with its first hop and time and an empty name when it has none, and no "
+     "group data")
 {
 #if FILTER_SPAM
 	const uint32_t T0 = 500000;
@@ -465,6 +466,44 @@ TEST(CliSpamInput, "FILT-CLI-149",
 	const uint8_t score = direct.evaluate((uint32_t)(n.now_ms / 1000), 9, n.f.channel(0).hash, NULL, 0, NULL, 0);
 	CHECK(n.text(0, { 0, 0, 0, 0 }) == (direct.shouldDrop(score) ? DROP : ALLOW));
 	CHECK(scored() == direct.scored() && n.f.spam().flagged() == direct.flagged());
+
+	/* The first hop is a flood's first path byte, else 0: new names, one every 100 s, are too many when six of
+	 * them come over one hop. A path that has run out, and a direct packet's, are not looked at. */
+	uint32_t rng = 7;
+	int hub_drops = 0, passed = 0;
+	for (uint32_t i = 0; i < 400; i++) {
+		char name[16];
+		snprintf(name, sizeof(name), "Guest%03u", (unsigned)i);
+		const uint32_t at = T0 + 10000 + 100 * i;
+		const uint8_t hop = (uint8_t)(1 + (nextRandom(rng) >> 16) % 3);
+		const bool flood = (nextRandom(rng) >> 16) % 4 != 0;
+		mesh::Packet p = makeGroupText(publicChannel(), i, name, "Hi");
+		p.header = (uint8_t)((p.header & ~PH_ROUTE_MASK) | (flood ? ROUTE_TYPE_FLOOD : ROUTE_TYPE_DIRECT));
+		p.setPathHashSizeAndCount(1, (nextRandom(rng) >> 16) % 4 != 0 ? 1 : 0);
+		p.path[0] = hop;
+		const Bytes plain = groupTextPlaintext(i, name, "Hi");
+		const uint8_t s = direct.evaluate(at, flood && p.getPathHashCount() ? hop : 0, p.payload[0], name,
+						  strlen(name), "Hi", 2);
+		const uint8_t got = n.f.checkContent(&p, PAYLOAD_TYPE_GRP_TXT, publicChannel(), plain.data(), plain.size(),
+						     at * 1000ull, NULL, 0);
+		CHECK(got == (direct.shouldDrop(s) ? DROP : ALLOW));
+		(got == DROP ? hub_drops : passed)++;
+	}
+	CHECK(hub_drops > 20 && passed > 20);
+
+	/* The warm-up is over 6 h of uptime after `spam drop`, to the second. */
+	for (int late : { 0, 1 }) {
+		CliNode w;
+		w.now_ms = T0 * 1000ull;
+		w.expect("spam drop", "OK - spam drop");
+		CHECK(textAt(w, T0 + 6 * 3600 - 1 + late, "AliceNew", LINE) == ALLOW);
+		int dropped = 0;
+		for (const char *who : { "BobNew", "CaraNew", "DanNew" }) {
+			w.now_ms = (T0 + 6 * 3600 - 1 + late) * 1000ull + 999;
+			dropped += w.text(who, LINE) == DROP;
+		}
+		CHECK(late ? dropped > 0 : dropped == 0);
+	}
 #else
 	noteNoScorer();
 #endif

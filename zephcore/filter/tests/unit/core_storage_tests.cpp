@@ -545,6 +545,19 @@ TEST(StoreFutureFields, "FILT-CORE-146",
 		CHECK(f.spamThreshold() == threshold);
 	}
 
+	/* a rule field with nothing in it names no rule, whatever came before it */
+	CHECK(loadBytes(f, fileWith(two, { { FILTER_EXT_DEADPAIR, 1, 1 }, { FILTER_EXT_RULE, 0 }, srcField(0, 1) })) ==
+	      FilterLoadResult::Loaded);
+	CHECK(f.rule(0).enabled && f.rule(1).enabled && f.deadPairEnabled());
+
+	/* a last field whose value runs past the body, under a CRC that matches: nothing of the block counts */
+	for (const Field &cut : { Field{ 0x7F, 1 }, Field{ FILTER_EXT_RULE, 5 }, Field{ 0x7F, 4, 1, 2, 3 }, Field{ 0x7F } }) {
+		CHECK(loadBytes(f, fileWith(two, { { FILTER_EXT_DEADPAIR, 1, 1 }, srcField(0, 1), cut })) ==
+		      FilterLoadResult::Salvaged);
+		CHECK(!f.rule(0).enabled && f.rule(1).enabled && !f.deadPairEnabled());
+		CHECK(!filterRuleIsExtended(f.rule(0)));
+	}
+
 	/* another version of the whole block, or bytes after its CRC: nothing of it counts */
 	CHECK(loadBytes(f, fileWith(two, { { FILTER_EXT_DEADPAIR, 1, 1 }, srcField(0, 1) }, 2)) ==
 	      FilterLoadResult::Salvaged);
@@ -589,6 +602,9 @@ TEST(StoreConditionUnknown, "FILT-CORE-147",
 	refused({ { R, 6, 0, 1, SRC, 1, 0xA7, RSSI }, good1 });
 	refused({ { R, 8, 0, 1, RSSI, 4, 0, 0, 0, 0 }, good1 });
 	refused({ { R, 10, 0, 1, RSSI, 6, 0, 0, 0, 0, 3, 0 }, good1 });
+	/* no src= bytes next to an rssi= that is fine: both or neither */
+	refused({ { R, 11, 0, 1, SRC, 0, RSSI, 5, 0, 0, 0, 0, 3 }, good1 });
+	refused({ { R, 11, 0, 1, RSSI, 5, 0, 0, 0, 0, 3, SRC, 0 }, good1 });
 	/* an interval that is no condition, or has a flag we do not know */
 	refused({ { R, 9, 0, 1, RSSI, 5, 0, 0, 0, 0, 0 }, good1 });
 	refused({ { R, 9, 0, 1, RSSI, 5, 0, 0, 0, 0, 0x21 }, good1 });
@@ -609,6 +625,18 @@ TEST(StoreConditionUnknown, "FILT-CORE-147",
 	PacketFilter f;
 	CHECK(loadBytes(f, file) == FilterLoadResult::Salvaged);
 	CHECK(!f.rule(0).enabled && f.rule(1).enabled);
+
+	/* a rule named twice says nothing about another one that is disabled */
+	CHECK(loadBytes(f, fileWith(two, { good0, good0, srcField(1, 0, 0xB8) })) == FilterLoadResult::Salvaged);
+	CHECK(!f.rule(0).enabled && !f.rule(1).enabled && sameExtension(f.rule(1), two[1]));
+
+	/* the decoder reads nothing past the field: a condition whose bytes are there, but outside it */
+	const uint8_t value[] = { 1, SRC, 1, 0xA7, RSSI, 5, 0, 0, 0, 0, 3 };
+	for (size_t len = 0; len <= sizeof(value); len++) {
+		FilterRule r = plainRule(FILTER_ACT_DROP);
+		bool on = false;
+		CHECK(filterDecodeRuleExt(value, len, &r, &on) == (len == 4 || len == sizeof(value)));
+	}
 
 	/* a rule past the list is nobody's */
 	CHECK(loadBytes(f, fileWith(two, { good0, good1, srcField(2, 1), srcField(31, 1), srcField(32, 1),
@@ -643,6 +671,12 @@ TEST(StoreBiggerBuild, "FILT-CORE-148",
 		CHECK(f.rule(i).enabled && f.rule(i).src_count == 1 && f.rule(i).src[0] == 0x40 + i);
 	}
 	CHECK(f.deadPairEnabled() && f.spamMode() == SpamScorer::MODE_DROP && f.spamThreshold() == 60);
+
+	/* a field for the rule after the last one a full table holds */
+	const std::vector<FilterRule> full(FILTER_MAX_RULES, plainRule(FILTER_ACT_DROP));
+	CHECK(loadBytes(f, fileWith(full, { srcField(FILTER_MAX_RULES, 1) })) == FilterLoadResult::Loaded);
+	CHECK(f.numRules() == FILTER_MAX_RULES && f.numChannels() == 1);
+	for (int i = 0; i < f.numRules(); i++) CHECK(f.rule(i).enabled && !filterRuleIsExtended(f.rule(i)));
 
 	/* a channel record in the middle that does not load ends the channels, and the block still counts */
 	file[7 + 32 * 190 + 50 + 48] = 5;   /* secret_len of channel 1 */
