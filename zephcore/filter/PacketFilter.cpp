@@ -576,6 +576,13 @@ void PacketFilter::setSpamThreshold(uint8_t threshold)
 	_spam.setThreshold(threshold);
 	markEdited();
 }
+
+void PacketFilter::restartSpamScorer(uint32_t now_s)
+{
+	const uint8_t mode = _spam.mode();
+	_spam.setMode(SpamScorer::MODE_OFF, now_s);
+	_spam.setMode(mode, now_s);
+}
 #else
 uint8_t PacketFilter::spamMode() const
 {
@@ -598,6 +605,8 @@ void PacketFilter::setSpamThreshold(uint8_t threshold)
 	_spam_threshold = threshold;
 	markEdited();
 }
+
+void PacketFilter::restartSpamScorer(uint32_t) {}
 #endif
 
 /* ---------------------------------------------------------------- limiter and counters */

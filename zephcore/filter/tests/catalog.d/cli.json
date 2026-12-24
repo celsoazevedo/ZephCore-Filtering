@@ -446,6 +446,11 @@
       "id": "FILT-CLI-149",
       "name": "The scorer gets every group text once, with its first hop and time and an empty name when it has none, and no group data",
       "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-150",
+      "name": "filter on starts the scorer afresh, as spam off and its mode do; filter on while on does not touch it",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
     }
   ]
 }

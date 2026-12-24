@@ -190,6 +190,10 @@ public:
 	void setSpamMode(uint8_t mode, uint32_t now_s);
 	void setSpamThreshold(uint8_t threshold);
 
+	/* Call when the filter has been switched on: a scorer that is on starts afresh, as after mode off and then
+	 * its mode again. Its warm-up would otherwise have run on while nothing was learned. Not an edit. */
+	void restartSpamScorer(uint32_t now_s);
+
 #if FILTER_SPAM
 	const SpamScorer &spam() const { return _spam; }
 
