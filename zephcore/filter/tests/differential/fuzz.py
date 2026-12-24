@@ -476,10 +476,23 @@ def capacity_executables(args, caps, cache, need_oracle=True):
     return cache[caps]
 
 
+def excused_lines(entries):
+    """The `!` lines of a session file, counted by the name of the difference."""
+    return collections.Counter(e.expect[0] for e in entries if e.kind == "cmd" and e.expect is not None)
+
+
+def tag_order(tag):
+    name, _, number = tag.partition("#")
+    return name, int(number) if number.isdigit() else 0
+
+
 def cmd_record(args):
     """Re-record each file's `<` lines from the oracle built at the file's capacity. The native driver runs
-    too, and each `!` line becomes what the comparator excuses there; any other difference is reported."""
+    too, and each `!` line becomes what the comparator excuses there; any other difference is reported.
+    Every changed `!` line is printed, and the number of excused differences by name, before and after."""
     bad = 0
+    before, after = collections.Counter(), collections.Counter()
+    changed = 0
     cache = {}
     for path in session_files(args):
         entries = sessions.load(path)
@@ -493,8 +506,11 @@ def cmd_record(args):
         o = execute(sessions.items(entries), oracle, native, aux=False, capacity=caps)
         cmds = [e for e in entries if e.kind == "cmd"]
         resp = [(r, u) for k, t, r, u in o.records if k != "dir"]
+        before.update(excused_lines(entries))
         notes = []
+        refs = 0
         for j, (e, (r, u)) in enumerate(zip(cmds, resp)):
+            refs += e.ref is not None and e.ref != r
             e.ref = r if r is not None else "(no response)"
             was, e.expect = e.expect, None
             if not sessions.matches(e.text, r or "", u or ""):
@@ -505,15 +521,24 @@ def cmd_record(args):
                     notes.append("command %d: UNEXPLAINED difference: oracle %r, ours %r" % (j, r, u))
                     bad += 1
             if e.expect != was:
-                notes.append("command %d: ! line was %s, is %s" % (j, was, e.expect))
+                changed += 1
+                notes.append("CHANGED ! line of command %d `%s`\n    was %s\n    is  %s" % (
+                    j, e.text[:120], *("! %s %s" % x if x else "none" for x in (was, e.expect))))
         if o.mismatch is not None:
             notes.append(o.mismatch.why if o.mismatch.signature == "crash" else
                          "UNEXPLAINED: the comparator stopped at command %d: %s" % (o.mismatch.index, o.mismatch.why))
             bad += 1
+        after.update(excused_lines(entries))
         sessions.save(path, entries)
-        print("%s: %d commands recorded at capacity %s" % (name, len(cmds), ",".join(map(str, caps))))
+        print("%s: %d commands recorded at capacity %s, %d < lines changed" % (
+            name, len(cmds), ",".join(map(str, caps)), refs))
         for n in notes:
             print("  " + n)
+    print("excused differences: " + (", ".join(
+        "%s %d" % (tag, after[tag]) + (" (was %d)" % before[tag] if before[tag] != after[tag] else "")
+        for tag in sorted(before | after, key=tag_order)) or "none"))
+    print("%d ! lines changed%s; %d unexplained differences" % (
+        changed, ": read each one above" if changed else "", bad))
     return 1 if bad else 0
 
 
@@ -553,9 +578,12 @@ def cmd_replay(args):
     """Replay each file against the native driver built at the file's capacity."""
     env = SAN_ENV if args.sanitize else None
     bad = 0
+    excused = collections.Counter()
     cache = {}
     for path in session_files(args):
-        caps = sessions.declared_capacity(sessions.load(path), str(path))
+        entries = sessions.load(path)
+        excused.update(excused_lines(entries))
+        caps = sessions.declared_capacity(entries, str(path))
         exes = capacity_executables(args, caps, cache, need_oracle=args.with_oracle)
         if exes is None:
             print("skip %s (recorded at capacity %s, the given drivers hold another)" % (path, caps))
@@ -565,6 +593,8 @@ def cmd_replay(args):
         for p in problems:
             print("     " + p)
         bad += bool(problems)
+    print("excused differences: " + (", ".join("%s %d" % kv for kv in sorted(
+        excused.items(), key=lambda kv: tag_order(kv[0]))) or "none"))
     return 1 if bad else 0
 
 
