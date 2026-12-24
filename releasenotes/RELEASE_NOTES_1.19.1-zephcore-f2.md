@@ -19,7 +19,7 @@ This is [ZephCore 1.19.1](https://github.com/liquidraver/ZephCore/releases/tag/1
 - `filter insert` adds a rule at a position, and `filter replace` puts a new rule in place of one: conditions you leave out are gone.
 - The advert limit has no fixed number of nodes any more, except on boards with 64 KB of RAM or less, which limit about 220 per window. The window is a little longer than you set, and it can hold back a node it has never relayed, which is rare unless the repeater hears 1,000 nodes or more.
 - Group messages are decrypted only when a rule or the spam scorer can use them.
-- Settings carry over from every earlier release of this fork, unless the node ran ZephCore 1.19.1 after a 1.18.2 release. <CHECK: the final upgrade runs, `1.18.2-zephcore-f1` and `-f2` included.>
+- Settings carry over from every earlier release of this fork, unless the node ran ZephCore 1.19.1 after a 1.18.2 release.
 - Going back to `1.19.1-zephcore-f1` keeps your rules, but those with `src=` or `rssi=` are switched off there and lose that condition: do not switch them on.
 - Going back to `1.19.0-zephcore-f1` or older does not keep your filter settings. If the node once ran a 1.18.2 release, its old rules can come back, switched on: send `filter` and `filter list`.
 

@@ -1040,10 +1040,10 @@ The format is in [DESIGN.md](../DESIGN.md) and `FilterCodec.h`.
 ## Upgrading and going back
 
 **Upgrading keeps everything**, from every earlier release of this fork: rules and their order, which ones are switched
-off, channels and keys, the advert window, and the on/off switch. There is nothing to do. <CHECK: the final upgrade runs
-from 1.18.2-f1, 1.18.2-f2, 1.18.3-f1, 1.19.0-f1, and 1.19.1-f1, power cuts included.> The exception is a node that went
-from a 1.18.2 release to ZephCore 1.19.1 and then here: ZephCore replaced the old file, so the filter starts fresh. If
-the flash fails while the settings are being moved, nothing is deleted, and the next boot tries again.
+off, channels and keys, the advert window, and the on/off switch. There is nothing to do. The exception is a node that
+went from a 1.18.2 release to ZephCore 1.19.1 and then here: ZephCore replaced the old file, so the filter starts fresh.
+If the flash fails while the settings are being moved, nothing is deleted, and it tries again after 3 seconds, and at
+the next boot.
 
 **Coming from ZephCore 1.19.1 or `1.19.1-zephcore-f1`**, two things change:
 
