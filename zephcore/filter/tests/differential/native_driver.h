@@ -283,10 +283,12 @@ public:
 	unsigned long getMillis() override { return (uint32_t)now; }
 };
 
-/* The airtime estimate is the rx command's air= field. */
+/* The airtime estimate and the RSSI are the rx command's air= and rssi= fields. */
 class HostRadio : public mesh::Radio {
 public:
 	uint32_t air = 0;
+	float rssi = 0;
+	float getLastRSSI() const override { return rssi; }
 	int recvRaw(uint8_t *, int) override { return 0; }
 	uint32_t getEstAirtimeFor(int) override { return air; }
 	float packetScore(float, int) override { return 0; }
@@ -352,6 +354,9 @@ static const char LEGACY_PATH[] = "/lfs/repeater/filter";
 /* Largest clock value: k_uptime_get() is int64_t and the save deadline adds 3000 ms to it. */
 static const uint64_t CLOCK_MAX = (uint64_t)INT64_MAX - (1ull << 32);
 
+/* rx rssi=, in quarter-dBm: beyond the int16 dBm range on both sides, so the clamp can be reached. */
+static const int32_t RSSI_LIMIT = 400000;
+
 /* What the driver saw across the session, for the fuzzer's coverage summary (native_main.cpp prints it to
  * stderr). Not part of the protocol. */
 struct Tally {
@@ -377,7 +382,10 @@ public:
 		}
 		const size_t sp = line.find(' ');
 		const std::string verb = line.substr(0, sp);
-		if (verb == "cli") return cmdCli(sp == std::string::npos ? "" : line.substr(sp + 1));
+		if (verb == "cli" || verb == "jcli") {
+			return cmdCli(verb == "cli" ? FILTER_CLI_WORD : FILTER_CLI_OLD_WORD,
+				      sp == std::string::npos ? "" : line.substr(sp + 1));
+		}
 
 		std::vector<std::string> a;
 		size_t start = 0;
@@ -422,6 +430,7 @@ public:
 			return "ok";
 		}
 		if (verb == "dump" && a.size() == 1) return cmdDump();
+		if (verb == "more" && a.size() == 1) return cmdMore();
 		return err("unknown command");
 	}
 
@@ -510,21 +519,18 @@ private:
 		return "ok t=" + std::to_string(_clock.now);
 	}
 
-	std::string cmdCli(const std::string &rest)
+	/* word: the command word the operator types. Both do the same. */
+	std::string cmdCli(const char *word, const std::string &rest)
 	{
 		std::string text;
 		if (!unesc(rest, text)) return err("bad escape");
 		if (text.find('\0') != std::string::npos) return err("NUL in command");
-		/* the serial console's line: this port's command word, a space, then what the operator typed */
-		const std::string command = FILTER_CLI_WORD " " + text;
+		/* the serial console's line */
+		const std::string command = std::string(word) + " " + text;
 		char reply[filter_test::CLI_REPLY_SIZE];
 		memset(reply, 0, sizeof(reply));
-		_mesh->handlePacketFilterCommand(command.c_str(), reply);
-		std::string out(reply, strnlen(reply, sizeof(reply)));
-		/* a usage reply naming the command word names the reference's, `filter` */
-		static const std::string ours = "Err - usage: " FILTER_CLI_WORD " ";
-		if (out.compare(0, ours.size(), ours) == 0) out = "Err - usage: filter " + out.substr(ours.size());
-		return "ok " + esc((const uint8_t *)out.data(), out.size(), false);
+		if (!_mesh->handlePacketFilterCommand(command.c_str(), reply)) return err("not a filter command");
+		return "ok " + escStr(reply, sizeof(reply), false);
 	}
 
 	std::string cmdRegion(const Args &a)
@@ -553,29 +559,32 @@ private:
 
 	std::string cmdRx(const Args &a)
 	{
-		static const char *const keys[5] = { "hex", "snr", "region", "air", "stock" };
-		std::string val[5];
-		bool seen[5] = { false, false, false, false, false };
+		static const char *const keys[6] = { "hex", "snr", "region", "air", "stock", "rssi" };
+		std::string val[6];
+		bool seen[6] = { false, false, false, false, false, false };
 		for (size_t i = 1; i < a.size(); i++) {
 			const size_t eq = a[i].find('=');
 			int k = -1;
-			for (int j = 0; j < 5 && eq != std::string::npos; j++) {
+			for (int j = 0; j < 6 && eq != std::string::npos; j++) {
 				if (a[i].compare(0, eq, keys[j]) == 0 && eq == strlen(keys[j])) k = j;
 			}
 			if (k < 0 || seen[k]) return err("bad field '" + a[i].substr(0, eq) + "'");
 			seen[k] = true;
 			val[k] = a[i].substr(eq + 1);
 		}
-		for (int j = 0; j < 5; j++) {
+		for (int j = 0; j < 5; j++) {   /* rssi is optional */
 			if (!seen[j]) return err(std::string("missing ") + keys[j]);
 		}
 		std::vector<uint8_t> raw;
-		int32_t snr_q;
+		int32_t snr_q, rssi_q = 0;
 		uint64_t air_ms, stock_v;
 		if (!fromHex(val[0], raw) || raw.empty() || raw.size() > MAX_TRANS_UNIT) {
 			return err("hex must be 1..255 bytes");
 		}
 		if (!parseInt(val[1], -128, 127, &snr_q)) return err("snr must be -128..127");
+		if (seen[5] && !parseInt(val[5], -RSSI_LIMIT, RSSI_LIMIT, &rssi_q)) {
+			return err("rssi must be -400000..400000");
+		}
 		if (!parseU64(val[3], UINT32_MAX, &air_ms)) return err("air must be 0..4294967295");
 		if (!parseU64(val[4], 1, &stock_v)) return err("stock must be 0|1");
 		const FilterMeshRegion *region = NULL;
@@ -598,6 +607,7 @@ private:
 
 		/* RepeaterMesh::onRecvPacket() derives the region; here it is given */
 		_radio.air = (uint32_t)air_ms;
+		_radio.rssi = rssi_q / 4.0f;
 		_mesh->recv_pkt_region = region;
 		_mesh->stock_checks_pass = stock_v != 0;
 		const PacketFilter &f = _mesh->_packet_filter;
@@ -738,15 +748,45 @@ private:
 		return b;
 	}
 
+	/* The state of what a version 7 file does not hold: dead pairs, the spam scorer, src= and rssi=. A build
+	 * without the scorer has scored nothing. */
+	std::string cmdMore()
+	{
+		PacketFilter &f = _mesh->_packet_filter;
+		const DeadPairs &d = f.deadPairs(_clock.now);
+		char b[256];
+		snprintf(b, sizeof(b),
+			 "ok dp=%d pairs=%d dead=%d refreq=%" PRIu32 " refanon=%" PRIu32 " probes=%" PRIu32
+			 " timedout=%" PRIu32 " spam=%u:%u",
+			 d.isEnabled() ? 1 : 0, d.numUsed(), d.numDead(), d.refusedReq(), d.refusedAnon(), d.probes(),
+			 d.timedOut(), f.spamMode(), f.spamThreshold());
+		std::string out = b;
+#if FILTER_SPAM
+		const SpamScorer &s = f.spam();
+		snprintf(b, sizeof(b), " scored=%" PRIu32 " flagged=%" PRIu32 " dropped=%" PRIu32 " warm=%" PRIu32,
+			 s.scored(), s.flagged(), s.dropped(), s.warmRemainingSeconds((uint32_t)(_clock.now / 1000)));
+		out += b;
+#else
+		out += " scored=0 flagged=0 dropped=0 warm=21600";
+#endif
+		for (int i = 0; i < f.numRules(); i++) {
+			const FilterRule &r = f.rule(i);
+			if (r.src_count == 0 && r.rssi.flags == 0) continue;
+			out += " rule=" + std::to_string(i) + " src=" + toHex(r.src, r.src_count) +
+			       " rssi=" + ivText(r.rssi, true);
+		}
+		return out;
+	}
+
 	std::string cmdDump()
 	{
-		const PacketFilter &f = _mesh->_packet_filter;
+		PacketFilter &f = _mesh->_packet_filter;
 		auto &slots = f.*get(RulesOf());
 		char b[256];
 		snprintf(b, sizeof(b),
 			 "ok enabled=%d rl=%u lim=%" PRIu32 " cache=%d abort=%" PRIu32 " saved=%" PRIu64
 			 " eval=%" PRIu64 " rules=%d chans=%d",
-			 f.isEnabled() ? 1 : 0, f.advertRatelimit(), f.limiterDrops(), f.advertCacheCount(),
+			 f.isEnabled() ? 1 : 0, f.advertRatelimit(), f.limiterDrops(), f.advertCacheCount(_clock.now),
 			 f.budgetAborts(), f.airSavedMs(), f.airEvaluatedMs(), f.numRules(), f.numChannels());
 		std::string out = b;
 		for (int i = 0; i < f.numRules(); i++) {

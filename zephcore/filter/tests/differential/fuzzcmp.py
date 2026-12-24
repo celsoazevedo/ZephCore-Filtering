@@ -5,13 +5,11 @@ documented difference handled by a named rule. A difference no rule names is a M
 Rules (each names its source):
 
   section 8     err lines compare the token only; version compares cfgver; fs is implementation-specific.
-  PARITY#6      The reference cannot save while its rule list holds an interval its loader refuses
-                (both ends exclusive, lo > hi as unsigned 16-bit). While it does: its save attempts
-                fail and are retried (save=1 with ours 0), ours saves; config files may differ and the
-                reference's file must not change. After a reboot with differing files the two states
-                differ and nothing is compared until a resync (wipe, or cfg put/rm then reboot with
-                no save in between). Probe `parity6load`: a file holding such a rule loads whole here,
-                and only the rules before it in the reference.
+  PARITY#6      Both save a rule whose interval can never match (both ends exclusive, lo > hi). The
+                reference's next boot loses that rule and every rule after it, ours loads them all.
+                The first dump after a reboot from such a file must show exactly that; from then on the
+                two states differ and nothing is compared until a resync (wipe, or cfg put/rm then
+                reboot with no save in between). Probe `parity6load`: the same for a version 7 file.
   PARITY#4      The reference's lazy save compares 32-bit millis(): a save pending across >= 2^32 ms
                 is due here and not there. The generator keeps every pending save away from that
                 (a flush precedes any long jump); probe `parity4` checks the exact difference: the
@@ -54,6 +52,16 @@ Rules (each names its source):
                 next boot diverges until a resync. Probe `parity13`: at a fresh boot
                 ours reports `off;`, relays a Public message without decrypting it and bills
                 nothing; the reference reports `on;`, decrypts it and bills its airtime.
+  PARITY#15     Refused commands: the reference answers with one of a few short errors, ours with a text
+                that must belong to the same kind (../oracle/errkinds.py).
+  PARITY#16     Stored bytes: ours keeps dead pairs, the spam settings, src= and rssi= in a block after the
+                version 7 records, the reference in its own store. Our file must be the reference's version
+                7 bytes, each rule with src= or rssi= disabled in its record, and the block must hold
+                exactly the rest (cfgcodec.as_reference). Probe `parity16`: a file with a block, sound or
+                not, loads here as its version 7 part, which is all the reference reads of it, plus what a
+                sound block says (cfgcodec.ext_loaded); no rule may load enabled without its conditions.
+  PARITY#18     A build without the spam scorer refuses every `filter spam` command. When the reference
+                accepted it the states differ until a resync.
 """
 
 import collections
@@ -62,18 +70,21 @@ import hmac
 import re
 
 import cfgcodec
+import errkinds
+from oracle_client import unesc
 
 PUBLIC_RECORD = cfgcodec.chan_record(b"Public", bytes.fromhex("8b3387e9c5cdea6ac9e5edbaa115cd72"), hsh=0x11)
 EMPTY_DUMP = "ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0"   # the reference's
 OURS_EMPTY_DUMP = "ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0"   # PARITY#13
 NO_HOOK = "ok relay=0 hook=- check=- content=- cand=- dec=-"
-FRESH_STATUS_RE = re.compile(r"^ok on; rules 0/\d+; chans 1/\d+; ratelimit advert 0h; cache 0/\d+; limiter 0; "
+FRESH_STATUS_RE = re.compile(r"^ok on; rules 0/\d+; chans 1/\d+; ratelimit advert 0h; cache 0; limiter 0; "
                              r"aborted 0$")
 # A Public message at a fresh boot (probe parity13): decrypted and billed there, neither here.
 P13_RX_REF = "ok relay=1 hook=1 check=allow content=allow cand=1 dec=1"
 P13_RX_OURS = "ok relay=1 hook=1 check=allow content=- cand=0 dec=0"
-# cli commands that never edit the filter: a bare status, list, chan list, stats, ratelimit.
-READ_ONLY_CLI = ("", "list", "chan list", "stats", "ratelimit")
+# cli commands that never edit the filter.
+READ_ONLY_CLI = ("", "list", "chan list", "stats", "ratelimit", "deadpair", "deadpair status", "spam")
+NO_SCORER = "ok Err - no spam scorer in this build"
 
 
 class Mismatch(Exception):
@@ -97,14 +108,36 @@ def parse_dump(line):
     return glob, rules, chans
 
 
+def cli_text(cmd):
+    """What follows the command word of a `cli` or `jcli` line, still escaped."""
+    return cmd.partition(" ")[2]
+
+
+def decoded(resp):
+    """The text of an `ok <escaped reply>` response."""
+    return unesc(resp[3:]).decode("latin-1")
+
+
 def rule_inverted(rule):
-    """The reference's validRule() interval test (PacketFilter.cpp:660-667)."""
-    for key in ("hops", "len", "snr"):
+    """The reference's validRule() interval test: both ends exclusive, lo > hi."""
+    for key in ("hops", "len", "snr", "rssi"):
         lo, hi, fl = rule.get(key, "0:0:00").split(":")
-        lo, hi, fl = int(lo) & 0xFFFF, int(hi) & 0xFFFF, int(fl, 16)
-        if not (fl & 0x05) and not (fl & 0x0A) and lo > hi:
+        signed = [(int(v) & 0xFFFF ^ 0x8000) - 0x8000 for v in (lo, hi)]
+        if not int(fl, 16) & 0x0F and signed[0] > signed[1]:
             return True
     return False
+
+
+def parse_more(line):
+    """(globals, {rule index: its src and rssi}) from a more response."""
+    glob, rules, cur = {}, {}, None
+    for tok in line[3:].split(" ") if line.startswith("ok ") else []:
+        k, _, v = tok.partition("=")
+        if k == "rule":
+            cur = rules[int(v)] = {}
+        else:
+            (glob if cur is None else cur)[k] = v
+    return glob, rules
 
 
 def dump_diff(ref, ours):
@@ -141,8 +174,9 @@ def file_boot(f, side):
 
 class Parity13:
     """PARITY#13 bookkeeping: each side's config file, its on/off state and, from a boot until both
-    sides save alike, its pending save deadline. A side's file is ("none",), ("exact", bytes) or
-    ("save", k, enabled): the k-th save, whose content both sides share apart from the enabled byte.
+    sides save alike, its pending save deadline. A side's file is ("none",), ("exact", version 7 bytes, the
+    rest as `cfg get` answers it) or ("save", k, enabled): the k-th save, whose content both sides share
+    apart from the enabled byte.
     Deadlines are those that hold when no edit happened since the boot; a cli command that may have
     been an edit makes them uncertain (maybe_edit), a lone save proves there was none."""
 
@@ -239,12 +273,8 @@ class Parity13:
         due = [s for s in self.SIDES if self.dl[s] is not None and self.dl[s] <= t]
         return ("PARITY#13 model: %s should have saved by t=%d" % (" and ".join(due), t)) if due else None
 
-    def saved(self, t, ref_saved, ours_saved, tag, ref_can_save=True):
+    def saved(self, t, ref_saved, ours_saved, tag):
         """Update after a loop or flush; tag is the rule that excused a difference in it, if any."""
-        if not ref_can_save:
-            ref_saved = False   # a save the reference cannot complete (PARITY#6)
-            if self.active():
-                self.unmodelled = True
         if ref_saved and ours_saved:
             self.k += 1
             untouched = not self.maybe_edit and self.base["ours"] == self.base["ref"] in ("fresh", "empty")
@@ -270,7 +300,7 @@ class Parity13:
             b = self.base[s]
             if b in ("fresh", "empty"):
                 chans = [PUBLIC_RECORD] if b == "fresh" else []
-                self.file[s] = ("exact", cfgcodec.build([], chans, enabled=int(self.en[s])))
+                self.file[s] = ("exact", cfgcodec.build([], chans, enabled=int(self.en[s])), "")
             elif b[0] == "save":
                 self.file[s] = ("save", b[1], self.en[s])
             else:
@@ -286,7 +316,7 @@ class Parity13:
     # ---- files
 
     def put(self, data):
-        self.file = {"ours": ("exact", data), "ref": ("exact", data)}
+        self.file = {"ours": ("exact", data, ""), "ref": ("exact", data, "")}
         self.lone13 = False
 
     def rm(self):
@@ -305,8 +335,9 @@ class Parity13:
         elif resp == "ok none":
             self.file = {"ours": ("none",), "ref": ("none",)}
         else:
-            data = bytes.fromhex(resp[7:])
-            self.file = {"ours": ("exact", data), "ref": ("exact", data)}
+            v7, _, rest = resp[7:].partition(" ")
+            f = ("exact", bytes.fromhex(v7), " " + rest if rest else "")
+            self.file = {"ours": f, "ref": f}
         self.lone13 = False
 
     def content(self, s):
@@ -320,9 +351,9 @@ class Parity13:
         b = bytearray(f[1])
         b[1] = 0
         for name, chans in (("empty", []), ("fresh", [PUBLIC_RECORD])):
-            if bytes(b) == cfgcodec.build([], chans, enabled=0):
+            if not f[2] and bytes(b) == cfgcodec.build([], chans, enabled=0):
                 return name
-        return ("exact", bytes(b))
+        return ("exact", bytes(b), f[2])
 
     def boots_differ(self):
         """A lone save excused here left files that load different filters: the next boot diverges."""
@@ -333,7 +364,7 @@ class Parity13:
         fo, fr = self.file["ours"], self.file["ref"]
 
         def exact(f):
-            return "ok none" if f[0] == "none" else ("ok hex=" + f[1].hex() if f[0] == "exact" else None)
+            return "ok none" if f[0] == "none" else ("ok hex=" + f[1].hex() + f[2] if f[0] == "exact" else None)
 
         if exact(fo) is not None and exact(fr) is not None:
             return ours == exact(fo) and ref == exact(fr)
@@ -347,7 +378,7 @@ def shown_enabled(verb, line):
     """The on/off state a dump or a status reply shows, else None."""
     if verb == "dump" and line.startswith("ok enabled="):
         return line[11:12] == "1"
-    if verb == "cli" and (line.startswith("ok on;") or line.startswith("ok off;")):
+    if verb == "cli" and re.match(r"ok (on|off); rules ", line):
         return line.startswith("ok on;")
     return None
 
@@ -476,18 +507,23 @@ def trace_too_many_visits(route, ptype, pl, payload, node_key):
 
 
 class Comparator:
-    def __init__(self):
+    def __init__(self, scorer=True):
+        """scorer: the native driver has the spam scorer (capacity.py's fifth number)."""
+        self.scorer = scorer
         self.excused = collections.Counter()   # rule tag -> differences excused
         self.skipped = 0                       # commands not compared while the states differ
         self.skipped_by = collections.Counter()  # the same, by the rule whose difference made them differ
         self.t = 0
+        self.put_data = b""                    # the latest config file put
         self.last_edit_t = 0                   # latest cli command or boot: a possible edit
         self.saved_since_edit = False          # a loop at >= last_edit_t + 3000 happened since
-        self.ref_inverted = False
+        self.dump_inverted = False             # the rule list holds a rule the reference cannot load again,
+        self.more_inverted = False             # ... by its hops, len or snr, or by its rssi
+        self.file_inverted = (False, False)    # both, of the saved file
+        self.lost_check = False                # the next dump shows what each side loaded from such a file
         self.files_differ = False
         self.ref_owes = False                  # the reference has a save pending that ours already did
         self.put_since = False                 # cfg put/rm since that save became owed
-        self.ref_frozen_cfg = None             # the reference's file while files_differ
         self.diverged = False
         self.diverged_tag = "PARITY#6"         # the rule whose difference made the states differ
         self.div_files_equal = False
@@ -533,19 +569,24 @@ class Comparator:
         self.files_differ = False
         self.ref_owes = False
         self.put_since = False
-        self.ref_frozen_cfg = None
+        self.file_inverted = (False, False)
+        self.lost_check = False
 
     # ---------------------------------------------------------------- one command
 
     def feed(self, i, cmd, ref, ours, aux=False):
-        """One command and both responses; aux marks a dump the executor inserted."""
+        """One command and both responses; aux marks a dump or more the executor inserted."""
         verb = cmd.split(" ", 1)[0]
+        if verb == "jcli":   # the same command by its old name (PARITY #14)
+            verb = "cli"
         if ref is None or ours is None:
             self.fail(i, cmd, ref, ours, "a driver produced no response (exited?)", "dead")
         self.track_time(verb, ours if ours.startswith("ok") else ref)
         if verb == "self" and ref == "ok" and ours == "ok":
             key = bytes.fromhex(cmd.split(" ", 1)[1])
             self.node_key = key + bytes(32 - len(key))
+        if cmd.startswith("cfg put"):
+            self.put_data = bytes.fromhex(cmd[8:]) if ref == "ok" and ours == "ok" else b""
         ending = False
         if self.probe is not None:
             self.probe_step[verb] += 1
@@ -553,7 +594,12 @@ class Comparator:
                 self.probe_left -= 1
                 ending = self.probe_left <= 0
 
-        if self.diverged:
+        if cmd == "cfg get" and ours.startswith("ok hex="):
+            ours = self.as_reference(i, cmd, ref, ours)
+        if self.lost_check and verb == "dump":
+            self.check_lost(i, cmd, ref, ours)
+            self.after(i, cmd, verb, ref, ours)
+        elif self.diverged:
             self.feed_diverged(i, cmd, verb, ref, ours)
         elif self.probe is not None and self.feed_probe(i, cmd, verb, ref, ours):
             self.after(i, cmd, verb, ref, ours)
@@ -579,16 +625,11 @@ class Comparator:
             return
         if cmd == "cfg get":
             if ref != ours:
-                if not self.files_differ:
-                    if not self.p13.explain_cfg(ref, ours):
-                        self.fail(i, cmd, ref, ours, "config files differ", "cfg")
-                    self.excuse(i, "PARITY#13")
-                    return
-                self.excuse(i, "PARITY#6" if not self.ref_owes else "PARITY#4")
-            if self.files_differ:
-                if self.ref_frozen_cfg is not None and ref != self.ref_frozen_cfg and not self.ref_owes:
-                    self.fail(i, cmd, ref, ours, "the reference's file changed while it cannot save", "cfg:ref")
-                self.ref_frozen_cfg = ref
+                if not self.files_differ and not self.p13.explain_cfg(ref, ours):
+                    self.fail(i, cmd, ref, ours, "config files differ", "cfg")
+                self.excuse(i, "PARITY#4" if self.files_differ else "PARITY#13")
+            return
+        if verb == "cli" and self.excused_reply(i, cmd, ref, ours):
             return
         why = self.p13.check_shown(shown_enabled(verb, ref), shown_enabled(verb, ours))
         if why:
@@ -600,6 +641,9 @@ class Comparator:
         if verb == "dump" and ref != ours:
             key, x, y = dump_diff(ref, ours)
             self.fail(i, cmd, ref, ours, "dump differs at %s: %r vs %r" % (key, x, y), "dump:" + key.split(".")[-1])
+        if verb == "more" and ref != ours:
+            key, x, y = dump_diff(ref, ours)
+            self.fail(i, cmd, ref, ours, "more differs at %s: %r vs %r" % (key, x, y), "more:" + key.split(".")[-1])
         if verb == "rx" and ref != ours:
             a, b = rx_fields(ref), rx_fields(ours)
             diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
@@ -607,8 +651,55 @@ class Comparator:
         if ref != ours:
             sub = ""
             if verb == "cli":
-                sub = ":" + (cmd[4:].strip().split(" ") or [""])[0][:12]
+                sub = ":" + (cli_text(cmd).strip().split(" ") or [""])[0][:12]
             self.fail(i, cmd, ref, ours, "responses differ", verb + sub)
+
+    def as_reference(self, i, cmd, ref, ours):
+        """Our file as the reference's `cfg get` would answer it (PARITY#16)."""
+        try:
+            want = "ok hex=" + cfgcodec.as_reference(bytes.fromhex(ours[7:]))
+        except (ValueError, IndexError) as e:
+            data = bytes.fromhex(ours[7:])
+            put = self.p13.file["ours"]
+            if put[0] == "exact" and put[1] == data:
+                return ours   # a damaged file as it was put
+            self.fail(i, cmd, ref, ours, "our file: %s" % e, "cfg:ours")
+        if want != ours:
+            self.excuse(i, "PARITY#16")
+        return want
+
+    def excused_reply(self, i, cmd, ref, ours):
+        """PARITY#15 and #18: a refused command whose reply differs."""
+        if ref == ours or not ours.startswith("ok Err - "):
+            return False
+        text = decoded("ok " + cli_text(cmd))
+        if not self.scorer and ours == NO_SCORER and errkinds.tokens(text)[:1] == ["spam"]:
+            self.excuse(i, "PARITY#18")
+            if ref.startswith("ok OK"):
+                self.diverge("PARITY#18")
+            return True
+        if not ref.startswith("ok Err - "):
+            return False
+        if not errkinds.same_kind(text, decoded(ref), decoded(ours)):
+            self.fail(i, cmd, ref, ours, "our error does not belong to the reference's kind", "errkind")
+        self.excuse(i, "PARITY#15")
+        return True
+
+    def diverge(self, tag):
+        self.diverged = True
+        self.diverged_tag = tag
+        self.div_files_equal = False
+
+    def check_lost(self, i, cmd, ref, ours):
+        """The first dump after a reboot from a file with a rule the reference refuses (PARITY#6)."""
+        self.lost_check = False
+        (ga, ra, ca), (gb, rb, cb) = parse_dump(ref), parse_dump(ours)
+        n = lambda g: {x: y for x, y in g.items() if x not in ("rules", "enabled")}
+        if len(ra) >= len(rb) or ra != rb[:len(ra)] or ca != cb or n(ga) != n(gb) or (
+                not rule_inverted(rb[len(ra)]) and not self.file_inverted[1]):
+            self.fail(i, cmd, ref, ours, "PARITY#6: expected every rule here, and the ones before the interval that "
+                      "cannot match in the reference", "parity6:dump")
+        self.excuse(i, "PARITY#6")
 
     def compare_save(self, i, cmd, verb, ref, ours):
         rt, ot = ref.split(" save=")[0], ours.split(" save=")[0]
@@ -621,13 +712,10 @@ class Comparator:
             if why:
                 self.fail(i, cmd, ref, ours, why, verb + ":parity13")
             if os_:
-                if self.ref_inverted:
-                    self.files_differ = True
-                else:
-                    self.files_differ = False
-                    self.ref_owes = False
-                    self.put_since = False
-                    self.ref_frozen_cfg = None
+                self.files_differ = False
+                self.ref_owes = False
+                self.put_since = False
+                self.file_inverted = (self.dump_inverted, self.more_inverted)
             return
         if os_ and not rs:
             if straddle:
@@ -641,15 +729,12 @@ class Comparator:
                 return
             self.fail(i, cmd, ref, ours, "ours saved, the reference did not", verb + ":save")
         # the reference saved, ours did not
-        if self.ref_inverted:
-            self.excuse(i, "PARITY#6")   # a retry of a save that fails
-            return
         if self.ref_owes:
             self.excuse(i, "PARITY#4")
             self.ref_owes = False
             self.files_differ = self.put_since
             self.put_since = False
-            self.ref_frozen_cfg = None
+            self.file_inverted = (self.dump_inverted, self.more_inverted)
             return
         if self.p13.explain_save(self.t, rs, os_):
             self.excuse(i, "PARITY#13")   # `off` was an edit there only
@@ -663,40 +748,44 @@ class Comparator:
             self.saved_since_edit = False
         if verb in ("loop", "flush") and self.t - self.last_edit_t >= 3000:
             self.saved_since_edit = True
-        if verb == "dump" and ref.startswith("ok"):
-            self.ref_inverted = any(rule_inverted(r) for r in parse_dump(ref)[1])
+        self.watch_rules(verb, ours)
         if cmd.startswith("cfg put") or cmd == "cfg rm":
             if ref == "ok" and ours == "ok":
                 self.files_differ = False
-                self.ref_frozen_cfg = None
-                if self.ref_owes or self.ref_inverted:
+                self.file_inverted = (False, False)
+                if self.ref_owes:
                     self.put_since = True
         if verb == "reboot" and ref == "ok":
             if self.files_differ:
-                self.diverged = True
-                self.diverged_tag = "PARITY#4" if self.ref_owes and not self.ref_inverted else "PARITY#6"
-                self.div_files_equal = False
+                self.diverge("PARITY#4")
             elif self.p13.boots_differ():
-                self.diverged = True
-                self.diverged_tag = "PARITY#13"
-                self.div_files_equal = False
+                self.diverge("PARITY#13")
+            elif any(self.file_inverted):
+                self.diverge("PARITY#6")
+                self.lost_check = True
             else:
                 self.resync()
-            self.ref_inverted = False
         if verb == "wipe" and ref == "ok":
             self.resync()
-            self.ref_inverted = False
         self.p13_after(i, cmd, verb, ref, ours)
+
+    def watch_rules(self, verb, ours):
+        """Whether the rule list holds a rule the reference cannot load again (PARITY#6)."""
+        if verb == "dump" and ours.startswith("ok"):
+            self.dump_inverted = any(rule_inverted(r) for r in parse_dump(ours)[1])
+        if verb == "more" and ours.startswith("ok"):
+            self.more_inverted = any(rule_inverted(r) for r in parse_more(ours)[1].values())
+        if verb in ("reboot", "wipe"):
+            self.dump_inverted = self.more_inverted = False
 
     def p13_after(self, i, cmd, verb, ref, ours):
         """The PARITY#13 model follows every command, compared or not."""
         m = self.p13
         m.learn(shown_enabled(verb, ref), shown_enabled(verb, ours))
         if verb == "cli" and ref.startswith("ok") and ours.startswith("ok"):
-            m.cli(self.t, cmd[4:], ref, ours)
+            m.cli(self.t, cli_text(cmd), ref, ours)
         elif verb in ("loop", "flush") and ref.startswith("ok") and ours.startswith("ok"):
-            m.saved(self.t, ref.endswith("save=1"), ours.endswith("save=1"), self.excusals.get(i),
-                    ref_can_save=not self.ref_inverted)
+            m.saved(self.t, ref.endswith("save=1"), ours.endswith("save=1"), self.excusals.get(i))
             if (not self.diverged and self.excusals.get(i) == "PARITY#4" and ref.endswith("save=1") and
                     not ours.endswith("save=1") and not self.files_differ):
                 m.same_files()   # the reference caught up: both files hold the same state
@@ -713,7 +802,7 @@ class Comparator:
                 m.rm()
                 m.boot()
 
-    # ---------------------------------------------------------------- after a divergence (PARITY#6)
+    # ---------------------------------------------------------------- after a divergence
 
     def feed_diverged(self, i, cmd, verb, ref, ours):
         self.skipped += 1
@@ -725,14 +814,9 @@ class Comparator:
             self.div_files_equal = True
         if verb in ("loop", "flush") and (ref.endswith("save=1") or ours.endswith("save=1")):
             self.div_files_equal = False
-        if verb == "wipe" and both_ok:
+        if both_ok and (verb == "wipe" or (verb == "reboot" and self.div_files_equal)):
             self.resync()
-            self.ref_inverted = False
-        elif verb == "reboot" and both_ok and self.div_files_equal:
-            self.resync()
-            self.ref_inverted = False
-        if verb == "dump" and ref.startswith("ok"):
-            self.ref_inverted = any(rule_inverted(r) for r in parse_dump(ref)[1])
+        self.watch_rules(verb, ours)
         if verb == "cli":
             self.last_edit_t = self.t
             self.saved_since_edit = False
@@ -789,8 +873,8 @@ class Comparator:
                               "parity4:loop2")
                 self.excuse(i, "PARITY#4")
                 self.ref_owes = False
-                self.files_differ = self.ref_inverted
-                self.ref_frozen_cfg = None
+                self.files_differ = False
+                self.file_inverted = (self.dump_inverted, self.more_inverted)
                 return True
             return False
         if p == "parity3":
@@ -819,7 +903,7 @@ class Comparator:
             return False
         if p == "parity10":
             if verb == "cli" and n == 1:
-                if ref == ours:
+                if ref.startswith("ok Err - ") and self.excused_reply(i, cmd, ref, ours):
                     return True
                 if ours != "ok Err - bad snr interval" or not ref.startswith("ok"):
                     self.fail(i, cmd, ref, ours, "PARITY#10 probe: ours must refuse the snr endpoint",
@@ -871,9 +955,7 @@ class Comparator:
                               "records that fit here", "parity7:dump")
                 if ref != ours:
                     self.excuse(i, "PARITY#7")
-                    self.diverged = True   # until the probe's wipe
-                    self.diverged_tag = "PARITY#7"
-                    self.div_files_equal = False
+                    self.diverge("PARITY#7")   # until the probe's wipe
                 return True
             return False
         if p == "parity13":
@@ -910,9 +992,51 @@ class Comparator:
                               "before the inverted one in the reference", "parity6load:dump")
                 if ref != ours:
                     self.excuse(i, "PARITY#6")
-                self.diverged = True   # until the probe's wipe
-                self.diverged_tag = "PARITY#6"
-                self.div_files_equal = False
+                self.diverge("PARITY#6")   # until the probe's wipe
                 return True
             return False
+        if p == "parity18":
+            if verb == "more" and self.probe_step["wipe"] == 0:
+                if ours != self.probe_args.setdefault("before", ours):
+                    self.fail(i, cmd, ref, ours, "PARITY#18 probe: a refused spam command changed something",
+                              "parity18:more")
+            return False
+        if p == "parity16":
+            return self.feed_parity16(i, cmd, verb, ref, ours)
         return False
+
+    def feed_parity16(self, i, cmd, verb, ref, ours):
+        """A file with an extension block. The reference reads its version 7 part alone, so ours must be the
+        reference's state plus what a sound block says."""
+        if self.probe_step["reboot"] == 0 or verb not in ("dump", "more"):
+            return False
+        a = self.probe_args
+        if verb == "dump":
+            glob, rules, chans = parse_dump(ref)
+            a["want"] = want = cfgcodec.ext_loaded(cfgcodec.split(self.put_data)[1], len(rules))
+            for idx, rule in want[3].items():
+                if rule is None:
+                    rules[idx]["en"] = "0"
+                elif rule[0] and (rule[1] or rule[2]):
+                    rules[idx]["en"] = "1"
+            if parse_dump(ours) != (glob, rules, chans):
+                self.fail(i, cmd, ref, ours, "PARITY#16 probe: expected the version 7 state, with the rules enabled "
+                          "that a sound block enables", "parity16:dump")
+        else:
+            glob, rules = parse_more(ours)
+            dp, mode, threshold, conds = a["want"]
+            if (glob["dp"], glob["spam"]) != (str(dp), "%d:%d" % (mode, threshold)):
+                self.fail(i, cmd, ref, ours, "PARITY#16 probe: expected dp=%d spam=%d:%d" % (dp, mode, threshold),
+                          "parity16:more")
+            for idx, (en, src, rssi) in ((i, r) for i, r in conds.items() if r is not None):
+                want = parse_more("ok rule=0" + cfgcodec.conditions_text(src, rssi))[1][0]
+                if (src or rssi) and rules.get(idx) != want:
+                    self.fail(i, cmd, ref, ours, "PARITY#16 probe: rule %d: expected %s" % (idx, want),
+                              "parity16:more")
+            if set(rules) - set(conds):
+                self.fail(i, cmd, ref, ours, "PARITY#16 probe: conditions the block does not hold", "parity16:more")
+        if ref != ours:
+            self.excuse(i, "PARITY#16")
+        if verb == "more":
+            self.diverge("PARITY#16")   # until the probe's wipe
+        return True
