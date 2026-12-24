@@ -83,12 +83,37 @@
     },
     {
       "id": "FILT-VECTORS-017",
-      "name": "Every session recorded at 8/8/32 in sessions/cap-8x8x32/ replays in a build of that capacity",
+      "name": "Every session recorded at the small capacity in sessions/cap-small/ replays in a build of that capacity",
       "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
     },
     {
       "id": "FILT-VECTORS-018",
       "name": "Recorded session: the filter off with no usable config file, filter on saved, against the reference's on (PARITY #13)",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-019",
+      "name": "Recorded session: src= and rssi=, on each packet's own reading, and kept over a restart",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-020",
+      "name": "Recorded session: insert and replace, their bounds, and the counters of the rules around them",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-021",
+      "name": "Recorded session: dead pairs are refused, probed once an hour, and revived by an answer",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-022",
+      "name": "Recorded session: a dead pair is forgotten on the hour after seven days, idle or busy, and over a restart",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-023",
+      "name": "Recorded session: what reaches the spam scorer, and what its verdict does",
       "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
     }
   ]

@@ -65,7 +65,7 @@
 < ok
 > cli 
 < ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
-! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
 ! PARITY#13 ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
@@ -79,7 +79,7 @@
 < ok
 > cli 
 < ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
-! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
 ! PARITY#13 ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
@@ -93,7 +93,7 @@
 < ok
 > cli 
 < ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
-! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
 ! PARITY#13 ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
@@ -107,7 +107,7 @@
 < ok
 > cli 
 < ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
-! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
 ! PARITY#13 ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
@@ -121,7 +121,7 @@
 < ok
 > cli 
 < ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
-! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
 ! PARITY#13 ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
@@ -135,7 +135,7 @@
 < ok
 > cli 
 < ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
-! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
 ! PARITY#13 ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
@@ -149,7 +149,7 @@
 < ok
 > cli 
 < ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
-! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
 ! PARITY#13 ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
@@ -163,7 +163,7 @@
 < ok
 > cli 
 < ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
-! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
 ! PARITY#13 ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=0
