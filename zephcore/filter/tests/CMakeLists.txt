@@ -22,10 +22,12 @@ set(UPSTREAM_TESTS "${REPO}/tests")
 #
 # Firmware-only, never built here: FilterFile.cpp (Zephyr storage adapter) and
 # RepeaterFilter.cpp (RepeaterMesh members). Do not add them to any area.
-set(FILTER_AREAS support pattern core cli vectors mesh)
+set(FILTER_AREAS support pattern deadpair core cli vectors mesh)
 set(AREA_FILTER_support "")
 set(AREA_FILTER_pattern FilterPattern.cpp third_party/tinyregex/TinyRegex.cpp)
-set(AREA_FILTER_core ${AREA_FILTER_pattern} FilterCodec.cpp AdvertLimiter.cpp PacketFilter.cpp)
+set(AREA_FILTER_deadpair DeadPairs.cpp)
+set(AREA_FILTER_core ${AREA_FILTER_pattern} FilterCodec.cpp AdvertLimiter.cpp DeadPairs.cpp SpamScorer.cpp
+  PacketFilter.cpp)
 set(AREA_FILTER_cli ${AREA_FILTER_core} FilterCli.cpp)
 set(AREA_FILTER_vectors ${AREA_FILTER_cli})
 set(AREA_FILTER_mesh ${AREA_FILTER_cli})
@@ -41,6 +43,8 @@ set(AREA_ZEPHCORE_mesh
   src/ContentionTracker.cpp
   lib/monocypher/monocypher.c
   lib/monocypher/monocypher-ed25519.c)
+# ZephCore's own dead-pair filter, which DeadPairs is compared with. No firmware of ours links it.
+set(AREA_ZEPHCORE_deadpair helpers/FwdFilter.cpp)
 # Recorded sessions replay through the mesh core with differential/native_identity.h's Identity.
 set(AREA_ZEPHCORE_vectors src/Mesh.cpp src/Dispatcher.cpp src/ContentionTracker.cpp lib/monocypher/monocypher.c)
 
