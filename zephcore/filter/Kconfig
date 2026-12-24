@@ -52,10 +52,13 @@ config ZEPHCORE_FILTER_ADVERT_BUCKET_BYTES
 	range 16 4096
 	help
 	  Bytes in each of the 8 buckets the advert rate limiter remembers
-	  origins in; a power of two. The more origins relay adverts in one
-	  window, the likelier an advert is held back for one that was never
-	  relayed: about 1 % at 260 origins with 64 bytes, and at 2100 with
-	  512. The default is 64 on a SoC with 64 KB of RAM or less.
+	  origins in; a power of two. The more origins it remembers, the
+	  likelier an advert is held back for one that was never relayed:
+	  about 1 % at 2100 origins with 512 bytes. A bucket below 512
+	  bytes takes half as many origins as it has bytes (32 with 64),
+	  which keeps that to about 0.5 %; the adverts of any more are
+	  relayed and not remembered. The default is 64 on a SoC with
+	  64 KB of RAM or less.
 
 config ZEPHCORE_FILTER_DEADPAIR_SLOTS
 	int "Packet filter: dead-pair table size"

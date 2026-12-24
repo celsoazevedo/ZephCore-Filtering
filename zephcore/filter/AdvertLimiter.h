@@ -6,8 +6,8 @@
  * The history is a time-bucketed Bloom filter over the origin's whole public key: a ring of
  * FILTER_ADVERT_BUCKETS bit arrays, each holding the origins admitted in one slice of the window. A bucket is
  * cleared when the ring comes back to it, so an origin is held for the window, rounded up to whole slices, and
- * at most one slice more. There is no limit on origins; the more there are, the likelier one that was never
- * relayed is taken for one that was.
+ * at most one slice more. The more origins there are, the likelier one that was never relayed is taken for one
+ * that was; so a small bucket takes FILTER_ADVERT_BUCKET_ORIGINS and leaves the others of its slice unrecorded.
  *
  * A window starts when the repeater decides to relay an advert (recordForward), not when one is seen. Time is
  * minutes of the caller's monotonic clock. RAM only. Callers pass whole adverts: the mesh core refuses one
@@ -46,8 +46,8 @@ public:
 	 * looks as if it was). Records nothing. Always false while the window is 0. */
 	bool wouldDrop(const mesh::Packet *pkt, uint64_t now_ms);
 
-	/* The advert was admitted for relay: start its origin's window, unless the history already holds it.
-	 * Does nothing while the window is 0. */
+	/* The advert was admitted for relay: start its origin's window, unless the history already holds it or
+	 * the current bucket is full. Does nothing while the window is 0. */
 	void recordForward(const mesh::Packet *pkt, uint64_t now_ms);
 
 private:
