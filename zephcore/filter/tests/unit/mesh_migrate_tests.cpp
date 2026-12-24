@@ -13,6 +13,7 @@
 
 #include "test.h"
 #include "mesh_fixture.h"
+#include "f1_loader.h"
 #include "filter_mesh.h"
 
 #include <stdio.h>
@@ -76,6 +77,8 @@ struct Boot : BasicMeshFixture<FilterMesh> {
 		CHECK(mesh.handlePacketFilterCommand(command.c_str(), reply));
 		return reply;
 	}
+
+	PacketFilter &filter() { return mesh._packet_filter; }
 
 	void loopAt(int64_t t)
 	{
@@ -583,4 +586,64 @@ TEST(mesh_move_never_lost, "FILT-MESH-031", "Every combination of the three file
 		}
 	}
 	CHECK(boots == 6 * 7 * 6 * 2);
+}
+
+TEST(mesh_upgrade_new_settings, "FILT-MESH-035",
+     "Upgraded from any release or from plain ZephCore, then given dead pairs, the scorer and a src= rule: all of it is there after a reboot, and after a trip to 1.19.1-f1 the old settings are")
+{
+	/* 0: 1.18.2-f1 and -f2, 1: 1.18.3-f1 to 1.19.0-f1, 2: 1.19.1-f1 with ZephCore's own table beside it, 3: ZephCore */
+	for (int from = 0; from < 4; from++) {
+		FilterFileStore store;
+		if (from == 0) store = oldNode(twoRules(true, 48));
+		if (from == 1) store = prevNode(twoRules(true, 48));
+		if (from >= 2) store = oldNode(fromHex(FWD_TABLE_HEX));
+		if (from == 2) {
+			store.exists = true;
+			store.bytes = twoRules(true, 48);
+		}
+		const Bytes at_filter = store.legacy_bytes;
+		const bool ours = from < 3;
+		{
+			Boot n(store);
+			if (ours) checkTwoRules(n, "on", 48);
+			else CHECK(n.cli("") == status("off", 0, 1, 0));
+			CHECK(!n.filter().deadPairEnabled() && n.filter().spamMode() == SpamScorer::MODE_OFF);
+			CHECK(n.cli("deadpair on") == "OK - deadpair on");
+			/* what `spam drop` and `spam threshold 65` do, in a build that has the scorer or not */
+			n.filter().setSpamMode(SpamScorer::MODE_DROP, 0);
+			n.filter().setSpamThreshold(65);
+			if (!ours) CHECK(n.cli("add type=advert") == "OK - rule 0 added");
+			CHECK(n.cli("insert 1 src=A7 rssi=[*,-90]") == "OK - rule 1 inserted" || FILTER_MAX_RULES < 3);
+			CHECK(n.mesh.msUntilPacketFilterSave() == 3000);
+			n.loopAt(3000);
+		}
+		CHECK(store.legacy_exists == (from != 1) && store.legacy_bytes == at_filter && !store.prev_exists);
+		if (FILTER_MAX_RULES < 3) continue;
+		const char *const SRC_RULE = "drop src=A7 rssi=[*,-90] hits=0 air=0s";
+		{
+			Boot n(store);
+			CHECK(store.last_load == FilterLoadResult::Loaded && !store.migrated);
+			CHECK(n.cli("") == (ours ? status("on", 3, 2, 48) : status("off", 2, 1, 0)));
+			CHECK(n.cli("get 0") == (ours ? RULE0 : "drop type=advert hits=0 air=0s"));
+			CHECK(n.cli("get 1") == SRC_RULE);
+			if (ours) CHECK(n.cli("get 2") == RULE1);
+			CHECK(n.filter().deadPairEnabled() && n.filter().spamMode() == SpamScorer::MODE_DROP &&
+			      n.filter().spamThreshold() == 65);
+			CHECK(store.legacy_bytes == at_filter);
+		}
+		/* down to 1.19.1-f1, which reads the file and saves it after an edit, and up again */
+		filter_f1::Loaded f1;
+		FilterMemReader in(store.bytes);
+		CHECK(f1.load(in) == FilterLoadResult::Loaded);
+		CHECK(f1._num_rules == (ours ? 3 : 2) && !f1._rules[1].enabled);
+		Bytes bytes;
+		FilterMemWriter out(bytes);
+		CHECK(f1.save(out));
+		store.bytes = bytes;
+		Boot n(store);
+		CHECK(n.cli("") == (ours ? status("on", 3, 2, 48) : status("off", 2, 1, 0)));
+		CHECK(n.cli("get 0") == (ours ? RULE0 : "drop type=advert hits=0 air=0s"));
+		CHECK(n.cli("get 1") == "disabled drop hits=0 air=0s");
+		if (ours) CHECK(n.cli("get 2") == RULE1);
+	}
 }
