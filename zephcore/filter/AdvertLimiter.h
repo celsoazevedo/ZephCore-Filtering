@@ -5,8 +5,9 @@
  *
  * The history is a time-bucketed Bloom filter over the origin's whole public key: a ring of
  * FILTER_ADVERT_BUCKETS bit arrays, each holding the origins admitted in one slice of the window. A bucket is
- * cleared when the ring comes back to it, so an origin is held for the window and at most one slice more. There
- * is no limit on origins; the more there are, the likelier one that was never relayed is taken for one that was.
+ * cleared when the ring comes back to it, so an origin is held for the window, rounded up to whole slices, and
+ * at most one slice more. There is no limit on origins; the more there are, the likelier one that was never
+ * relayed is taken for one that was.
  *
  * A window starts when the repeater decides to relay an advert (recordForward), not when one is seen. Time is
  * minutes of the caller's monotonic clock. RAM only. Callers pass whole adverts: the mesh core refuses one
@@ -59,5 +60,5 @@ private:
 	uint32_t _slice;    /* time slice of the current bucket, counted from boot */
 	uint32_t _drops;
 	uint16_t _hours;
-	uint8_t  _current;  /* bucket new origins go into */
+	uint8_t  _head;     /* bucket new origins go into */
 };

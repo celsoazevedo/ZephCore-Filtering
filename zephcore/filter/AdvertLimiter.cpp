@@ -44,7 +44,7 @@ void AdvertLimiter::clearCache()
 	memset(_bits, 0, sizeof(_bits));
 	memset(_inserts, 0, sizeof(_inserts));
 	_slice = 0;
-	_current = 0;
+	_head = 0;
 }
 
 void AdvertLimiter::setHours(uint16_t hours)
@@ -68,9 +68,9 @@ void AdvertLimiter::advance(uint64_t now_ms)
 		clearCache();
 	} else {
 		for (; _slice != slice; _slice++) {
-			_current = (uint8_t)((_current + 1) % FILTER_ADVERT_BUCKETS);
-			memset(_bits[_current], 0, sizeof(_bits[_current]));
-			_inserts[_current] = 0;
+			_head = (uint8_t)((_head + 1) % FILTER_ADVERT_BUCKETS);
+			memset(_bits[_head], 0, sizeof(_bits[_head]));
+			_inserts[_head] = 0;
 		}
 	}
 	_slice = slice;
@@ -115,6 +115,6 @@ void AdvertLimiter::recordForward(const mesh::Packet *pkt, uint64_t now_ms)
 	uint32_t offsets[FILTER_ADVERT_HASHES];
 	makeOffsets(pkt, offsets);
 	if (present(offsets)) return;
-	for (int i = 0; i < FILTER_ADVERT_HASHES; i++) _bits[_current][offsets[i] / 32] |= 1u << (offsets[i] % 32);
-	if (_inserts[_current] != UINT16_MAX) _inserts[_current]++;
+	for (int i = 0; i < FILTER_ADVERT_HASHES; i++) _bits[_head][offsets[i] / 32] |= 1u << (offsets[i] % 32);
+	if (_inserts[_head] != UINT16_MAX) _inserts[_head]++;
 }
