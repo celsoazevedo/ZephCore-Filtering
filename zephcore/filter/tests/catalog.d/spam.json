@@ -178,7 +178,7 @@
     },
     {
       "id": "FILT-SPAM-053",
-      "name": "Dropped: a bot's fifth fixed answer in 15 minutes, then every second one for 7 days",
+      "name": "Dropped: a bot's fifth fixed answer in 15 minutes, then all but one in 6 h for 7 days",
       "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
     },
     {

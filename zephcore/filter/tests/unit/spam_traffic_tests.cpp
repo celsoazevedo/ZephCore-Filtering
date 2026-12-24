@@ -61,7 +61,7 @@ TEST(traffic_replies, "FILT-SPAM-052", "Dropped: the same reply to a fifth perso
 	}
 }
 
-TEST(traffic_ping_bot, "FILT-SPAM-053", "Dropped: a bot's fifth fixed answer in 15 minutes, then every second one for 7 days")
+TEST(traffic_ping_bot, "FILT-SPAM-053", "Dropped: a bot's fifth fixed answer in 15 minutes, then all but one in 6 h for 7 days")
 {
 	Channel c;
 	c.meet({ "Ping Bot" });
