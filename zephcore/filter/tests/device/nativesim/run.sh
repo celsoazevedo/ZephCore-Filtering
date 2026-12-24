@@ -15,13 +15,13 @@ DEV=$(cd "$HERE/.." && pwd)
 RES=$OUT/results
 EXE=zephyr/zephcore_native_linux.exe
 FN=$OUT/filter_native-build/filter_native
-FN8=$OUT/filter_native-8x8x32/filter_native
+FN8=$OUT/filter_native-small/filter_native
 mkdir -p "$RES"
 
 MODE=${1:-all}
 case $MODE in
 all) variants=() ;;
-upgrade) variants=(tools rep-inject up-inject old-f1 old-f2 old-f183 old-f190) ;;
+upgrade) variants=(tools rep-inject rep-inject-small up-inject old-f1 old-f2 old-f183 old-f190 old-f191) ;;
 *) echo "usage: run.sh [upgrade]"; exit 2 ;;
 esac
 if [ "${SKIP_BUILD:-0}" != 1 ]; then
@@ -51,18 +51,19 @@ skip() {
 	summary+=("SKIP $1: $2")
 }
 
-# upgrade.py: f1, f2, 1.18.3-f1, 1.19.0-f1, and plain upstream images, then this one, on the same flash image
+# upgrade.py: every earlier release and plain ZephCore, then this one, on the same flash image, and back
 upgrade_step() {
 	local missing=""
-	for v in rep-inject up-inject old-f1 old-f2 old-f183 old-f190; do
+	for v in rep-inject rep-inject-small up-inject old-f1 old-f2 old-f183 old-f190 old-f191; do
 		[ -x "$OUT/$v/$EXE" ] || missing="$missing $v"
 	done
 	if [ -n "$missing" ]; then
 		skip upgrade "no build of$missing (build.sh needs \$PRISTINE for up-inject, \$OLD_WS for old-f1 and \
-old-f2, and \$OLD19_WS for old-f183 and old-f190)"
+old-f2, \$OLD19_WS for old-f183 and old-f190, and \$F191_TREE for old-f191)"
 		return
 	fi
-	step upgrade python3 "$HERE/upgrade.py" --new "$OUT/rep-inject/$EXE" --upstream "$OUT/up-inject/$EXE" \
+	step upgrade python3 "$HERE/upgrade.py" --new "$OUT/rep-inject/$EXE" --small "$OUT/rep-inject-small/$EXE" \
+		--upstream "$OUT/up-inject/$EXE" --f191 "$OUT/old-f191/$EXE" \
 		--f1 "$OUT/old-f1/$EXE" --f2 "$OUT/old-f2/$EXE" --f183 "$OUT/old-f183/$EXE" --f190 "$OUT/old-f190/$EXE" \
 		--lfsimg "$OUT/lfsimg" \
 		--workdir "$RES/work-upgrade" --log "$RES/upgrade.log" --json "$RES/upgrade.json"
