@@ -211,6 +211,12 @@ def new_features(out: Path) -> None:
           (b"\x01" + grp + b"\0\x01" + seen + b"\0\0" + blob(b"\0\0\0\0\0Alice: buy")) +
           b"\x10" + blob(bytes.fromhex("1100") + bytes(120)) + b"\0\x01" + seen)
 
+    # 34 advert origins in one slice, each heard twice: a small build records 32 (PARITY #19)
+    write(out / "packet", bytes([MODE_FRESH | MODE_ON]) + struct.pack("<I", 1000) + b"\x06" +
+          blob(b"ratelimit advert 48") + b"".join(
+              b"\x10" + blob(bytes.fromhex("1100") + bytes([i]) * 32 + bytes(88)) + b"\0\x01" + seen + b"\x02"
+              for i in range(34)))
+
     # the scorer after 7 hours: random names, one of them repeating itself
     texts = [b"%c%c%c%d: line %d of nothing" % (97 + i * 7 % 26, 97 + i * 11 % 26, 98 + i * 3 % 25, i * 37 % 97, i // 3)
              for i in range(12)] + [b"zqx9: buy now buy now"] * 8

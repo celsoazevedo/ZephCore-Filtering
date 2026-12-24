@@ -16,18 +16,19 @@ repeater attaches it, fed the same protocol sessions as the reference filter on 
 | `mutate.py` | self-test: builds the driver from a copy of `zephcore/filter` with one defect and checks the fuzzer finds it |
 | `sessions/*.session` | curated sessions walking the reference's user guide, with the oracle's responses; the files are the record (a new one is written by hand, `>` lines and comments, and `fuzz.py record FILE` adds the responses) |
 | `sessions/found/*.session` | sessions kept from fuzzing, listed below |
-| `sessions/cap-8x8x32/*.session` | sessions recorded from the reference built with 8 rules, 8 channels, and 32 advert origins |
+| `sessions/cap-small/*.session` | sessions recorded from the reference built at the small capacity |
 
 `../unit/vectors_sessions_tests.cpp` (area `vectors`) replays every recorded session in-process with the
 normal unit tests: no network, no reference checkout.
 
 **Capacities.** A recording holds the reference's answers at the capacities it was built with (`filter`'s
-status line, `rule list full`, the store and cache sizes, and how a file announcing more records loads), so each
-session file names them on a `#! capacity R C O` line. A `vectors` case replays a file only in a build of
+status line, `rule list full`, the sizes of the tables, and how a file announcing more records loads), so each
+session file names them on a `#! capacity R C B P S` line ([../capacity.py](../capacity.py): rules, channels, bytes per
+advert slice, dead pairs, and 1 or 0 for the spam scorer). A `vectors` case replays a file only in a build of
 the same capacities (`run.py run --capacity ...`); in any other build it checks that the file parses and
 writes a `note:` on stderr saying why replay does not apply. Every catalogued case therefore runs, and does
-something true, at every capacity: the sessions in `sessions/` and `sessions/found/` replay at 32/32/512,
-and those in `sessions/cap-8x8x32/` at 8/8/32 (FILT-VECTORS-017).
+something true, at every capacity: the sessions in `sessions/` and `sessions/found/` replay at the default
+capacity, and those in `sessions/cap-small/` at the small one (FILT-VECTORS-017).
 
 ## Commands
 
@@ -42,19 +43,16 @@ python3 zephcore/filter/tests/oracle/build.py [--sanitize] [--capacity SIZE]    
 python3 zephcore/filter/tests/differential/fuzz.py run --seconds 600              # all cores
 python3 zephcore/filter/tests/differential/fuzz.py run --sessions 5000 --seed 7
 python3 zephcore/filter/tests/differential/fuzz.py --sanitize run --seconds 300   # ASan+UBSan builds of both
-python3 zephcore/filter/tests/differential/fuzz.py --capacity small run --seconds 300   # both at 8/8/32
+python3 zephcore/filter/tests/differential/fuzz.py --capacity small run --seconds 300   # both at the small capacity
 python3 zephcore/filter/tests/differential/fuzz.py one 1234 --trace               # one session, shrunk on a mismatch
 python3 zephcore/filter/tests/differential/fuzz.py keep 1234 --name what-it-shows # keep it under sessions/found/
 python3 zephcore/filter/tests/differential/fuzz.py replay --all [--with-oracle]   # replay against the native driver
-python3 zephcore/filter/tests/differential/fuzz.py selfcheck                      # ../oracle/selfcheck.py on ours; exit 0 when
-                                                                                   # its one failure is backup_repair (PARITY #1).
-                                                                                   # Sends `cli on` first: the reference's
-                                                                                   # fixture starts on (PARITY #13)
+python3 zephcore/filter/tests/differential/fuzz.py selfcheck                      # the self-tests below
 python3 zephcore/filter/tests/differential/mutate.py                             # the fuzzer's self-test
 ```
 
-`--capacity` is `default` (32,32,512), `small` (8,8,32), or `RULES,CHANNELS,ORIGINS` within the Kconfig
-ranges (2..32, 2..32, 1..4096); it builds both drivers alike (the reference through its `-DFILTER_MAX_*`
+`--capacity` is `default`, `small`, or `RULES,CHANNELS,BUCKET,PAIRS,SPAM` within the Kconfig ranges
+([../capacity.py](../capacity.py)); it builds both drivers alike (the reference through its `-DFILTER_MAX_*`
 flags, ours through the `CONFIG_ZEPHCORE_FILTER_*` values Kconfig sets) into directories named with it, and
 the generator sizes bursts and files to it. Each driver reports its capacities on stderr and every session
 checks they agree. `--oracle EXE` and `--native EXE` skip the builds. A mismatch is shrunk (delta debugging
@@ -62,7 +60,12 @@ over the generator's blocks) to a minimal session that mismatches the same way a
 `build-filter-tests/fuzz/` as a session file; add it to `sessions/found/` once understood. `run` prints a
 summary: sessions, commands, packets, every verdict and decrypt outcome, the native side's tally (fresh,
 loaded, salvaged, and damaged boots; limiter drops; regex aborts; throttle passes; and saves), the
-differences each rule excused, and the mismatch classes.
+differences each rule excused, and the mismatch classes. Look at the count of excused differences per rule: one that
+jumps from one release to the next is a finding, even with no mismatch.
+
+`selfcheck` runs three tests of the tools: what PARITY #20 may excuse (`fuzzcmp.selftest()`); that both wrong versions
+of PARITY #27 are caught, no restart and a restart at every `on`; and `../oracle/selfcheck.py` on our driver, whose one
+expected failure is `backup_repair` (PARITY #1). It sends `cli on` first, as the reference's fixture starts on.
 
 **Bumping the reference pin.** Update `../oracle/PIN`, then one command moves the clone in
 `build-filter-tests/oracle-src/` to the new pin (or checks `FILTER_ORACLE_SRC` is at it), rebuilds the
@@ -73,15 +76,16 @@ python3 zephcore/filter/tests/differential/fuzz.py record --all
 git diff zephcore/filter/tests/differential/sessions/
 ```
 
-`record` rewrites each `<` line from the oracle, keeps every `!` line, adds a `!` line where the
-comparator excuses a new difference, and lists every other difference as UNEXPLAINED (exit 1). The diff
-is what changed upstream; then port it, or document it, and run `run.py run --area vectors`.
+`record` rewrites each `<` line from the oracle, and each `!` line to what the comparator excuses there. It prints
+every `!` line that changed, was added, or went away, the number of excused differences per rule before and after, and
+every other difference as UNEXPLAINED (exit 1). Read them all: a wrong rule would hide a difference here. The diff is
+what changed upstream; then port it, or document it, and run `run.py run --area vectors`.
 
 ## Session files
 
 ```
 # a comment            kept as written
-#! capacity R C O      the capacities the reference was built with (required)
+#! capacity R C B P S  the capacities the drivers were built with (required)
 #! name k=v            a probe directive for the comparator (not sent)
 > command              one protocol command
 < response             the oracle's response
@@ -100,35 +104,39 @@ dumps it adds.
 
 Kept from fuzzing, in `sessions/found/`, each for something no curated session records:
 
-- `advert-burst-636.session`: 530 origins overflow the 512-entry advert cache, the only recording of
-  eviction at the default capacity (`cap-8x8x32/advert-burst-230.session` is the 32-entry one).
+- `advert-burst-171.session`: 512 advert origins, two of them taken for repeats, at the default capacity
+  (`cap-small/advert-burst-987.session` is the small one: 119 origins, one mix-up).
+- `dead-pairs-1475.session`: unanswered requests over days, refused, probed, and timed out.
+- `spam-1173.session`: a conversation with spam in it, through `spam drop`.
 - `probes-3797.session`: the CORE#1 probe (a short direct TRACE) amid random traffic, with PARITY #3, #4,
   and #9.
 - `probes-5338.session`: the PARITY #10 probe (a non-finite `snr=`) amid random traffic, with #3, #4, and #9.
 - `probes-5798.session`: the PARITY #6 load probe (a file holding an inverted interval) amid random
   traffic, with #3 and #4.
 
+The reference does two things only when told, so that the rest can be compared: after an `on` that switches our filter
+on while the spam scorer is set, the tools send it `spam off` and `spam <mode>`, which do there what our `on` does by
+itself (PARITY #27, `fuzz.restarts()`). Their answers are not recorded.
+
 ## How ours is driven
 
 `../support/filter_mesh.h` mirrors `RepeaterFilter.cpp` and the hook lines in `app/RepeaterMesh.cpp`
 function by function (each piece names the firmware function); what the firmware reads from its
 surroundings is an input: `k_uptime_get()` is the protocol clock, `recv_pkt_region` the rx `region`,
-`_radio->getEstAirtimeFor()` the rx `air`, and `stock` stands for every stock refusal between the filter's
-check and its forward commit: `disable_fwd`, the flood hop limits, loop detection, and the checks upstream's
-repeater adds after them (the twin guard, `roleAllowsForward`, and its own dead-pair filter), none of which the
-protocol models (the region check is kept as written). `FilterFile.cpp`'s load decision and atomic save run over
+`_radio->getEstAirtimeFor()` the rx `air`, `_radio->getLastRSSI()` the rx `rssi`, and `stock` stands for every stock
+refusal between the filter's check and its forward commit: `disable_fwd`, the flood hop limits, loop detection, and the
+checks upstream's repeater adds after them (the twin guard and `roleAllowsForward`), none of which the protocol models (the region check is kept as written). `FilterFile.cpp`'s load decision and atomic save run over
 an in-memory file.
 The packet is parsed by ZephCore's `Dispatcher::tryParsePacket` into a zero-filled slot and handed to
 `Mesh::onRecvPacket` through the mirrored `RepeaterMesh::onRecvPacket` (which clears the content verdict before
 the call), as the oracle does with the reference's core.
 
-**The command word.** The recorded sessions and the protocol use the reference's word, `filter`: a `cli`
-command is the text after it. The native driver puts this port's word, `jfilter` (`FILTER_CLI_WORD`), before
-that text, as the repeater's console line, and names `filter` again in the two usage replies that name the
-word (`Err - usage: jfilter chan add ...` and `... chan del ...`). The sessions, the fuzzer, and the
-comparator are therefore unchanged; `../unit/cli_*_tests.cpp` and `mesh_default_tests.cpp` pin the replies with
-`jfilter`. The libFuzzer targets in `../fuzz/` call `filterCli()` below the word and need no
-translation.
+**The command word.** A `cli` command is the text after `filter`, a `jcli` command the text after `jfilter`, the word of
+release 1.19.1-f1. The native driver sends the whole console line, with either word. The oracle has one word, so
+both must answer as the reference answers `filter` (PARITY #14).
+
+**When it saves is not covered.** Both drivers save 3 s after the latest edit, as our firmware does. The reference's own
+timer runs from the first unsaved edit (PARITY #2, `../oracle/README.md`).
 
 Region names: `filter_native` resolves them with the real `RegionMap` (it is identical to the reference's
 for `putRegion`, `findByName`, and `findByNamePrefix`) and runs `RuleRegionTable`, a restatement of the same
@@ -141,13 +149,13 @@ The clock is capped below 2^63 - 2^32 ms (`k_uptime_get()` is `int64_t`); a `tim
 ## What the comparator excuses
 
 Each rule is in `fuzzcmp.py`. Nothing else is excused. A probe's commands are judged by the probe's own
-rule, and the commands of a diverged stretch (after #6, #7, or #13, listed in the table) are not compared;
-`run` counts the latter per rule.
+rule, and the commands of a diverged stretch (after #4, #6, #7, #13, #16, or #18, listed in the table) are not
+compared until a `wipe`, or a `cfg put`/`cfg rm` then a `reboot` with no save between; `run` counts them per rule.
 
 | Rule | Source | Handling |
 |---|---|---|
 | err token, `version`, `fs` | PROTOCOL.md section 8 | as stated |
-| inverted interval | PARITY #6 (+ #2) | the comparator reads the reference's rules from `dump` (one follows every command that can change them). While it holds an interval its loader refuses: its save attempts are excused (retries), ours saves; `cfg get` may differ but the reference's file must not change. A reboot with differing files makes the states differ: nothing is compared until a `wipe`, or `cfg put`/`cfg rm` then `reboot` with no save between. Probe `parity6load`: such a rule in a file loads whole here, only the rules before it in the reference |
+| inverted interval | PARITY #6 | both save a rule whose interval can never match; the reference's next boot loses that rule and every rule after it. The comparator knows from `dump` and `more` when the saved file holds one (a dump follows every command that can change the rules). The first dump after a reboot from such a file must show exactly that loss; then the states differ. Probe `parity6load`: the same for a version 7 file |
 | 32-bit save timer | PARITY #4 | the generator puts a `flush` before any step that would leave 2^31 ms without a loop. Probe `parity4`: an edit, a jump of k*2^32 + d (d < 3000), then the first loop saves here only and the loop at 3000 - d later saves there only, after which the files are equal |
 | v3..6 files | PARITY #3 | probe `parity3`: ours loads the empty state; ends with `wipe` |
 | padding | PARITY #9 | probe `parity9`: after an edit and a save, ours' file is the reference's with padding zeroed and rule CRCs recomputed |
@@ -157,7 +165,13 @@ rule, and the commands of a diverged stretch (after #6, #7, or #13, listed in th
 | TRACE entry past the payload | CORE#2 | probe `core2`, below, handled as `core1`. Outside the probe the generator cuts such a TRACE back to the end of its path whenever the reference would take the entry as this node's or read it past the packet slot (`fuzzgen.core_cut`, the prediction `fuzzcmp.trace_entry_cut`); TRACEs whose cut entry does not name this node are kept, and both sides refuse them |
 | ANON_REQ from a small-order key | CORE#3 | probe `core3`, below, handled as `core1` with the sides swapped: the hook runs here only |
 | TRACE naming this node more than four times | CORE#4 | probe `core4`, below: the rx may differ in `relay` alone (0 here, 1 there), with `hook`, `check`, and the rest equal; no dump may differ. Outside the probe the generator cuts such a TRACE back to the end of its path (`fuzzgen.core_cut`, the prediction `fuzzcmp.trace_too_many_visits`) |
-| filter off by default | PARITY #13 | `Parity13` models each side's config file and predicts its on/off state at every boot (no file, a damaged header, or an unknown version: off here, on there); every dump and status line compared outside a probe or a diverged stretch must show the prediction, even when the two agree. Excused only: until the first `cli on`/`cli off` after a boot, the `enabled` field of a dump and the `on;`/`off;` of a status line, at exactly the predicted values; one lone save on the side where that `on`/`off` was an edit, where a model of both sides' save deadlines (no other edit since the boot or the last joint save) predicts it; `cfg get` answers that differ in exactly the predicted way, until both sides hold the same file again (a joint save, an equal `cfg get`, `cfg put`/`cfg rm`, or the reference's PARITY #4 catch-up save). Divergence: only when such a lone save overwrote a file put after the boot, so that the next boot loads different filters; nothing is compared until a resync, as for #6. Measured over seeds 1..20000 at the default capacity: 2 episodes, both of that kind, 162 commands not compared. The generator follows every boot with `cli on` (80 %) or `cli off` (20 %), so the off state is also compared directly; a reboot inside the `parity3`, `parity9`, `parity6load`, `parity7`, and `parity13` probes is followed by the probe's `dump` or `cli` first, and the `cli on` or `cli off` comes after the probe's closing `wipe`. Probe `parity13`: at a fresh boot, our status is the reference's with `off;` for `on;`; a `Public` message is relayed by both, decrypted there only; the dump differs only in `enabled` and the evaluated airtime |
+| filter off by default | PARITY #13 | `Parity13` models each side's config file and predicts its on/off state at every boot (no file, a damaged header, or an unknown version: off here, on there); every dump and status line compared outside a probe or a diverged stretch must show the prediction, even when the two agree. Excused only: until the first `cli on`/`cli off` after a boot, the `enabled` field of a dump and the `on;`/`off;` of a status line, at exactly the predicted values; one lone save on the side where that `on`/`off` was an edit, where a model of both sides' save deadlines (no other edit since the boot or the last joint save) predicts it; `cfg get` answers that differ in exactly the predicted way, until both sides hold the same file again (a joint save, an equal `cfg get`, `cfg put`/`cfg rm`, or the reference's PARITY #4 catch-up save). Divergence: only when such a lone save overwrote a file put after the boot, so that the next boot loads different filters; nothing is compared until a resync, as for #6. The generator follows every boot with `cli on` (80 %) or `cli off` (20 %), so the off state is also compared directly; a reboot inside the `parity3`, `parity9`, `parity6load`, `parity7`, and `parity13` probes is followed by the probe's `dump` or `cli` first, and the `cli on` or `cli off` comes after the probe's closing `wipe`. Probe `parity13`: at a fresh boot, our status is the reference's with `off;` for `on;`; a `Public` message is relayed by both, decrypted there only; the dump differs only in `enabled` and the evaluated airtime |
+| error texts | PARITY #15 | both refuse, with different texts: ours must be of the same kind as the reference's short one (`../oracle/errkinds.py`). A command only one side refuses is a mismatch |
+| stored bytes | PARITY #16 | `cfg get`: our file must be the reference's version 7 bytes, each rule with `src=` or `rssi=` disabled in its record, and the block after them must hold exactly the rest (`cfgcodec.as_reference`). Probe `parity16`: a file with a block, sound or damaged, loads as its version 7 part, which is all the reference reads of it, plus what a sound block says |
+| no spam scorer | PARITY #18 | small capacity only: `Err - no spam scorer in this build` for any `spam` command; when the reference accepted it the states differ. Probe `parity18`: the refused command changed nothing |
+| advert origins per slice | PARITY #19 | nothing is excused. With slices of less than 512 bytes the generator sends at most the origins one slice of ours records (`fuzzgen.limit_origins`); what happens beyond that is for the unit tests |
+| no decryption without a reader | PARITY #20 | an rx may say `content=- cand=0 dec=0` where the reference offered keys and let the content pass, while the latest `dump` and `more` show the scorer off and no enabled rule that can match a group packet. Every other field must agree |
+| scorer restarted by `on` | PARITY #27 | nothing is excused: the reference is told to do the same (above) |
 
 PARITY #1 (file names, backup) shows only through `fs` and through a backup the protocol cannot create
 with `cfg` (`cfg put`/`cfg rm` remove it); `fuzz.py selfcheck` reports the one self-check case it fails,
