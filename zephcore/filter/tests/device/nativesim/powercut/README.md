@@ -45,7 +45,8 @@ changes every random choice. `SKIP_BUILD=1` reuses the builds. Results: `$OUT/re
 
 In the precise step a live cut is a SIGKILL sent while the firmware is stopped at a breakpoint on
 `flash_sim_write` or `flash_sim_erase`, and every live image is compared with the record replayed up to that
-op (`live_replay_exact`). Torn ops are built offline from the record: a write with only a prefix of its bytes
+op (`live_replay_exact`). `--replayed` builds the cut images from the record instead, without gdb, which is
+faster. Torn ops are built offline from the record: a write with only a prefix of its bytes
 (every 16-byte program unit of a metadata commit), a write whose last unit has a random subset of its bits
 programmed, an erase half done or with random bits set, and the volume format cut after each 4 KB unit.
 Every image is then booted, checked as above, and given one more edit, whose save and the boot after it must

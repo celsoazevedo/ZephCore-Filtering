@@ -215,7 +215,7 @@ bash zephcore/filter/tests/device/nativesim/run.sh           # SKIP_BUILD=1 to r
 bash zephcore/filter/tests/device/nativesim/run.sh upgrade   # only the upgrade and downgrade step
 ```
 
-The upgrade step (`nativesim/upgrade.py`, about <MIN> min with 4 jobs) takes one flash image from firmware to
+The upgrade step (`nativesim/upgrade.py`, about 25 min with its 4 jobs) takes one flash image from firmware to
 firmware, as when a board is flashed: 1.18.2-f1, 1.18.2-f2, 1.18.3-f1, 1.19.0-f1, 1.19.1-f1, or plain ZephCore
 1.19.1, then this version, and back. The settings are typed on the old release. Each step compares the console's
 view of the filter (status, every rule in full, every channel, dead pairs, and scorer), the repeater's other
@@ -224,7 +224,8 @@ settings (name, radio, passwords, regions, contacts, ...), and the saved files. 
 - **upgrades** with 32 rules, 32 channels, and the filter on or off, then a reboot, edits, and a power cycle:
   `<base>/filter` (1.18.2) is copied to `<base>/jfilter` and stays, `<base>/filter_cfg` (1.18.3-f1 and
   1.19.0-f1) is deleted once `jfilter` holds its bytes, and `jfilter` (1.19.1-f1) is used as it is; also a node
-  never configured, every release in turn, and a build with the capacities of a board with 64 KB of RAM;
+  never configured, every release in turn, a detour through plain ZephCore 1.19.1, and a build with the
+  capacities of a board with 64 KB of RAM;
 - **ZephCore's own filter** used before: its table and its switch in `prefs.json` stay as they are;
 - **trouble in the first boot and save**: a full volume, and file system calls that fail (under gdb);
 - **going back** to every older firmware, with and without edits there, and returning, for each way a node can

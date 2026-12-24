@@ -15,6 +15,7 @@ Scenarios (--only takes the start of a name):
   upgrade-REL-on, -off  32 rules with every kind of condition, 32 channels, advert window, and node settings, all
                         typed on REL; the first boot of this version, a reboot, edits and their saves
   first-REL             REL booted once and never configured
+  via-REL               REL, then plain ZephCore 1.19.1, then this version
   chain                 configured on 1.18.2-f1, then every release in turn
   small-REL             8 rules and 8 channels, then this version as built for a board with 64 KB of RAM
   own-*                 ZephCore's own filter used before: its table and switch stay as they are
@@ -520,6 +521,31 @@ def scenario_chain(b):
 	r.expect("jfilter holds the bytes 1.18.2-f1 saved", hexs(b.file(CFG)), hexs(before[OLD]))
 
 
+def scenario_via(b, rel):
+	"""From REL to plain ZephCore 1.19.1, and then here. ZephCore replaces the file of 1.18.2, whose name its own
+	filter uses, and leaves the later ones alone."""
+	r = b.res
+	r.at = rel
+	view, node, before = configured(b, rel, True)
+	r.at = "upstream"
+	b.boot("upstream")
+	time.sleep(devlib.SAVE_DELAY_S + 0.8)
+	b.stop()
+	lost = FW[rel][2] == OLD
+	r.expect("the settings' file", hexs(b.file(FW[rel][2])), hexs(UP_EMPTY if lost else before[FW[rel][2]]))
+	r.at = "new"
+	for boot in ("first", "next"):
+		b.boot("new")
+		if lost:
+			fresh = devlib.fresh_diff(devlib.filter_snapshot(b.t.console))
+			r.check("%s boot: the filter is fresh" % boot, not fresh, "; ".join(fresh))
+			b.saved(timeout=5.0)
+		else:
+			b.same("%s boot: same filter" % boot, view, node)
+	b.stop()
+	b.same_files("other files", before)
+
+
 def scenario_small(b, rel):
 	"""8 rules and 8 channels, the most a board with 64 KB of RAM holds. (The old build holds more.)"""
 	r = b.res
@@ -743,8 +769,8 @@ def scenario_faults(b, rel):
 		r.at = name + " fails"
 		b.restore(seed)
 		out = gdb(b, first, cmds + LOOP)
-		r.check("the call failed, and the boot went on", "Make " not in out and "#0" in out and
-			"RepeaterMesh::loop" in out, out[-500:])
+		r.check("the call failed, and the boot went on", "hit Breakpoint 2," in out and
+			re.search(r"<err> zephcore_\w+: .*failed", out) and "RepeaterMesh::loop" in out, out[-1500:])
 		files = b.files()
 		r.check("jfilter whole, or the older file as it was (%s)" % ("moved" if CFG in files else "not moved"),
 			source_ok(files, data) and files.get(CFG) in (None, data), " ".join(files))
@@ -932,6 +958,7 @@ for _rel in RELEASES:
 	SCENARIOS["upgrade-%s-on" % _rel] = (scenario_upgrade, _rel, True)
 	SCENARIOS["upgrade-%s-off" % _rel] = (scenario_upgrade, _rel, False)
 	SCENARIOS["first-" + _rel] = (scenario_first, _rel)
+	SCENARIOS["via-" + _rel] = (scenario_via, _rel)
 	SCENARIOS["full-" + _rel] = (scenario_full, _rel)
 	SCENARIOS["faults-" + _rel] = (scenario_faults, _rel)
 for _rel in ("f1", "f190", "f191"):
