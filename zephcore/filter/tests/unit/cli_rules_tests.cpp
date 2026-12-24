@@ -222,6 +222,15 @@ TEST(CliRssiParses, "FILT-CLI-134",
 				 "[a,b]", "32768", "-32769", "[-99999,0]", "{-70,-60}", "*" }) {
 		n.refused(std::string("add rssi=\"") + bad + "\"", RSSI_BAD);
 	}
+	/* an end of an interval has at most 23 characters */
+	const std::string end23 = "-0" + std::string(19, '0') + "70";
+	{
+		CliNode m;
+		m.add("rssi=[" + end23 + "," + end23 + "]");
+		m.expect("list", "0: drop rssi=[-70,-70]");
+	}
+	n.refused("add rssi=[-0" + end23.substr(1) + ",*]", RSSI_BAD);
+	n.refused("add rssi=[*,-0" + end23.substr(1) + "]", RSSI_BAD);
 	/* unset, and so an ordinary rule in the file */
 	n.add("rssi=[*,*]");
 	n.expect("list", "0: drop");
@@ -399,7 +408,8 @@ TEST(CliReplaceRefuses, "FILT-CLI-139",
 	n.refused("replace 1 type=txt", "Err - no such rule");
 	n.refused("replace 0x1 type=txt", "Err - no such rule");
 	n.refused("replace 0 chan=#leaky type=wat", "Err - unknown type 'wat'");
-	n.refused("replace 0 chan=#leaky chan=#two,#three src=A7", SRC_TYPES);
+	n.refused("replace 0 chan=#leaky chan=#two,#three src=A7",
+		  FILTER_MAX_CHANNELS < 4 ? "Err - chan store full" : SRC_TYPES);
 	n.refused("replace 0 type=advert sender=^Bot$", "Err - sender=/text=/chan= only match group traffic");
 	n.refused("replace 0 src=A7 type=ack", SRC_TYPES);
 	n.refused("replace 0 junk", "Err - expected key=value, got 'junk'");

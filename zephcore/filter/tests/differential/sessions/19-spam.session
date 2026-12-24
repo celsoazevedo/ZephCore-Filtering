@@ -9,6 +9,7 @@
 < ok spam off; threshold 80; scored 0; flagged 0; dropped 0
 > rx hex=150133115548c531d0e080313a5c94cb155a18f2c35cb87e2fc8e579d19e81bbce8288b0e27a snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > cli spam
 < ok spam off; threshold 80; scored 0; flagged 0; dropped 0
 > cli spam threshold 0
@@ -711,6 +712,7 @@
 < ok t=54498211
 > rx hex=15013311a4eafc0f33faec1f5ba3665b7446e660947110791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > cli spam
 < ok spam off; threshold 80; scored 144; flagged 11; dropped 8
 # Switched on again it starts to learn again.

@@ -146,8 +146,11 @@ TEST(mesh_fresh_persist, "FILT-MESH-014", "A fresh node saves its store off; fil
 		CHECK(store.loaded && store.last_load == FilterLoadResult::Loaded);
 		CHECK(n.cli("") == status("on"));
 		CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
+		/* on and judging: the message is billed, and with no rule to read it not decrypted */
+		n.radio.airtime = 7;
 		n.receive(publicText("Alice", TS));
-		CHECK(n.mesh.seen.cand == 1 && n.mesh.seen.dec == 1);
+		CHECK(n.mesh.seen.cand == 0 && n.mesh.seen.check == FILTER_ACT_ALLOW);
+		CHECK(n.mesh._packet_filter.airEvaluatedMs() == 7);
 		/* filter off is saved too */
 		CHECK(n.cli("off") == "OK - filter off");
 		n.loopAt(3000);

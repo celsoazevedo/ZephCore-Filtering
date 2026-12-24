@@ -592,6 +592,7 @@ TEST(persistRecords, "FILT-CORE-073", "A bad rule record ends the rule list, lat
 		CHECK(memcmp(&g.channel(0), &odd, sizeof(odd)) == 0);
 		mesh::GroupChannel dest[4];
 		uint8_t h[1] = { 0x77 };
+		CHECK(g.addRule() == 0);   /* any type: content is read */
 		CHECK(g.searchChannelsByHash(h, dest, 4) == 1 && memcmp(dest[0].secret, odd.secret, 32) == 0);
 	}
 	/* RuleReferencingAnAbsentChannelIsConfinedNotWidened */

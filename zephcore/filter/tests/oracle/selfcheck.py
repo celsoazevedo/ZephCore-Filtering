@@ -821,6 +821,7 @@ def core_model(o):
     node = bytes([SELF]) * 32
     starts(o.cli("chan add #a"), "OK ", "#a")
     starts(o.cli("chan add k32 " + "5a" * 32), "OK ", "k32")
+    starts(o.cli("add text=^never$"), "OK ", "0")   # ours decrypts only for a rule that reads messages (PARITY #20)
     keys = [PUBLIC_PSK, hashtag_secret("#a"), bytes([0x5A]) * 32]
     store = [(k + bytes(32 - len(k)), len(k)) for k in keys]
     for n in range(3000):

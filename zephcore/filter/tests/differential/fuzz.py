@@ -8,9 +8,10 @@ protocol sessions, compared response by response (fuzzcmp.py names every excused
     fuzz.py record [FILE ... | --all]          re-record the oracle's responses into session files
     fuzz.py replay [FILE ... | --all]          replay session files against the native driver
     fuzz.py keep SEED [--name N]               keep a generated session under sessions/found/
-    fuzz.py selfcheck                          the oracle's own selfcheck.py cases, against the native driver
-                                               switched on first (PARITY #13); exit 0 when only the cases of
-                                               SELFCHECK_EXPECTED fail, each as it says
+    fuzz.py selfcheck                          the comparator's self-test, then the oracle's own selfcheck.py
+                                               cases, against the native driver switched on first (PARITY #13);
+                                               exit 0 when only the cases of SELFCHECK_EXPECTED fail, each as
+                                               it says
 
 Executables come from --oracle/--native, else they are built (oracle/build.py, build.py); the oracle
 from FILTER_ORACLE_SRC, or else from the clone fetch.py keeps in build-filter-tests/oracle-src.
@@ -169,8 +170,16 @@ class Outcome:
         self.tally = {}
 
 
+def states(items, native, env):
+    """What a dump and a more would answer before each command of a session, from a run of ours of its own."""
+    lines = [it for it in items if not it.startswith("#!")]
+    out = run_driver(native, [x for it in lines for x in ("dump", "more", it)], env)[0]
+    return list(zip(out[0::3], out[1::3]))
+
+
 def execute(items, oracle, native, env=None, aux=True, capacity=None):
-    """Both drivers on one session. capacity, when given, is what both must report."""
+    """Both drivers on one session. capacity, when given, is what both must report. Without the inserted dumps
+    (aux) the comparator learns the rules from states()."""
     ex = expand(items, aux)
     lines = [t for k, t in ex if k != "dir"]
     ref, ref_err, ref_rc = run_driver(oracle, lines, env)
@@ -189,6 +198,7 @@ def execute(items, oracle, native, env=None, aux=True, capacity=None):
             o.tally = {k: int(v) for k, v in (t.split("=") for t in line.split()[1:])}
     c = fuzzcmp.Comparator(scorer=rc_our is None or bool(rc_our[4]))
     o.cmp = c
+    known = [] if aux else states(items, native, env)
     j = 0
     for k, t in ex:   # every response is recorded; the comparator stops at the first mismatch
         if k == "dir":
@@ -201,6 +211,8 @@ def execute(items, oracle, native, env=None, aux=True, capacity=None):
         o.records.append((k, t, r, u))
         if o.mismatch is None:
             try:
+                if j < len(known):
+                    c.learn_state(*known[j])
                 c.feed(j, t, r, u, aux=k == "aux")
             except fuzzcmp.Mismatch as m:
                 o.mismatch = m
@@ -476,10 +488,23 @@ def capacity_executables(args, caps, cache, need_oracle=True):
     return cache[caps]
 
 
+def excused_lines(entries):
+    """The `!` lines of a session file, counted by the name of the difference."""
+    return collections.Counter(e.expect[0] for e in entries if e.kind == "cmd" and e.expect is not None)
+
+
+def tag_order(tag):
+    name, _, number = tag.partition("#")
+    return name, int(number) if number.isdigit() else 0
+
+
 def cmd_record(args):
     """Re-record each file's `<` lines from the oracle built at the file's capacity. The native driver runs
-    too, and each `!` line becomes what the comparator excuses there; any other difference is reported."""
+    too, and each `!` line becomes what the comparator excuses there; any other difference is reported.
+    Every changed `!` line is printed, and the number of excused differences by name, before and after."""
     bad = 0
+    before, after = collections.Counter(), collections.Counter()
+    changed = 0
     cache = {}
     for path in session_files(args):
         entries = sessions.load(path)
@@ -493,8 +518,11 @@ def cmd_record(args):
         o = execute(sessions.items(entries), oracle, native, aux=False, capacity=caps)
         cmds = [e for e in entries if e.kind == "cmd"]
         resp = [(r, u) for k, t, r, u in o.records if k != "dir"]
+        before.update(excused_lines(entries))
         notes = []
+        refs = 0
         for j, (e, (r, u)) in enumerate(zip(cmds, resp)):
+            refs += e.ref is not None and e.ref != r
             e.ref = r if r is not None else "(no response)"
             was, e.expect = e.expect, None
             if not sessions.matches(e.text, r or "", u or ""):
@@ -505,15 +533,24 @@ def cmd_record(args):
                     notes.append("command %d: UNEXPLAINED difference: oracle %r, ours %r" % (j, r, u))
                     bad += 1
             if e.expect != was:
-                notes.append("command %d: ! line was %s, is %s" % (j, was, e.expect))
+                changed += 1
+                notes.append("CHANGED ! line of command %d `%s`\n    was %s\n    is  %s" % (
+                    j, e.text[:120], *("! %s %s" % x if x else "none" for x in (was, e.expect))))
         if o.mismatch is not None:
             notes.append(o.mismatch.why if o.mismatch.signature == "crash" else
-                         "UNEXPLAINED: the comparator stopped at command %d: %s" % (o.mismatch.index, o.mismatch.why))
+                         "UNEXPLAINED: the comparator stopped at `%s`: %s" % (o.mismatch.cmd[:120], o.mismatch.why))
             bad += 1
+        after.update(excused_lines(entries))
         sessions.save(path, entries)
-        print("%s: %d commands recorded at capacity %s" % (name, len(cmds), ",".join(map(str, caps))))
+        print("%s: %d commands recorded at capacity %s, %d < lines changed" % (
+            name, len(cmds), ",".join(map(str, caps)), refs))
         for n in notes:
             print("  " + n)
+    print("excused differences: " + (", ".join(
+        "%s %d" % (tag, after[tag]) + (" (was %d)" % before[tag] if before[tag] != after[tag] else "")
+        for tag in sorted(before | after, key=tag_order)) or "none"))
+    print("%d ! lines changed%s; %d unexplained differences" % (
+        changed, ": read each one above" if changed else "", bad))
     return 1 if bad else 0
 
 
@@ -553,9 +590,12 @@ def cmd_replay(args):
     """Replay each file against the native driver built at the file's capacity."""
     env = SAN_ENV if args.sanitize else None
     bad = 0
+    excused = collections.Counter()
     cache = {}
     for path in session_files(args):
-        caps = sessions.declared_capacity(sessions.load(path), str(path))
+        entries = sessions.load(path)
+        excused.update(excused_lines(entries))
+        caps = sessions.declared_capacity(entries, str(path))
         exes = capacity_executables(args, caps, cache, need_oracle=args.with_oracle)
         if exes is None:
             print("skip %s (recorded at capacity %s, the given drivers hold another)" % (path, caps))
@@ -565,6 +605,8 @@ def cmd_replay(args):
         for p in problems:
             print("     " + p)
         bad += bool(problems)
+    print("excused differences: " + (", ".join("%s %d" % kv for kv in sorted(
+        excused.items(), key=lambda kv: tag_order(kv[0]))) or "none"))
     return 1 if bad else 0
 
 
@@ -593,13 +635,17 @@ def cmd_keep(args):
 
 
 def cmd_selfcheck(args):
-    """The oracle's self-check on the native driver: exit 0 when the only failures are SELFCHECK_EXPECTED."""
+    """The comparator's self-test, then the oracle's self-check on the native driver: exit 0 when the only failures
+    are SELFCHECK_EXPECTED."""
+    wrong = fuzzcmp.selftest()
+    for problem in wrong:
+        print("UNEXPECTED: " + problem)
     _, native = executables(args, need_oracle=False)
     import selfcheck
     os.environ.setdefault("ASAN_OPTIONS", "detect_leaks=0")
     os.environ.setdefault("UBSAN_OPTIONS", "print_stacktrace=1")
     failed = selfcheck.run(native, prelude=("cli on",), ours=True)   # the reference's fixture is on (PARITY #13)
-    bad = 0
+    bad = len(wrong)
     for name, (prefix, why) in SELFCHECK_EXPECTED.items():
         if name not in failed:
             print("UNEXPECTED: %s passed, but %s says it differs" % (name, why))

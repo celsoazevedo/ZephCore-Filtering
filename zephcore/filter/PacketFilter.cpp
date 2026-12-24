@@ -26,7 +26,7 @@ static_assert(sizeof(mesh::GroupChannel::secret) == FILTER_CHAN_SECRET_LEN,
 
 /* ---------------------------------------------------------------- packet hash */
 
-/* The packet hash the reference rolls prob= on and guards the stash with: SHA-256 over the payload type,
+/* The packet hash the reference rolls prob= on: SHA-256 over the payload type,
  * for TRACE the path length as upstream's 16-bit field (low byte, then 0), and the payload. */
 class PacketFilter::HashCache {
 public:
@@ -494,9 +494,20 @@ void PacketFilter::delChannel(int idx)
 	markEdited();
 }
 
+bool PacketFilter::readsContent() const
+{
+	if (!_enabled) return false;
+	if (FILTER_SPAM && spamMode() != SpamScorer::MODE_OFF) return true;
+	for (int i = 0; i < _num_rules; i++) {
+		const FilterRule &r = _rules[i].rule;
+		if (r.enabled && (r.type_mask == 0 || (r.type_mask & (FILTER_TYPE_GRP_TXT | FILTER_TYPE_GRP_DATA)))) return true;
+	}
+	return false;
+}
+
 int PacketFilter::searchChannelsByHash(const uint8_t *hash, mesh::GroupChannel dest[], int max_matches) const
 {
-	if (!_enabled) return 0;
+	if (!readsContent()) return 0;
 	int n = 0;
 	for (int i = 0; i < _num_channels && n < max_matches; i++) {
 		const FilterChannel &c = _channels[i];
@@ -626,25 +637,23 @@ void PacketFilter::noteRxRssi(const mesh::Packet *pkt, float rssi_dbm)
 	_rx_rssi.dbm = (int16_t)(dbm < INT16_MIN ? INT16_MIN : dbm > INT16_MAX ? INT16_MAX : dbm);
 }
 
-/* Work per call: at most FILTER_MAX_RULES rule matches, one SHA-256, and one advert-history test. */
+/* Work per call: at most FILTER_MAX_RULES rule matches, one SHA-256 (for prob=), and one
+ * advert-history test. */
 uint8_t PacketFilter::checkPacket(const mesh::Packet *pkt, uint64_t now_ms, const char *region, uint32_t est_air_ms)
 {
 	if (!_enabled) return FILTER_ACT_ALLOW;
 
-	HashCache hash(pkt);
-	const bool stash_matched = _stash.pkt == pkt;
-	uint8_t stash_hash[MAX_HASH_SIZE];
-	memcpy(stash_hash, _stash.hash, MAX_HASH_SIZE);
-	const uint8_t stash_verdict = _stash.verdict;
+	const bool stashed = _stash.pkt == pkt;
 	clearContentVerdict();
-	if (stash_matched && memcmp(hash.get(), stash_hash, MAX_HASH_SIZE) == 0) {
-		if (stash_verdict != FILTER_ACT_DROP) billEvaluated(est_air_ms);
-		return stash_verdict;
+	if (stashed) {
+		if (_stash.verdict != FILTER_ACT_DROP) billEvaluated(est_air_ms);
+		return _stash.verdict;
 	}
 
 	billEvaluated(est_air_ms);
 	const uint8_t type = pkt->getPayloadType();
 	uint8_t action = FILTER_ACT_ALLOW;
+	HashCache hash(pkt);
 	for (int i = 0; i < _num_rules; i++) {
 		RuleSlot &s = _rules[i];
 		if (!s.rule.enabled || filterRuleIsDeferred(s.rule)) continue;
@@ -670,16 +679,14 @@ void PacketFilter::onForwardAllowed(const mesh::Packet *pkt, uint64_t now_ms)
 
 /* Work per call: at most FILTER_MAX_RULES rule matches, each with a channel scan of at most
  * FILTER_MAX_CHANNELS and two pattern evaluations (bounded by FilterPattern's step budget), plus one
- * SHA-256 and one message for the spam scorer. */
+ * SHA-256 (for prob=) and one message for the spam scorer. */
 uint8_t PacketFilter::checkContent(const mesh::Packet *pkt, uint8_t type, const mesh::GroupChannel &channel,
 				   const uint8_t *data, size_t len, uint64_t now_ms, const char *region,
 				   uint32_t est_air_ms)
 {
 	clearContentVerdict();
-	if (!_enabled) return FILTER_ACT_ALLOW;
 	if (type != PAYLOAD_TYPE_GRP_TXT && type != PAYLOAD_TYPE_GRP_DATA) return FILTER_ACT_ALLOW;
-	const bool scoring = FILTER_SPAM && spamMode() != SpamScorer::MODE_OFF;
-	if (_num_rules == 0 && !scoring) return FILTER_ACT_ALLOW;
+	if (!readsContent()) return FILTER_ACT_ALLOW;
 
 	char sender[MAX_PACKET_PAYLOAD + 1];
 	char text[MAX_PACKET_PAYLOAD + 1];
@@ -704,7 +711,7 @@ uint8_t PacketFilter::checkContent(const mesh::Packet *pkt, uint8_t type, const 
 
 #if FILTER_SPAM
 	/* every text feeds the scorer's history, and it decides the ones no rule did */
-	if (parsed && scoring) {
+	if (parsed && _spam.mode() != SpamScorer::MODE_OFF) {
 		const uint8_t first_hop = pkt->isRouteFlood() && pkt->getPathHashCount() > 0 ? pkt->path[0] : 0;
 		const uint8_t chash = pkt->payload_len > 0 ? pkt->payload[0] : 0;
 		const uint8_t score = _spam.evaluate((uint32_t)(now_ms / 1000u), first_hop, chash, sender,
@@ -721,7 +728,6 @@ uint8_t PacketFilter::checkContent(const mesh::Packet *pkt, uint8_t type, const 
 	if (verdict == FILTER_ACT_DROP) billEvaluated(est_air_ms);
 
 	_stash.pkt = pkt;
-	memcpy(_stash.hash, hash.get(), MAX_HASH_SIZE);
 	_stash.verdict = verdict;
 	return verdict;
 }
