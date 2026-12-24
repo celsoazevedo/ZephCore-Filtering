@@ -18,7 +18,7 @@ Contents: [framing](#1-framing) · [escaping](#2-escaping) · [session](#3-sessi
 - A command line holds printable ASCII only (0x20 to 0x7E). Any other byte, including CR, makes the line an
   error. An empty line is an error.
 - The first space separates the verb from its arguments. For `cli` everything after that first space is one
-  argument, spaces included. For every other verb the line is split at each single space into fields, and an
+  argument, spaces included (and so for `jcli`). For every other verb the line is split at each single space into fields, and an
   empty field (two spaces in a row, a leading or trailing space) is an error.
 - A response is either `ok`, `ok <payload>`, or `err <reason>`. The reason is free text for humans. An `err`
   response means the command was malformed or refused **and changed nothing**.
@@ -77,13 +77,14 @@ restart it at 0, as a power cycle restarts the uptime.
 | `time <ms>` | Set the clock; `ms` must be `>= now` | `ok t=<now>` |
 | `adv <ms>` | Advance the clock by `ms` | `ok t=<now>` |
 | `cli` / `cli <text>` | One `filter` console command (below) | `ok <escaped reply>` |
+| `jcli` / `jcli <text>` | The same command by the word of release 1.19.1-f1, `jfilter` (below) | as `cli` |
 | `region <name>` | Define a region (below) | `ok` |
 | `self <hex>` | Set the node key: 1 to 32 bytes, zero-padded to 32 | `ok` |
-| `rx hex=<hex> snr=<n> region=<r> air=<ms> stock=<0\|1>` | Receive one packet ([§5](#5-rx-the-receive-sequence)) | `ok relay=… hook=… check=… content=… cand=… dec=…` or `ok badpkt` |
+| `rx hex=<hex> snr=<n> region=<r> air=<ms> stock=<0\|1> [rssi=<n>]` | Receive one packet ([§5](#5-rx-the-receive-sequence)) | `ok relay=… hook=… check=… content=… cand=… dec=…` or `ok badpkt` |
 | `loop` | One pass of the filter's main-loop hook (`FilterRules::loop`) | `ok save=<0\|1>` |
 | `flush` | Advance the clock by 3000 ms (the lazy-save delay), then `loop` | `ok t=<now> save=<0\|1>` |
-| `cfg get` | Read the configuration file | `ok hex=<bytes>`, or `ok none` when there is no file |
-| `cfg put` / `cfg put <hex>` | Make the configuration file exactly these bytes (empty without `<hex>`) and remove every other file the implementation keeps for its configuration (the reference's `.tmp` and `.bak`) | `ok` |
+| `cfg get` | Read the configuration (below) | `ok hex=<bytes>` and what those bytes do not hold, or `ok none` when there is no file |
+| `cfg put` / `cfg put <hex>` | Make the configuration file exactly these bytes (empty without `<hex>`) and remove every other file the implementation keeps for its configuration (the reference's `/fork_cfg`, and each file's `.tmp` and `.bak`) | `ok` |
 | `cfg rm` | Remove the configuration file and every other file the implementation keeps for it | `ok` |
 | `fs ls` | List every file | `ok` then ` <path>=<size>` per file, paths as fields, sorted bytewise |
 | `fs get <path>` | Read one file | as `cfg get` |
@@ -91,13 +92,15 @@ restart it at 0, as a power cycle restarts the uptime.
 | `fs rm <path>` | Remove one file (absent is fine) | `ok` |
 | `reboot` | Power cycle: destroy the filter (unsaved edits are lost), clock to 0, construct a new one, `begin()` on the same filesystem | `ok` |
 | `wipe` | Erase the whole filesystem, then `reboot` (a first boot) | `ok` |
-| `dump` | The complete observable state ([§6](#6-dump-format)) | `ok <fields>` |
+| `dump` | The state a version 7 file and its counters describe ([§6](#6-dump-format)) | `ok <fields>` |
+| `more` | The rest: dead pairs, the spam scorer, `src=`, and `rssi=` ([§6](#6-dump-format)) | `ok <fields>` |
 
 Any other verb, a wrong field count, a bad number, or a bad escape is `err`.
 
 **`cli`.** The argument is the escaped text the operator types after the word `filter` on the repeater
-console; `cli` alone is the bare `filter` command. ZephCore's port answers `jfilter` instead; its driver
-translates the word both ways (`../differential/README.md`). The driver decodes it, refuses it if it contains a NUL byte,
+console; `cli` alone is the bare `filter` command. ZephCore's port also answers `jfilter`, as an exact alias
+(PARITY #14): its driver sends that word for `jcli`. The reference has one word, so its driver treats both verbs
+alike. The driver decodes it, refuses it if it contains a NUL byte,
 skips leading spaces (as `MyMesh::handleCommand` does after the word), and passes the rest to the CLI
 (`filterCLI`). There is no length limit in the protocol; the reference refuses commands of 185 bytes or more
 itself. The reply is the C string the CLI wrote, escaped; the reply buffer (at least 160 bytes) is zeroed first.
@@ -113,16 +116,22 @@ does: `*` and `unscoped` are keywords; otherwise one leading `#` is ignored, an 
 that the **last** defined region whose name starts with the given text is taken.
 
 **`loop` / `flush`.** `save=1` means this call attempted to write the configuration (opened it for writing).
-Whether the write was committed is visible through `cfg get`. The reference retries a failed save every 3000 ms.
+Whether the write was committed is visible through `cfg get`. The timer is 3000 ms after the latest edit in both
+drivers; the reference's own is another (README, "Ours, and why").
 
-**Files.** The configuration file is the one file both implementations keep. Paths and any other files are
-implementation-specific: the reference keeps `/filter_cfg` and, around a save, `/filter_cfg.tmp` and
-`/filter_cfg.bak`. `cfg` is the portable view; `fs` is for debugging one implementation, and a driver that
-cannot offer it answers `err`.
+**Files.** Paths are implementation-specific: the reference imports `/filter_cfg` (version 7) and saves to
+`/fork_cfg`, with a `.tmp` and a `.bak` around a save. `cfg` is the portable view; `fs` is for debugging one
+implementation, and a driver that cannot offer it answers `err`. `cfg put` takes a version 7 file, with or without
+our extension block. `cfg get` answers with the bytes last put, or after a save:
+
+- the reference: `ok hex=<version 7 bytes>`, then what version 7 has no room for, when it is not the default:
+  ` dp=0|1 spam=<mode>:<threshold>`, and per rule with either condition ` more=<index> src=<hex> rssi=<interval>`;
+- ours: `ok hex=<the whole file>`, the extension block included. `../differential/cfgcodec.py` turns that into the
+  reference's form.
 
 ## 5. `rx`: the receive sequence
 
-Fields, any order, each exactly once:
+Fields, any order, each exactly once (`rssi` may be left out):
 
 | field | meaning |
 |---|---|
@@ -130,6 +139,7 @@ Fields, any order, each exactly once:
 | `snr` | the packet's SNR in quarter-dB, -128 to 127 (`Packet::_snr`) |
 | `region` | the arrival region `MyMesh` derived: `none` (no region: a direct packet, or a transport code that matched nothing), `*` (the wildcard, "unscoped"), or the escaped name of a region defined with `region` (exact stored name) |
 | `air` | the radio's airtime estimate for retransmitting this packet, in ms, 0 to 2^32-1 |
+| `rssi` | the radio's RSSI for this packet in quarter-dBm, -400000 to 400000; 0 when left out. The filter rounds it to whole dBm |
 | `stock` | 1 if the repeater's own forwarding checks that run after the filter would pass (repeat on, flood hop limits, and loop detection), else 0 |
 
 The region is taken as given for any route type. What a real repeater can produce: direct routes arrive with
@@ -147,12 +157,14 @@ reference's own `Dispatcher.cpp` and `Mesh.cpp` for it; this section restates wh
 header, transport codes (route 0 and 3), path-length byte, and path are complete; the payload would exceed 184
 bytes. A zero-length payload is accepted. Then `_snr = snr`.
 
-**Bracket.** The filter's stashed content verdict is cleared before and after everything below.
+**Bracket.** Before everything below, the filter is told the packet's RSSI, is shown the packet as a possible answer
+from a dead pair's target, whether or not it will be forwarded, and its stashed content verdict is cleared.
 
 **Group decrypt step.** Runs for GRP_TXT (5) and GRP_DATA (6) packets that are flood-routed or direct with
 no path hashes, with a payload of at least 4 bytes:
 
-1. candidates = the filter's `searchChannelsByHash(payload[0], max 4)` (0 when the filter is off);
+1. candidates = the filter's `searchChannelsByHash(payload[0], max 4)` (0 when the filter is off; ours also offers
+   none while nothing could use the content, PARITY #20);
 2. for each candidate in order, verify-and-decrypt `payload[1..]` with its key (HMAC-SHA-256 over the
    ciphertext keyed with the 32-byte zero-padded secret, first 2 bytes compared; then AES-128-ECB with the
    first 16 key bytes; the ciphertext must be a non-empty multiple of 16 bytes). The first success ends the
@@ -183,7 +195,9 @@ hook (a group one still runs the decrypt step).
 1. `check = checkPacket(packet, millis(), region, air if the filter is on else 0)`;
 2. if `check` is drop: the hook returns false;
 3. else if `stock` is 0, or the packet is flood-routed and `region` is `none`: returns false;
-4. else `onForwardAllowed(packet, millis())` and returns true.
+4. else, if the dead pairs refuse the request (a flood REQ or ANON_REQ from a pair whose requests go unanswered):
+   returns false;
+5. else `onForwardAllowed(packet, millis())` and returns true.
 
 **Response.** `ok relay=R hook=H check=C content=T cand=N dec=D`, all fields always present, in this order:
 
@@ -219,6 +233,11 @@ exclusive, `00` unset). `path` entries are comma-separated hex, each as long as 
 Then per channel, in store order: `chan=<index> name=<s> secret=<32 bytes, 64 hex, zero-padded>
 slen=<16|32> hash=<2 hex>`.
 
+`more` answers `ok`, then: `dp=0|1 pairs=<slots used> dead=<dead pairs> refreq=<requests refused>
+refanon=<logins refused> probes=<n> timedout=<pairs forgotten> spam=<mode, 0 off, 1 shadow, 2 drop>:<threshold>
+scored=<n> flagged=<n> dropped=<n> warm=<seconds of warm-up left>`, and for each rule with either condition
+`rule=<index> src=<hex> rssi=<interval, quarter-dBm>`.
+
 ## 7. What the sequence assumes
 
 The parts of a repeater that are not the filter are fixed as follows; a second driver must assume the same.
@@ -244,6 +263,5 @@ Compare whole response lines, except:
 Inputs whose result depends on the platform in the reference, which a fuzzer should not generate or should
 classify separately, are listed in the README.
 
-Responses depend on the filter's capacities (rules, channels, and advert origins). Each driver writes
-`capacity rules=R channels=C origins=O` on stderr at start-up, so a harness can check that the two it compares
-were built alike.
+Responses depend on the filter's capacities. Each driver writes `capacity rules=R channels=C bucket=B pairs=P` on
+stderr at start-up (ours adds `spam=0|1`), so a harness can check that the two it compares were built alike.
