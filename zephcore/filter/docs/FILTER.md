@@ -1074,8 +1074,8 @@ settings. Those rules stay switched off: put the condition back with `filter rep
 
 ## What the filter costs
 
-- **Memory.** Compared with ZephCore's repeater, on or off: about <CHECK: 17> KB of RAM and <CHECK: 24> KB of flash on
-  an nRF52, and <CHECK: 3> KB and <CHECK: 19> KB on a board with 64 KB of RAM. About 4 KB of the RAM is the spam
+- **Memory.** Compared with ZephCore's repeater, on or off: about 17 KB of RAM and 24 KB of flash on
+  an nRF52, and 3 KB and 19 KB on a board with 64 KB of RAM. About 4 KB of the RAM is the spam
   scorer's, used even while it is off.
 - **Decryption.** Group messages are decrypted only while the spam scorer is on, or an enabled rule can match them. A
   rule without `type=` can, so add one where it fits: `type=advert hops=[3,*]` needs no decryption, `hops=[3,*]` does.

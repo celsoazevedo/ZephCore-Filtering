@@ -48,7 +48,7 @@ For the filter, see the [guide](zephcore/filter/docs/FILTER.md), the
 - Updates keep your filter settings. See
   [Upgrading and going back](zephcore/filter/docs/FILTER.md#upgrading-and-going-back).
 - Versions read `1.19.1-zephcore-f2`: the ZephCore base, then this fork's revision.
-- The filter costs about <CHECK: 17> KB of RAM and <CHECK: 24> KB of flash more than ZephCore's repeater, less on
+- The filter costs about 17 KB of RAM and 24 KB of flash more than ZephCore's repeater, less on
   small-RAM boards.
 - To build it, follow ZephCore's [build guide](https://github.com/liquidraver/ZephCore/blob/master/docs/BUILDING.md)
   in this repository.
