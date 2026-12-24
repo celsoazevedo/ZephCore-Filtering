@@ -1,3 +1,6 @@
+> [!NOTE]
+> This version uses the `filter` command.
+
 This is [ZephCore 1.18.3](https://github.com/liquidraver/ZephCore/releases/tag/1.18.3-zephcore) plus the packet filter. It reports itself as `1.18.3-zephcore-f1`: `f` for filter, `1` for this fork's first release on ZephCore 1.18.3.
 
 > [!WARNING]
