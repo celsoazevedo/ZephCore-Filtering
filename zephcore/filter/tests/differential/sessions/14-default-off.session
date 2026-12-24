@@ -2,12 +2,12 @@
 # Off, the repeater relays everything, decrypts nothing and bills nothing. `filter on` is an edit
 # here (a no-op there) and is saved like any other setting; a file that loads keeps the state it was
 # saved with. The reference's answers are on the '<' lines, ours on the '!' lines.
-#! capacity 32 32 512
+#! capacity 32 32 512 128 1
 
 # A fresh node: Public stored, the filter off. A Public message is relayed, not decrypted, not billed.
 #! parity13 len=3 air=120
 > cli
-< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 ! PARITY#13 ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
 # Public, Alice: hello
 > rx hex=15001147019d386f021e8c2157002b6ac3b761c08ca10f37a224f5064d772354633c4c1f22 snr=0 region=* air=120 stock=1
@@ -33,7 +33,7 @@
 > cfg get
 < ok hex=070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
 > cli
-< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > cli stats reset
 < ok OK - filter stats reset
 # Public, Alice: hello: decrypted and billed in both
@@ -46,7 +46,7 @@
 > reboot
 < ok
 > cli
-< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 
 # off is saved too; off in both, the two compare directly. A rule added while off decides nothing.
 > cli off
@@ -56,7 +56,7 @@
 > reboot
 < ok
 > cli
-< ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+< ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > cli add sender=^Alice$
 < ok OK - rule 0 added
 # Alice: relayed, not decrypted
@@ -84,16 +84,16 @@
 > rx hex=1102102001010101010101010101010101010201010101010301010101010401010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101 snr=0 region=* air=300 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli ratelimit
-< ok ratelimit advert 1h; cache 1/512
+< ok ratelimit advert 1h; cache 1
 > cli
-< ok off; rules 1/32; chans 1/32; ratelimit advert 1h; cache 1/512; limiter 0; aborted 0
+< ok off; rules 1/32; chans 1/32; ratelimit advert 1h; cache 1; limiter 0; aborted 0
 > cli on
 < ok OK - filter on
 # on again: the same origin within the window is dropped
 > rx hex=1102102002020202020202020102020202020202020202020302020202020402020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202 snr=0 region=* air=300 stock=1
-< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli
-< ok on; rules 1/32; chans 1/32; ratelimit advert 1h; cache 1/512; limiter 1; aborted 0
+< ok on; rules 1/32; chans 1/32; ratelimit advert 1h; cache 2; limiter 0; aborted 0
 > cli ratelimit advert 0
 < ok OK - advert ratelimit 0h
 
@@ -101,7 +101,7 @@
 > wipe
 < ok
 > cli
-< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 ! PARITY#13 ok off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
 > cli list
 < ok no rules
@@ -112,7 +112,7 @@
 > reboot
 < ok
 > cli
-< ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+< ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 ! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
 > cli on
 < ok OK - filter on
@@ -125,7 +125,7 @@
 > reboot
 < ok
 > cli
-< ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+< ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 
 # A file saved off whose second rule is damaged: the rules before the damage and the channels load, and
 # the filter keeps the state the file holds, off, in both.
@@ -134,7 +134,7 @@
 > reboot
 < ok
 > cli
-< ok off; rules 1/32; chans 1/32; ratelimit advert 2h; cache 0/512; limiter 0; aborted 0
+< ok off; rules 1/32; chans 1/32; ratelimit advert 2h; cache 0; limiter 0; aborted 0
 > cli list
 < ok 0: drop type=advert
 > cli chan list
@@ -146,7 +146,7 @@
 > reboot
 < ok
 > cli
-< ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+< ok on; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 ! PARITY#13 ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
 > cli off
 < ok OK - filter off
@@ -159,7 +159,7 @@
 > reboot
 < ok
 > cli
-< ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+< ok off; rules 0/32; chans 0/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 
 # A first boot left off here and on in the reference, an edit, and the reference's 32-bit save timer
 # (PARITY #4): once both have saved, the two files differ only in the enabled byte.

@@ -1,5 +1,5 @@
 # throttle= and prob= (FILTER.md: prob, throttle). Times are uptime ms.
-#! capacity 32 32 512
+#! capacity 32 32 512 128 1
 # The filter starts off here and on in the reference (PARITY.md #13): switch it on.
 > cli on
 < ok OK - filter on

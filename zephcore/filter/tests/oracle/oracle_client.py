@@ -102,11 +102,11 @@ class Oracle:
         """Run `filter <text>`; returns the reply as str (latin-1, byte for byte)."""
         return unesc(self.ok("cli " + esc(text))).decode("latin-1")
 
-    def rx(self, wire, snr=0, region="*", air=0, stock=1):
-        """Receive one packet; returns the response fields as a dict."""
+    def rx(self, wire, snr=0, region="*", air=0, stock=1, rssi=None):
+        """Receive one packet; returns the response fields as a dict. rssi: quarter-dBm, None to leave it out."""
         reg = region if region in ("*", "none") else esc(region, space=True)
-        resp = self.ok("rx hex=%s snr=%d region=%s air=%d stock=%d" %
-                       (wire.hex(), snr, reg, air, stock))
+        resp = self.ok("rx hex=%s snr=%d region=%s air=%d stock=%d%s" %
+                       (wire.hex(), snr, reg, air, stock, "" if rssi is None else " rssi=%d" % rssi))
         if resp == "badpkt":
             return {"badpkt": True}
         return dict(f.split("=", 1) for f in resp.split(" "))

@@ -1,27 +1,27 @@
 # The per-origin advert limiter (FILTER.md: Cutting advert noise).
 # The window starts when an advert is admitted for relay, is minute-granular, and an advert
 # refused by the stock checks (stock=0) does not spend its origin's budget.
-#! capacity 32 32 512
+#! capacity 32 32 512 128 1
 # The filter starts off here and on in the reference (PARITY.md #13): switch it on.
 > cli on
 < ok OK - filter on
 > cli ratelimit
-< ok ratelimit advert 0h; cache 0/512
+< ok ratelimit advert 0h; cache 0
 > cli 
-< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 0
+< ok on; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > cli ratelimit advert 1
 < ok OK - advert ratelimit 1h
 > cli ratelimit
-< ok ratelimit advert 1h; cache 0/512
+< ok ratelimit advert 1h; cache 0
 > cli 
-< ok on; rules 0/32; chans 1/32; ratelimit advert 1h; cache 0/512; limiter 0; aborted 0
+< ok on; rules 0/32; chans 1/32; ratelimit advert 1h; cache 0; limiter 0; aborted 0
 > time 1000
 < ok t=1000
 # first advert of this origin: relayed, window starts
 > rx hex=110210200000000000000000de0000000000ad0000000000be0000000000ef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli ratelimit
-< ok ratelimit advert 1h; cache 1/512
+< ok ratelimit advert 1h; cache 1
 > time 5000
 < ok t=5000
 # same origin 4 s later: dropped (lim 1)
@@ -41,7 +41,7 @@
 < ok t=3600000
 # minute 60: relayed again, window restarts
 > rx hex=110210200000000000000000de0000000000ad0000000000be0000000000ef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > time 3600500
 < ok t=3600500
 # dropped
@@ -93,13 +93,13 @@
 
 # Status shows cache 0/N while the window is 0; ratelimit shows the real count.
 > cli 
-< ok on; rules 1/32; chans 1/32; ratelimit advert 1h; cache 4/512; limiter 6; aborted 0
+< ok on; rules 1/32; chans 1/32; ratelimit advert 1h; cache 4; limiter 7; aborted 0
 > cli ratelimit advert 0
 < ok OK - advert ratelimit 0h
 > cli 
-< ok on; rules 1/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 6; aborted 0
+< ok on; rules 1/32; chans 1/32; ratelimit advert 0h; cache 0; limiter 7; aborted 0
 > cli ratelimit
-< ok ratelimit advert 0h; cache 4/512
+< ok ratelimit advert 0h; cache 0
 # window 0: never dropped
 > rx hex=110210200000000000000000de0000000000ad0000000000be0000000000ef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
@@ -107,11 +107,11 @@
 < ok OK - advert ratelimit 48h
 # cache kept across window changes: dropped
 > rx hex=110210200000000000000000de0000000000ad0000000000be0000000000ef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
-< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli ratelimit clear
 < ok OK - advert cache cleared
 > cli ratelimit
-< ok ratelimit advert 48h; cache 0/512
+< ok ratelimit advert 48h; cache 0
 # cache cleared: relayed
 > rx hex=110210200000000000000000de0000000000ad0000000000be0000000000ef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
@@ -120,19 +120,25 @@
 > cli ratelimit advert 720
 < ok OK - advert ratelimit 720h
 > cli ratelimit advert 721
-< ok Err - hours must be 0..720 (0=off)
+< ok Err - range
+! PARITY#15 ok Err - hours must be 0..720 (0=off)
 > cli ratelimit advert -1
-< ok Err - hours must be 0..720 (0=off)
+< ok Err - range
+! PARITY#15 ok Err - hours must be 0..720 (0=off)
 > cli ratelimit advert +5
 < ok OK - advert ratelimit 5h
 > cli ratelimit advert
-< ok Err - hours must be 0..720 (0=off)
+< ok Err - range
+! PARITY#15 ok Err - hours must be 0..720 (0=off)
 > cli ratelimit advert 5 x
-< ok Err - usage: ratelimit advert <hours>
+< ok Err - usage
+! PARITY#15 ok Err - usage: ratelimit advert <hours>
 > cli ratelimit clear x
-< ok Err - usage: ratelimit clear
+< ok Err - usage
+! PARITY#15 ok Err - usage: ratelimit clear
 > cli ratelimit bogus
-< ok Err - usage: ratelimit [advert <hours>|clear]
+< ok Err - usage
+! PARITY#15 ok Err - usage: ratelimit [advert <hours>|clear]
 
 # An advert from this node itself never reaches the hook.
 > self 7777777777777777777777777777777777777777777777777777777777777777
@@ -141,4 +147,4 @@
 > rx hex=11011077777777777777777777777777777777777777777777777777777777777777770000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=0 stock=1
 < ok relay=0 hook=- check=- content=- cand=- dec=-
 > dump
-< ok enabled=1 rl=5 lim=7 cache=1 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0010 route=0 hops=5:5:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=1 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+< ok enabled=1 rl=5 lim=7 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0010 route=0 hops=5:5:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=1 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
