@@ -782,8 +782,9 @@ TEST(limiterFalsePositives, "FILT-CORE-057", "Origins never relayed are refused 
 	for (int q = 0; q < 200000; q++) CHECK(!held(lim, advertOf(randomKey(rng)), 7 * slice));
 }
 
-/* A map of origin to the minute it was recorded, against the limiter, over five windows or more of traffic. */
-static void compareWithMap(const Window &w, uint32_t seed, uint64_t start_ms)
+/* The minute each origin was recorded, against the limiter, over five windows or more of traffic. Adds the new
+ * origins refused, and how many a Bloom filter would refuse, to all_wrong and all_predicted. */
+static void compareWithMap(const Window &w, uint32_t seed, uint64_t start_ms, int &all_wrong, double &all_predicted)
 {
 	uint32_t rng = seed;
 	auto below = [&](uint64_t n) {
@@ -798,10 +799,11 @@ static void compareWithMap(const Window &w, uint32_t seed, uint64_t start_ms)
 	std::vector<Key> regular;
 	for (int i = 0; i < 3 * FILTER_ADVERT_BUCKET_BYTES; i++) regular.push_back(randomKey(rng));
 	const uint64_t mean_ms = w.hours * HOUR / (3 * regular.size());
-	/* a full small bucket holds back few by mistake: more events for as many of them */
-	const int events = (FILTER_ADVERT_BUCKET_BYTES < 512 ? 80000 : 20000) + 20 * (int)regular.size();
+	/* a full small bucket holds back few by mistake: more events for enough of them */
+	const int events = (FILTER_ADVERT_BUCKET_BYTES < 512 ? 40000 : 20000) + 20 * (int)regular.size();
 
-	std::map<Key, uint64_t> admitted;     /* origin -> minute */
+	const uint64_t NEVER = UINT64_MAX;
+	std::vector<uint64_t> admitted(regular.size(), NEVER);   /* minute; an origin seen once is not asked about again */
 	std::map<uint64_t, int> per_slice;    /* slice -> origins admitted in it */
 	uint64_t now = start_ms;
 	uint32_t drops = 0;
@@ -815,19 +817,18 @@ static void compareWithMap(const Window &w, uint32_t seed, uint64_t start_ms)
 		const uint64_t slice = minute / w.slice;
 
 		const bool once = below(8) == 0;
-		const Key k = once ? randomKey(rng) : regular[below(regular.size())];
-		const mesh::Packet p = advertOf(k);
-		const auto it = admitted.find(k);
-		const bool must_drop = it != admitted.end() && slice - it->second / w.slice < BUCKETS;
+		const size_t who = once ? 0 : below(regular.size());
+		const mesh::Packet p = advertOf(once ? randomKey(rng) : regular[who]);
+		const uint64_t since = once ? NEVER : admitted[who];
+		const bool must_drop = since != NEVER && slice - since / w.slice < BUCKETS;
 		/* the documented window: held for all of it, gone after the window rounded up to slices plus one */
-		if (it != admitted.end() && minute - it->second <= 60u * w.hours) CHECK(must_drop);
-		if (it != admitted.end() && minute - it->second >= 8 * w.slice) CHECK(!must_drop);
+		if (since != NEVER && minute - since <= 60u * w.hours) CHECK(must_drop);
+		if (since != NEVER && minute - since >= 8 * w.slice) CHECK(!must_drop);
 
 		int live = 0;
 		double pass = 1.0;
-		for (uint64_t s = slice < BUCKETS - 1 ? 0 : slice - (BUCKETS - 1); s <= slice; s++) {
-			const auto n = per_slice.find(s);
-			if (n == per_slice.end()) continue;
+		const uint64_t oldest = slice < BUCKETS - 1 ? 0 : slice - (BUCKETS - 1);
+		for (auto n = per_slice.lower_bound(oldest); n != per_slice.end(); ++n) {
 			live += n->second;
 			if (once) pass *= 1.0 - bloomRate(n->second);
 		}
@@ -846,7 +847,7 @@ static void compareWithMap(const Window &w, uint32_t seed, uint64_t start_ms)
 			lim.recordForward(&p, now);
 			if (below(4) == 0) lim.recordForward(&p, now);
 			if (per_slice[slice] < FILTER_ADVERT_BUCKET_ORIGINS) {
-				admitted[k] = minute;
+				if (!once) admitted[who] = minute;
 				per_slice[slice]++;
 				live++;
 			}
@@ -855,7 +856,7 @@ static void compareWithMap(const Window &w, uint32_t seed, uint64_t start_ms)
 		CHECK(lim.drops() == drops);
 		if (below(20000) == 0) {
 			lim.clearCache();
-			admitted.clear();
+			admitted.assign(regular.size(), NEVER);
 			per_slice.clear();
 		}
 		if (below(5000) == 0) lim.setHours(w.hours);   /* the same window changes nothing */
@@ -867,18 +868,24 @@ static void compareWithMap(const Window &w, uint32_t seed, uint64_t start_ms)
 			predicted);
 	}
 	CHECK(predicted > 10.0 && fabs(wrong - predicted) <= 0.1 * predicted + slack);
+	all_wrong += wrong;
+	all_predicted += predicted;
 }
 
 TEST(limiterModel, "FILT-CORE-058", "Long random traffic agrees with a map of origin to minute, but for the predicted false positives")
 {
 	uint32_t seed = 0x058;
+	int wrong = 0;
+	double predicted = 0;
 	for (const Window &w : WINDOWS) {
-		compareWithMap(w, seed++, 0);
+		compareWithMap(w, seed++, 0, wrong, predicted);
 		/* across 2^32 ms, and from 40 years up */
 		const uint64_t before = w.hours * HOUR * 2;
-		compareWithMap(w, seed++, before < (1ull << 32) ? (1ull << 32) - before : 0);
-		compareWithMap(w, seed++, (1ull << 40) + 12345678);
+		compareWithMap(w, seed++, before < (1ull << 32) ? (1ull << 32) - before : 0, wrong, predicted);
+		compareWithMap(w, seed++, (1ull << 40) + 12345678, wrong, predicted);
 	}
+	/* one run of a small history predicts too few to tell none from enough; all of them do not */
+	CHECK(predicted > 100.0 && fabs(wrong - predicted) <= 0.1 * predicted + 4.0 * sqrt(predicted));
 }
 
 TEST(limiterLongUptime, "FILT-CORE-059", "The same adverts get the same answers at any uptime, across 2^32 ms and its multiples")
