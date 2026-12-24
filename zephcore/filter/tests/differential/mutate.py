@@ -3,7 +3,7 @@
 """Self-test of the differential fuzzer: build the native driver from a copy of zephcore/filter with one
 deliberate defect, fuzz it against the oracle, and report how fast the defect is found.
 
-    mutate.py [--only NAME ...] [--sessions N] [--jobs J] [--keep]
+    mutate.py [--capacity SIZE] [--only NAME ...] [--sessions N] [--jobs J] [--keep]
 
 Each copy lives in a temporary directory (deleted afterwards unless --keep); the repository is never
 modified. Needs the oracle (built as ../oracle/README.md says) and CMake/Ninja on PATH.
@@ -33,8 +33,8 @@ MUTATIONS = [
      'case FILTER_ACT_ALLOW:\n\t\treturn "drop";\n\tcase FILTER_ACT_DROP:\n\t\treturn "allow";',
      "driver: the allow and drop verdicts swapped in the rx response"),
     ("stash-not-cleared", "tests/support/filter_mesh.h",
-     "\t\t_packet_filter.clearContentVerdict();\n\t\treturn Mesh::onRecvPacket(pkt);",
-     "\t\treturn Mesh::onRecvPacket(pkt);",
+     "\t\t_packet_filter.noteReply(packet, k_uptime_get());\n\t\t_packet_filter.clearContentVerdict();\n",
+     "\t\t_packet_filter.noteReply(packet, k_uptime_get());\n",
      "wiring: the content verdict is not cleared before a receive (a stale verdict can reach the next packet)"),
     ("content-drop-ignored", "tests/support/filter_mesh.h",
      "\t\t\tpacket->markDoNotRetransmit();",
@@ -44,10 +44,10 @@ MUTATIONS = [
      "\t\t\t\t\t\t\t       packetFilterRegion(recv_pkt_region), air_ms)) ==\n\t\t    FILTER_ACT_DROP) {",
      "\t\t\t\t\t\t\t       NULL, air_ms)) ==\n\t\t    FILTER_ACT_DROP) {",
      "wiring: content rules see no arrival region"),
-    ("window-off-by-one", "AdvertLimiter.cpp",
-     "now_min - _cache[idx].stamp_min >= window_min",
-     "now_min - _cache[idx].stamp_min > window_min",
-     "filter: the advert window lasts one minute longer"),
+    ("window-rounded-down", "AdvertLimiter.cpp",
+     "((uint32_t)_hours * 60 + FILTER_ADVERT_BUCKETS - 2)",
+     "((uint32_t)_hours * 60)",
+     "filter: the advert window's slices are rounded down, not up"),
     ("window-before-stock", "tests/support/filter_mesh.h",
      "\t\tif (packetFilterDrops(packet)) return false;\n\t\tif (!stock_checks_pass) return false;",
      "\t\tif (packetFilterDrops(packet)) return false;\n\t\t_packet_filter.onForwardAllowed(packet, k_uptime_get());\n"
@@ -70,18 +70,50 @@ MUTATIONS = [
      "return (x % 100) < prob;",
      "return (x % 100) <= prob;",
      "filter: prob= decides one more percent of packets"),
-    ("cache-evicts-newest", "AdvertLimiter.cpp",
-     "_head = (_head + 1) % FILTER_ADVERT_CACHE_SIZE;",
-     "_head = (_head + FILTER_ADVERT_CACHE_SIZE - 1) % FILTER_ADVERT_CACHE_SIZE;",
-     "filter: a full advert cache evicts the wrong entry"),
+    ("bucket-not-cleared", "AdvertLimiter.cpp",
+     "\t\t\tmemset(_bits[_head], 0, sizeof(_bits[_head]));\n",
+     "",
+     "filter: the advert history keeps the origins of a slice that fell out of the window"),
     ("default-on", "PacketFilter.cpp",
      "\t_enabled = false;\n\t_dirty = false;",
      "\t_enabled = true;\n\t_dirty = false;",
      "filter: a node with no usable config file starts with the filter on (PARITY #13 reverted)"),
+    ("rssi-not-noted", "tests/support/filter_mesh.h",
+     "\t\t_packet_filter.noteRxRssi(packet, _radio->getLastRSSI());\n",
+     "",
+     "wiring: rssi= never learns the packet's signal strength"),
+    ("no-keys-for-data", "PacketFilter.cpp",
+     "(r.type_mask & (FILTER_TYPE_GRP_TXT | FILTER_TYPE_GRP_DATA))",
+     "(r.type_mask & FILTER_TYPE_GRP_TXT)",
+     "filter: channel data is not decrypted for a rule that reads it (PARITY #20 goes too far)"),
+    ("no-keys-for-scorer", "PacketFilter.cpp",
+     "\tif (FILTER_SPAM && spamMode() != SpamScorer::MODE_OFF) return true;\n",
+     "",
+     "filter: messages are not decrypted for the scorer alone (PARITY #20 goes too far)"),
+    ("hold-boundary", "DeadPairs.cpp",
+     "age(now, s->t_fwd) < HOLD_MIN",
+     "age(now, s->t_fwd) <= HOLD_MIN",
+     "filter: a dead pair's probe comes a minute late"),
+    ("message-does-not-revive", "DeadPairs.cpp",
+     "type != PAYLOAD_TYPE_PATH && type != PAYLOAD_TYPE_TXT_MSG",
+     "type != PAYLOAD_TYPE_PATH",
+     "filter: a TXT_MSG from the target does not revive a dead pair"),
+    ("extended-rule-enabled", "FilterCodec.cpp",
+     "r.enabled && !filterRuleIsExtended(r) ? 1 : 0",
+     "r.enabled ? 1 : 0",
+     "filter: a rule with src= or rssi= is stored enabled in its version 7 record (PARITY #16)"),
+    ("scorer-not-restarted", "FilterCli.cpp",
+     "if (switched_on) filter",
+     "if (switched_on && false) filter",
+     "filter: `on` leaves the scorer warmed up (PARITY #27)"),
+    ("scorer-always-restarted", "FilterCli.cpp",
+     "switched_on = on && !filter.isEnabled();",
+     "switched_on = on;",
+     "filter: `on` restarts the scorer although the filter was on (PARITY #27)"),
 ]
 
 
-def build_mutant(name, rel, old, new, workdir):
+def build_mutant(name, rel, old, new, workdir, capacity=fuzz.fuzzgen.DEFAULT_CAPACITY):
     copy = pathlib.Path(workdir) / name / "filter"
     shutil.copytree(FILTER, copy, ignore=shutil.ignore_patterns("__pycache__", "build*"))
     path = copy / rel
@@ -91,7 +123,8 @@ def build_mutant(name, rel, old, new, workdir):
     path.write_text(text.replace(old, new, 1))
     build = pathlib.Path(workdir) / name / "build"
     cmake = shutil.which("cmake")
-    cfg = [cmake, "-S", str(copy / "tests" / "differential"), "-B", str(build), "-DFILTER_NATIVE_REPO=%s" % REPO]
+    cfg = [cmake, "-S", str(copy / "tests" / "differential"), "-B", str(build), "-DFILTER_NATIVE_REPO=%s" % REPO,
+           "-DFILTER_NATIVE_CAPACITY=" + ",".join(map(str, capacity))]
     if shutil.which("ninja"):
         cfg += ["-G", "Ninja"]
     for cmd in (cfg, [cmake, "--build", str(build)]):
@@ -101,11 +134,11 @@ def build_mutant(name, rel, old, new, workdir):
     return str(build / "filter_native")
 
 
-def hunt(oracle, native, sessions, jobs, out, seed=1):
+def hunt(oracle, native, sessions, jobs, out, seed=1, capacity=fuzz.fuzzgen.DEFAULT_CAPACITY):
     """Sessions until the first mismatch: (sessions run, commands run, seconds, signature, file, shrunk size)."""
     t0 = time.time()
     commands = 0
-    jobs_it = ((seed + i, oracle, native, None, out, None, True, fuzz.fuzzgen.DEFAULT_CAPACITY)
+    jobs_it = ((seed + i, oracle, native, None, out, None, True, capacity)
                for i in range(sessions))
     n = 0
     with multiprocessing.Pool(jobs) as pool:
@@ -121,6 +154,7 @@ def hunt(oracle, native, sessions, jobs, out, seed=1):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--oracle", help="oracle executable (default: build it)")
+    ap.add_argument("--capacity", default="default", help="of both drivers (some defects show at one size alone)")
     ap.add_argument("--only", nargs="*", help="mutation names")
     ap.add_argument("--sessions", type=int, default=2000, help="give up after this many sessions")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
@@ -129,16 +163,20 @@ def main():
     if args.oracle is None:
         sys.path.insert(0, str(HERE.parent / "oracle"))
         import build as obuild
-        args.oracle = str(obuild.build(quiet=True))
+        args.oracle = str(obuild.build(quiet=True, capacity=args.capacity))
+    caps = fuzz.parse_capacity(args.capacity)
     workdir = tempfile.mkdtemp(prefix="filter-mutants-")
     missed = 0
     try:
+        for name, rel, old, _, _ in MUTATIONS:
+            if old not in (FILTER / rel).read_text():
+                sys.exit("%s: its text is no longer in %s" % (name, rel))
         for name, rel, old, new, what in MUTATIONS:
             if args.only and name not in args.only:
                 continue
-            exe = build_mutant(name, rel, old, new, workdir)
+            exe = build_mutant(name, rel, old, new, workdir, caps)
             n, cmds, secs, sig, path, small = hunt(args.oracle, exe, args.sessions, args.jobs,
-                                                   str(pathlib.Path(workdir) / name / "out"))
+                                                   str(pathlib.Path(workdir) / name / "out"), capacity=caps)
             if sig is None:
                 missed += 1
                 print("MISSED  %-26s after %d sessions (%d commands, %.1f s): %s" % (name, n, cmds, secs, what))

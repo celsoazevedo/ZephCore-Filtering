@@ -52,8 +52,9 @@ bool RepeaterMesh::packetFilterDrops(const mesh::Packet *packet)
 	       FILTER_ACT_DROP;
 }
 
-/* Once per reception, before the seen table: the packet's RSSI is still the radio's last (received packets are
- * processed at once), a reply revives its pairs, and the content verdict covers one packet. */
+/* Once per reception, before the seen table: the RSSI is the radio's last, which is this packet's unless another
+ * one finished in the short gap since (as with the SNR); a reply revives its pairs, and the content verdict covers
+ * one packet. */
 void RepeaterMesh::packetFilterReceives(const mesh::Packet *packet)
 {
 	_packet_filter.noteRxRssi(packet, _radio->getLastRSSI());

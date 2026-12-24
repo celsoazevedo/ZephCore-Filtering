@@ -397,16 +397,18 @@ TEST(LimiterJudgesFloodAdverts, "FILT-CORE-113",
 	CHECK(f.limiterDrops() == 3);
 }
 
-/* The reference held 512 origins before 06cfe802; its Bloom history has no such limit. An advert held back for
+/* The reference held 512 origins before 06cfe802; its Bloom history has no such limit, and a build with smaller
+ * buckets takes FILTER_ADVERT_BUCKET_ORIGINS a slice (FILT-CORE-182). An advert held back for
  * an origin never relayed (a false positive) is not relayed, and counts among those held back below. */
 TEST(LimiterNoOriginLimit, "FILT-CORE-114",
-     "The advert history forgets no origin within the window, however many are relayed; an all-zero key is no special case")
+     "The advert history forgets no origin it took within the window, however many it takes; an all-zero key is no special case")
 {
 	PacketFilter f;
 	fixture(f);
 	f.setAdvertRatelimit(2);
-	for (uint32_t k = 1; k <= 545; k++) relay(f, advertOf(k), 0);
-	for (uint32_t k = 1; k <= 545; k++) {
+	const uint32_t origins = FILTER_ADVERT_BUCKET_ORIGINS < 545 ? FILTER_ADVERT_BUCKET_ORIGINS : 545;
+	for (uint32_t k = 1; k <= origins; k++) relay(f, advertOf(k), 0);
+	for (uint32_t k = 1; k <= origins; k++) {
 		const mesh::Packet p = advertOf(k);
 		CHECK(f.checkPacket(&p, 1000, "unscoped", 0) == DROP);
 	}
