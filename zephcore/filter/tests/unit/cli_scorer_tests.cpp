@@ -269,6 +269,10 @@ TEST(CliSpam, "FILT-CLI-146", "spam: off at first, modes, threshold, reset, warm
 	n.saved();
 	n.expect("spam threshold 70", "OK - spam threshold 70");
 	CHECK(n.f.spamThreshold() == 70 && n.f.isDirty() && n.f.takeEdited());
+	for (const char *edge : { "1", "100" }) {
+		n.expect(std::string("spam threshold ") + edge, std::string("OK - spam threshold ") + edge);
+	}
+	n.expect("spam threshold 70", "OK - spam threshold 70");
 	n.saved();
 	for (const char *c : { "spam threshold", "spam threshold 0", "spam threshold 101", "spam threshold -1",
 			       "spam threshold x", "spam threshold 70x" }) {
