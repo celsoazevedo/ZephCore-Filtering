@@ -1,7 +1,7 @@
 # Device checks for the packet filter
 
 Tools that run the real repeater firmware and drive its console: `check.py` (console replies, saving,
-capacity, factory reset, damaged files, received packets, ZephCore's own filter beside this one, and remote
+capacity, factory reset, damaged files, received packets, the absence of ZephCore's own filter, and remote
 admin), `shadow.py` (experimental: live traffic against a prediction), and `nativesim/` (the same firmware as
 a Linux process).
 
@@ -24,7 +24,7 @@ west build -b rak4631 zephcore --pristine -- -DEXTRA_CONF_FILE="boards/common/re
 ```
 
 Flash it the way you always do. Repeater builds include the filter, switched off: a node with no saved
-filter configuration relays everything and decrypts nothing until `jfilter on`.
+filter configuration relays everything and decrypts nothing until `filter on`.
 
 Optional, to let the tool count flash writes: add `;boards/common/debug.conf` to `EXTRA_CONF_FILE`. Log
 lines then appear on the console, and if `Saved filter to /lfs/repeater/jfilter` shows up there, the
@@ -35,9 +35,9 @@ lines then appear on the console, and if `Saved filter to /lfs/repeater/jfilter`
 Open the serial console, send these three commands, and close the console again:
 
 ```text
-jfilter
-jfilter list
-jfilter chan list
+filter
+filter list
+filter chan list
 ```
 
 A fresh filter answers `off; rules 0/32; chans 1/32; ratelimit advert 0h; cache 0/512; limiter 0;
@@ -45,17 +45,17 @@ aborted 0`, `no rules`, and `0:Public:11`. On a board with 64 KB of RAM or less 
 example) the numbers after the slashes are `8`, `8`, and `32`; that is the build's capacity, not a fault.
 
 The tool refuses to start otherwise, changes nothing, and says what differs. A board that ran
-`1.18.2-zephcore-f1` answers `on; rules 0/32; ...` although nobody typed `jfilter on`: f1 saved the filter
+`1.18.2-zephcore-f1` answers `on; rules 0/32; ...` although nobody typed `filter on`: f1 saved the filter
 on at its first boot, and a file keeps the state it was saved with. Run the tool on such a board, or on
 one with rules you no longer need, with `--discard-filter-config`: it then resets the filter to the fresh
 state (off, no rules, only `Public`) before the first check and leaves it so at the end. If you have rules
 you want to keep, write them down first: the tool cannot read back the keys of private channels.
 
 Also send `ver`. An image of this fork answers with a version ending in `-f<N>`, such as
-`1.19.1-zephcore-f1 (Build: <date>)`; one without it is upstream ZephCore, which has no such filter (`jfilter`
-then answers `Unknown command`). Since `1.19.1-zephcore-f1` the command is `jfilter`; `filter` reaches
-ZephCore's own dead-pair filter, which answers with a line such as `> on, pairs 0/128, dead 0, ...`. Images
-before it use `filter`, which this tool does not drive.
+`1.19.1-zephcore-f2 (Build: <date>)`; one without it is upstream ZephCore, whose own dead-pair filter answers
+`filter` with a line such as `> on, pairs 0/128, dead 0, ...`. So does `1.19.1-zephcore-f1`, the one release
+whose command for this filter is `jfilter`; this tool does not drive it. From `1.19.1-zephcore-f2` on, `jfilter`
+is an alias of `filter`.
 
 ### 3. Run the console checks
 
@@ -71,15 +71,13 @@ about 15 minutes, longer on a slow USB-serial bridge. While it runs it:
 - sets the node name to `<name>-fc` and back;
 - adds temporary regions with `region put` (RAM only; removed at the end and gone after any reboot);
 - **turns relaying off** (`set repeat off`) while it replays recorded sessions, because they add drop
-  rules, including a bare `jfilter add`, which drops every packet; it turns relaying back on at the end.
+  rules, including a bare `filter add`, which drops every packet; it turns relaying back on at the end.
   `--keep-repeating` skips those sessions instead;
 - switches the filter on for the checks that need it, adds rules and channels, and puts the filter
   back in the fresh state (off) at the end. Its capacity and timing rules all carry `hsize=4`, which
-  never occurs on air, so they cannot match live traffic;
-- sends ZephCore's own filter only commands that change nothing (`filter`, `filter status`, and a few
-  it refuses, such as `filter list`). Switching it on and off is checked on the native build only.
+  never occurs on air, so they cannot match live traffic.
 
-The checks follow the capacity the board reports in `jfilter`: the capacity test fills exactly that many
+The checks follow the capacity the board reports in `filter`: the capacity test fills exactly that many
 rules and channels, and only recorded sessions made at that capacity are replayed (18 sessions exist for
 32/32/512 and 5 for 8/8/32; the rest are counted as "recorded at another capacity", not as failures). The
 generated sequences need `filter_native` built at the same capacity, otherwise they are skipped:
@@ -104,15 +102,15 @@ with `FAIL:`. Send back:
 1. the log file named on the last line (`filter-check-<date>-<time>.log`): every byte sent and
    received, with timestamps, and every result;
 2. what was printed in the terminal;
-3. the board, the build command, the output of `ver`, and the `jfilter` status line.
+3. the board, the build command, the output of `ver`, and the `filter` status line.
 
 If the tool is interrupted (Ctrl-C) or stops on an error of its own, it restores what it changed: the
 fresh filter (waiting until it is saved), relaying back on, the node name, and its temporary regions removed.
 If the board went away during that (a `reboot` the tool had typed runs 2 s later), it reconnects once and
 tries again. It then prints a warning for each thing it could not restore, and the last line starts with
-`INTERRUPTED:` (or `FAIL:`), never `PASS:`. To restore by hand: `jfilter clear`, `jfilter chan del <name>`
-for every channel, `jfilter chan add Public 8b3387e9c5cdea6ac9e5edbaa115cd72`, `jfilter ratelimit advert 0`,
-`jfilter off`, `set repeat on` if it says relaying was turned off, and `set name <name>` if it names one.
+`INTERRUPTED:` (or `FAIL:`), never `PASS:`. To restore by hand: `filter clear`, `filter chan del <name>`
+for every channel, `filter chan add Public 8b3387e9c5cdea6ac9e5edbaa115cd72`, `filter ratelimit advert 0`,
+`filter off`, `set repeat on` if it says relaying was turned off, and `set name <name>` if it names one.
 
 On a live repeater, packets keep arriving while the recorded sessions assume none. A reply that differs
 from the recording only in a traffic counter (`hits=`, `limiter`, ...) is counted as equal and listed
@@ -124,43 +122,43 @@ Each of these is code that has run so far only on the native build (with a stand
 a real SoC, radio, or flash. A packet log (`boards/common/packet_logging.conf` added to the build) makes
 items 2 and 4 visible on the console: an `RX` line for a received packet and, if relayed, a `TX` line of
 the same `type=` and `payload_len=` shortly after. Rules count and drop only while the filter is on:
-send `jfilter on` before items 1 to 5 and `jfilter off` after them to return to the fresh state.
+send `filter on` before items 1 to 5 and `filter off` after them to return to the fresh state.
 
-1. **A counting rule climbs with real traffic.** Send `jfilter add type=advert action=forward`, wait
-   15 minutes, and send `jfilter get 0` twice a few minutes apart. Expect `forward type=advert hits=N air=0s`
-   with N above 0 and growing; `jfilter stats` shows the same N. Remove it with `jfilter del 0`.
+1. **A counting rule climbs with real traffic.** Send `filter add type=advert action=forward`, wait
+   15 minutes, and send `filter get 0` twice a few minutes apart. Expect `forward type=advert hits=N air=0s`
+   with N above 0 and growing; `filter stats` shows the same N. Remove it with `filter del 0`.
    First execution on hardware of: `RepeaterMesh::allowPacketForward` calling the filter
    (`packetFilterDrops`, `PacketFilter::checkPacket`) on the real receive path, with the real radio's
    airtime estimate.
 2. **A drop rule stops relays.** With a second node that can hear the repeater, or with the packet log:
-   send `jfilter add type=advert`, then make the second node (or any node nearby) send a flood advert.
-   Expect `jfilter get 0` to count it and no relay of it: no `TX ... type=4` after its `RX` line, and a
-   node that can hear only through this repeater does not receive it. Then `jfilter del 0` and send the
+   send `filter add type=advert`, then make the second node (or any node nearby) send a flood advert.
+   Expect `filter get 0` to count it and no relay of it: no `TX ... type=4` after its `RX` line, and a
+   node that can hear only through this repeater does not receive it. Then `filter del 0` and send the
    advert again: now it is relayed. First execution on hardware of: the drop verdict reaching the
    dispatcher, so the packet is not retransmitted.
 3. **A content rule on a stored channel.** `Public` is stored on a fresh node, and its messages are
    decrypted once the filter is on. Send
-   `jfilter add chan=Public text=^FILTERTEST action=forward`, then from a companion near the repeater
-   post `FILTERTEST 1` on Public, then `hello`. Expect `jfilter get 0` to show `hits=1` after both. Then
-   `jfilter add sender=^<your companion name>$ action=forward` and post again: rule 1 counts it. Clean up
-   with `jfilter clear`. First execution on hardware of: `searchChannelsByHash` offering the stored key,
+   `filter add chan=Public text=^FILTERTEST action=forward`, then from a companion near the repeater
+   post `FILTERTEST 1` on Public, then `hello`. Expect `filter get 0` to show `hits=1` after both. Then
+   `filter add sender=^<your companion name>$ action=forward` and post again: rule 1 counts it. Clean up
+   with `filter clear`. First execution on hardware of: `searchChannelsByHash` offering the stored key,
    the core decrypting with it, and `onGroupDataRecv` judging the decrypted text.
-4. **The advert limiter.** `jfilter ratelimit advert 1`, wait 30 minutes. Expect `jfilter ratelimit` to
-   show `cache N/512` growing as nodes advertise, and `jfilter` to show `limiter M` above 0 once a node's
+4. **The advert limiter.** `filter ratelimit advert 1`, wait 30 minutes. Expect `filter ratelimit` to
+   show `cache N/512` growing as nodes advertise, and `filter` to show `limiter M` above 0 once a node's
    second advert arrives within the hour; in the packet log such an advert has an `RX` line and no `TX`
-   line. Restore with `jfilter ratelimit advert 0`. First execution on hardware of: the per-origin window
+   line. Restore with `filter ratelimit advert 0`. First execution on hardware of: the per-origin window
    (`onForwardAllowed`, `AdvertLimiter`) on real adverts.
-5. **Remote admin.** From a companion app, log in to the repeater as admin and send `jfilter`,
-   `jfilter add type=advert hsize=4`, `jfilter list`, and `jfilter del 0` as CLI commands. Expect the same
+5. **Remote admin.** From a companion app, log in to the repeater as admin and send `filter`,
+   `filter add type=advert hsize=4`, `filter list`, and `filter del 0` as CLI commands. Expect the same
    replies as on serial (`OK - rule 0 added`, `0: drop type=advert hsize=4`, `OK - rule 0 deleted`), and
-   `jfilter list` on serial showing the change. First execution over the air of: the `jfilter` command
+   `filter list` on serial showing the change. First execution over the air of: the `filter` command
    arriving through `onPeerDataRecv` with a sender timestamp, the remote reply limit, and the reply
    travelling back as a text message.
-6. **A power cut.** Send `jfilter add type=advert hsize=4`, wait 10 seconds, remove all power (USB and
-   battery) for 10 seconds, power up: `jfilter list` shows the rule. Then send
-   `jfilter add type=ack hsize=4` and remove power within one second: after power-up rule 0 is there and
-   rule 1 is not (an edit is saved about 3 seconds after the latest change), and `jfilter` answers
-   normally. Clean up with `jfilter clear`. First execution on hardware of: the filter file written by
+6. **A power cut.** Send `filter add type=advert hsize=4`, wait 10 seconds, remove all power (USB and
+   battery) for 10 seconds, power up: `filter list` shows the rule. Then send
+   `filter add type=ack hsize=4` and remove power within one second: after power-up rule 0 is there and
+   rule 1 is not (an edit is saved about 3 seconds after the latest change), and `filter` answers
+   normally. Clean up with `filter clear`. First execution on hardware of: the filter file written by
    atomic replace on real flash, interrupted by a real power loss (the native build models a power cut
    as killing the process, with no half-programmed flash pages).
 
@@ -177,7 +175,7 @@ python3 zephcore/filter/tests/device/shadow.py --port /dev/ttyACM0 --minutes 30
 Like `check.py` it refuses a filter that is not fresh, changing nothing, unless
 `--discard-filter-config` is given. It switches the filter on, installs ten counting rules (on a board
 that holds 8, the first seven and the catch-all; `action=forward`, nothing is dropped), records for the
-given time (plus 30 s of settling), reads `jfilter stats`, restores the fresh filter (off), and prints a
+given time (plus 30 s of settling), reads `filter stats`, restores the fresh filter (off), and prints a
 table: per rule, the repeater's count, the predicted count from the receptions it can decide, and the
 count if the undecidable ones are added. `CONSISTENT` means every count lies in that range. The capture
 is saved as `shadow-<time>.json`; `shadow.py --replay <file>` predicts again from it. Send back the JSON

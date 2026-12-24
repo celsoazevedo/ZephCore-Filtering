@@ -131,7 +131,7 @@ class Firmware(devlib.NativeTarget):
 
 def probe(con, fw, what, timeout=10.0):
     """The event loop still answers the console: a blank line (ends a half-typed line, commits a
-    `region load`), then `jfilter`, whose reply must be a status line within the timeout."""
+    `region load`), then `filter`, whose reply must be a status line within the timeout."""
     fw.check_alive(what)
     try:
         con.send_raw(b"\r\r")

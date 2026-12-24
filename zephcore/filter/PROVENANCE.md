@@ -2,15 +2,16 @@
 
 This directory is a port of the repeater packet filter from
 [jhuebert/MeshCore](https://github.com/jhuebert/MeshCore), branch `repeater-filter`, which is itself a fork of
-[meshcore-dev/MeshCore](https://github.com/meshcore-dev/MeshCore). The design and behaviour are jhuebert's; this
-directory re-implements them for ZephCore.
+[meshcore-dev/MeshCore](https://github.com/meshcore-dev/MeshCore). The design and behaviour are jhuebert's, apart
+from the parts credited [below](#credits); this directory re-implements them for ZephCore.
 
 | | |
 |---|---|
 | Reference repository | `https://github.com/jhuebert/MeshCore` |
 | Reference branch | `repeater-filter` |
-| Pinned commit | `602d3f4bc4c0c040597f4aacc155d098bc07299d` (2026-11-30) |
-| Reference config format | version 7 |
+| Pinned commit | `06cfe8023bbf0e47cd45ae70303ea342d15d43ca` (2026-12-18), his tag `v1.19.0-dev.6` |
+| Previous pin | `602d3f4bc4c0c040597f4aacc155d098bc07299d` (2026-11-30), up to 1.19.1-zephcore-f1 |
+| Reference config format | version 7; since then also `/fork_cfg`, which is not ported |
 | Reference licence | MIT, see [LICENSE-MeshCore.txt](LICENSE-MeshCore.txt) |
 
 The pinned commit is the one this port was written from and tested against. Tools read it from
@@ -26,19 +27,36 @@ documents and in test comments; `git grep` for it when changing the pin.
 | `PacketFilterConfig.h` | `FilterConfig.h`, `Kconfig` | Rewritten |
 | `PatternMatch.{h,cpp}` | `FilterPattern.{h,cpp}` | Rewritten |
 | `AdvertRateLimiter.{h,cpp}` | `AdvertLimiter.{h,cpp}` | Rewritten |
+| `DeadPairFilter.{h,cpp}` | `DeadPairs.{h,cpp}` | Rewritten |
+| `SpamScorer.{h,cpp}` | `SpamScorer.{h,cpp}` | Rewritten; the same tables, thresholds, and weights, without the heap |
 | `KeyedChannel.h` | inside `PacketFilter.cpp` | Rewritten |
 | `PersistUtil.h` (lazy save, staged save transaction, CRC) | `FilterFile.cpp` (file I/O), `RepeaterFilter.cpp` (save deadline), `FilterCodec.cpp` (CRC) | Staged save replaced by ZephCore's atomic file replace |
 | `TinyRegex.{h,cpp}` | `third_party/tinyregex/` | Verbatim (third-party, public domain) |
 | `MyMesh.{h,cpp}` filter hooks | `RepeaterFilter.cpp` and the hooks in `app/RepeaterMesh.{h,cpp}` | Rewritten |
-| `FILTER.md` | `docs/FILTER.md` | Adapted |
-| `test/test_packet_filter/` | `tests/unit/*_reference_tests.cpp` and the reference-derived cases in `core_*` | Expectations transcribed |
+| `FILTER.md`, `DEADPAIR.md`, `SPAM.md` | `docs/FILTER.md` | Adapted, as one guide |
+| `test/test_packet_filter/`, `test/test_dead_pair/` | `tests/unit/*_reference_tests.cpp` and the reference-derived cases in `core_*` <CHECK: and the dead-pair cases> | Expectations transcribed |
+| `test/test_spam_scorer/` | <CHECK: where the scorer's vectors and benchmark went> | <CHECK> |
+
+## Credits
+
+- **Dead pairs.** The idea, the thresholds, and the behaviour are [ZephCore](https://github.com/liquidraver/ZephCore)'s
+  (liquidraver, MIT): `helpers/FwdFilter.*` and ADR 0018, new in ZephCore 1.19.1. jhuebert adapted them to his filter,
+  and `DeadPairs` follows his version.
+- **Spam scorer.** As his `SPAM.md` says, the idea and direction come from Dale Ruane's work on a repeater spam scorer
+  (jhuebert/MeshCore pull requests [#41](https://github.com/jhuebert/MeshCore/pull/41) and
+  [#54](https://github.com/jhuebert/MeshCore/pull/54)) and from Flackrat's
+  [openHop SpamGuard](https://github.com/flackrat/openhop-spamguard). SpamGuard is AGPL-3.0; jhuebert's scorer is a
+  clean-room implementation that shares no code with it, and this one is written from jhuebert's, which is MIT.
 
 ## Not ported
 
 Everything else in the reference fork: battery gate, chat bot, fleet management, ham mode, mesh clock, MQTT
-observer, OTA, second radio, RX power saving, and CLI scripts. They are out of scope for this directory.
+observer, OTA, second radio, power saving, CLI scripts, and the shared configuration file `/fork_cfg`. They are out of
+scope for this directory. Nor are changes he has not merged at the pinned commit: his pull request
+[#71](https://github.com/jhuebert/MeshCore/pull/71), on what `filter off` stops, and his `repeater-filter-*` branches.
 
 ## Updating the pin
 
 See [DESIGN.md](DESIGN.md) §7. In short: change the commit in `tests/oracle/PIN` and here, run the differential
-tests, port the differences, and record any new deliberate difference in [PARITY.md](PARITY.md).
+tests, port the differences, and record any new deliberate difference in [PARITY.md](PARITY.md). Check his branch for
+new filter features before every release.

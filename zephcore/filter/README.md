@@ -1,23 +1,26 @@
 # Packet filter for ZephCore repeaters
 
 Lets a repeater choose what it relays. Rules match on packet type, route, hop count, size, signal, path, region,
-channel, sender, and text, and either drop or only count. A per-node advert limit is included. Rules are set with
-`jfilter ...` commands, over serial or as a remote admin, and survive reboots. The filter is off until `jfilter on`.
+channel, sender, and text, and either drop or only count. Three more parts limit how often each node's advert is
+relayed, hold back requests nobody answers, and spot message floods. Everything is set with `filter ...` commands, over
+serial or as a remote admin, and survives reboots. The filter is off until `filter on`.
 
-From `1.19.1-zephcore-f1` the command is `jfilter`, not `filter`: we had to switch, because ZephCore 1.19.1's own
-filter, on by default, now answers `filter`. This filter still runs before ZephCore's.
+`jfilter`, the command of `1.19.1-zephcore-f1`, still works. ZephCore's own request filter is left out of these builds;
+`filter deadpair` does the same job.
 
 Guide: [docs/FILTER.md](docs/FILTER.md).
 
 ## About this port
 
 - **A port of jhuebert's filter** ([jhuebert/MeshCore](https://github.com/jhuebert/MeshCore), branch
-  `repeater-filter`). The design is his. Commands, replies, and behaviour match; the differences are in
-  [PARITY.md](PARITY.md), the origin in [PROVENANCE.md](PROVENANCE.md).
+  `repeater-filter`, up to `v1.19.0-dev.6`). The design is his. Commands and behaviour match; the differences are in
+  [PARITY.md](PARITY.md), the origin and credits in [PROVENANCE.md](PROVENANCE.md).
 - **100% AI-written**, by AI agents directed by one person. No human has read every line.
 - **Not part of ZephCore.** Report filter bugs here.
 
 ## Testing
+
+<CHECK: every row below, against the final runs for 1.19.1-zephcore-f2.>
 
 | What | Result |
 |---|---|
@@ -40,7 +43,8 @@ Everything else is in [tests/README.md](tests/README.md).
 ## Building
 
 Every repeater build includes the filter (`CONFIG_ZEPHCORE_PACKET_FILTER`, on by default). With
-`-DCONFIG_ZEPHCORE_PACKET_FILTER=n` the build is upstream's repeater, apart from the version string.
+`-DCONFIG_ZEPHCORE_PACKET_FILTER=n` the build is upstream's repeater, its own request filter included, apart from the
+version string.
 
 ## Maintenance
 

@@ -13,9 +13,6 @@
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK)
 #include "observer_creds.h"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
-#include <filter/PacketFilter.h>
-#endif
 
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/ClientACL.h>
@@ -28,7 +25,12 @@
 #include <helpers/TransportKeyStore.h>
 #include <helpers/RateLimiter.h>
 #include <helpers/ReplyEchoGuard.h>
+#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
+#include <filter/FwdFilterOff.h>
+#include <filter/PacketFilter.h>
+#else
 #include <helpers/FwdFilter.h>
+#endif
 #include <helpers/TwinGuard.h>
 
 struct RepeaterStats {
@@ -322,7 +324,9 @@ protected:
   // ZEPHCORE: packet filter (filter/RepeaterFilter.cpp).
   int searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channels[], int max_matches) override;
   void onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel& channel, uint8_t* data, size_t len) override;
+  void packetFilterReceives(const mesh::Packet* packet);
   bool packetFilterDrops(const mesh::Packet* packet);
+  bool packetFilterCommits(const mesh::Packet* packet);
   bool handlePacketFilterCommand(const char* command, char* reply);
   void loadPacketFilter();
   void runPacketFilterSave();

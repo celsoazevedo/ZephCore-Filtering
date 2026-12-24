@@ -21,9 +21,9 @@ import devlib  # noqa: E402
 CFG = devlib.FILTER_FILE          # /repeater/jfilter
 TMP = CFG + ".tmp"
 PREV = devlib.PREV_FILE           # /repeater/filter_cfg, the file of 1.18.3-f1 to 1.19.0-f1
-OLD = devlib.LEGACY_FILE          # /repeater/filter, upstream's FwdFilter table since 1.19.1
-UP_EMPTY = bytes([0x46, 2, 0, 0])  # that table with no pairs: what upstream's boot load writes over a file it cannot read
-W = devlib.WORD                   # jfilter
+OLD = devlib.LEGACY_FILE          # /repeater/filter, upstream's FwdFilter table since 1.18.3
+UP_EMPTY = bytes([0x46, 2, 0, 0])  # that table with no pairs
+W = devlib.WORD                   # filter
 LFS_OFFSET = 0x100000             # linux_common.overlay lfs_partition
 LFS_SIZE = 0x80000
 BLOCK = 4096
@@ -227,10 +227,10 @@ class Model:
 		self.fn = devlib.FilterNative(exe)
 
 	def cmd(self, line):
-		"""Reply text of a console line `jfilter ...`, as the firmware words it."""
+		"""Reply text of a console line `filter ...`."""
 		assert line == W or line.startswith(W + " "), line
 		text = line[len(W):].lstrip(" ")
-		return devlib.as_ours(self.fn.cli(text.encode("latin-1"))).decode("latin-1")
+		return self.fn.cli(text.encode("latin-1")).decode("latin-1")
 
 	def load(self, data):
 		"""Boot the model on this file (None: no file, a first boot)."""
@@ -368,19 +368,19 @@ class Gen:
 				parts.append("throttle=%d" % r.randint(1, 65535))
 			elif k == "action":
 				parts.append("action=" + r.choice(["drop", "forward"]))
-		line = "jfilter add " + " ".join(parts)
+		line = "filter add " + " ".join(parts)
 		while len(line) > 180:
 			parts.pop()
-			line = "jfilter add " + " ".join(parts)
+			line = "filter add " + " ".join(parts)
 		return line
 
 	def chan_add(self):
 		r = self.rng
 		self.serial += 1
 		if r.random() < 0.5:
-			return "jfilter chan add #%s%d" % (r.choice(WORDS), self.serial)
+			return "filter chan add #%s%d" % (r.choice(WORDS), self.serial)
 		key = rbytes(r, r.choice([16, 32])).hex()
-		return "jfilter chan add %s%d %s" % (r.choice(WORDS).capitalize(), self.serial, key)
+		return "filter chan add %s%d %s" % (r.choice(WORDS).capitalize(), self.serial, key)
 
 	def one(self, n, rmax, chans, cmax):
 		r = self.rng
@@ -393,24 +393,24 @@ class Gen:
 		if kind == "add":
 			return self.rule(chans)
 		if kind == "del":
-			return "jfilter del %d" % r.randrange(n)
+			return "filter del %d" % r.randrange(n)
 		if kind == "move":
-			return "jfilter move %d %d" % (r.randrange(n), r.randrange(n))
+			return "filter move %d %d" % (r.randrange(n), r.randrange(n))
 		if kind == "endis":
-			return "jfilter %s %d" % (r.choice(["enable", "disable"]), r.randrange(n))
+			return "filter %s %d" % (r.choice(["enable", "disable"]), r.randrange(n))
 		if kind == "clear":
-			return "jfilter clear"
+			return "filter clear"
 		if kind == "chan_add":
 			return self.chan_add()
 		if kind == "chan_del":
 			name = r.choice(chans)
-			return 'jfilter chan del "%s"' % name if " " in name else "jfilter chan del %s" % name
+			return 'filter chan del "%s"' % name if " " in name else "filter chan del %s" % name
 		if kind == "rate":
-			return "jfilter ratelimit advert %d" % r.choice([0, 1, 2, 24, 48, 168, 720, r.randint(0, 720)])
+			return "filter ratelimit advert %d" % r.choice([0, 1, 2, 24, 48, 168, 720, r.randint(0, 720)])
 		if kind == "onoff":
-			return "jfilter " + r.choice(["on", "off"])
-		return r.choice(["jfilter list", "jfilter get %d" % r.randrange(max(n, 1)), "jfilter stats", "jfilter chan list",
-				 "jfilter ratelimit"])
+			return "filter " + r.choice(["on", "off"])
+		return r.choice(["filter list", "filter get %d" % r.randrange(max(n, 1)), "filter stats", "filter chan list",
+				 "filter ratelimit"])
 
 	def burst_len(self):
 		r = self.rng.random()
