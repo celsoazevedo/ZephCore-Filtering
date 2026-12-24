@@ -275,3 +275,28 @@ TEST(traffic_other_name, "FILT-SPAM-063", "Reference behaviour: the name decides
 	for (int i = 0; i < 40; i++) c.after(5, "Tom", "ok", 0x99);
 	CHECK(c.after(5, "Tom", "It is me, somebody uses my name", 0x11) == 100);
 }
+
+TEST(traffic_collateral, "FILT-SPAM-064", "Dropped: regulars' sentences where eight new random names just spoke")
+{
+	/* By the reference's weights the ninth message scores 7 x (9 + 3 + 0.5) + 8 x 0.3 = 89.9. Text that is not
+	 * a sentence passes, and so does everything over another first hop. */
+	static const char *const RANDOM[] = {
+		"Xy7k2m9q", "Qz9Xr2Lm", "p3Vn8Kt4", "j7k9p2ab", "W4q8Zt6r", "n2Hx5Vb9", "K8rT3wPz", "h5Gq9XcM", "D2vL7nRk"
+	};
+	const int want[] = { 77, 89, 93 };
+	for (int spammers = 7; spammers <= 9; spammers++) {
+		Channel c;
+		c.meet({ "Tom" });
+		for (int i = 0; i < spammers; i++) c.say(RANDOM[i], "hi");
+		Channel elsewhere = c, brief = c;
+		CHECK(c.say("Tom", sentence(1)) == want[spammers - 7]);
+		CHECK(elsewhere.say("Tom", sentence(1), 0x22) == 0);
+		CHECK(brief.say("Tom", "see you at eight") == 0);
+	}
+	/* The channel being busy, it stays like that: two hours later Tom is still cut off. */
+	Channel c;
+	c.meet({ "Tom", "Anna" });
+	for (const char *name : RANDOM) c.after(10, name, "hi");
+	for (int i = 0; i < 120; i++) c.after(60, "Anna", "ok");
+	CHECK(c.after(60, "Tom", sentence(1)) >= 80);
+}

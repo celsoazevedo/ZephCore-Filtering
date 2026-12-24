@@ -288,3 +288,27 @@ TEST(spam_line_window, "FILT-SPAM-043", "A line's 6 h run from its first copy, n
 	CHECK(c.after(40 * MIN, "Tom", sentence(1)) == 100);
 	CHECK(late.after(40 * MIN + 4, "Tom", sentence(1)) == 0);
 }
+
+TEST(spam_every_copy, "FILT-SPAM-044", "Every copy from the tenth on scores 100, however many there are")
+{
+	Channel c;
+	c.meet({ "Tom", "Anna" });
+	for (int i = 1; i <= 36; i++) {
+		const uint8_t score = c.after(10 * MIN, "Tom", sentence(1));
+		CHECK(i < 10 ? score < 80 : score == 100);
+	}
+}
+
+TEST(spam_fast_floor, "FILT-SPAM-045", "Five fast resends in an hour score 100, also when no 15 minutes hold five copies")
+{
+	Channel c;
+	c.meet({ "Tom" });
+	for (int i = 0; i < 4; i++) CHECK(c.after(20, "Tom", sentence(1)) < 80);       /* 3 fast ones */
+	CHECK(c.after(16 * MIN, "Tom", sentence(1)) < 80);
+	Channel slow = c;
+	CHECK(c.after(20, "Tom", sentence(1)) < 80);                                   /* the 4th */
+	CHECK(c.after(20, "Tom", sentence(1)) == 100);
+	/* 24 s after the last one is not fast. */
+	CHECK(slow.after(24, "Tom", sentence(1)) < 80);
+	CHECK(slow.after(24, "Tom", sentence(1)) < 80);
+}

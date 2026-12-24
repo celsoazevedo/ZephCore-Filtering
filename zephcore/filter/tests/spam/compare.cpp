@@ -1,139 +1,31 @@
 /*
  * SPDX-License-Identifier: MIT
- * Feeds the same message sequences to this directory's SpamScorer and to the reference's (ref_scorer.cpp)
- * and stops at the first difference in a score, a flag, a counter, or a stored table entry.
+ * Feeds the same message sequences (../unit/spam_stream.h) to this directory's SpamScorer and to the
+ * reference's (ref_scorer.cpp), and stops at the first difference in a score, a flag, a counter, or a stored
+ * table entry.
  *
  *   compare SEED MESSAGES
+ *   compare record        print the table of ../unit/spam_recorded_tests.cpp from the reference
  *
- * Every sequence has its own mix of names, lines, first hops, and pace, and its own start: at boot, on the
- * wrap of the 24-bit tick counter, on the wrap of the 32-bit second counter, or anywhere. Built and run by
- * compare.py.
+ * Built and run by compare.py.
  */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include <algorithm>
 #include <string>
 #include <vector>
 
 #include "ref_scorer.h"
 
 #define private public
-#include "../../SpamScorer.cpp"
+#include "SpamScorer.cpp"
 #undef private
 
-/* ---------------------------------------------------------------- random input */
+#include "../unit/spam_stream.h"
 
-static uint64_t rng_state;
-
-static uint32_t rnd()
-{
-	rng_state ^= rng_state << 13;
-	rng_state ^= rng_state >> 7;
-	rng_state ^= rng_state << 17;
-	return (uint32_t)(rng_state >> 16);
-}
-
-static uint32_t below(uint32_t n) { return rnd() % n; }
-static bool oneIn(uint32_t n) { return below(n) == 0; }
-
-static std::string fromSet(const char *set, size_t len)
-{
-	std::string s;
-	const size_t n = strlen(set);
-	while (s.size() < len) s += set[below((uint32_t)n)];
-	return s;
-}
-
-static std::string rawBytes(size_t len)
-{
-	std::string s;
-	while (s.size() < len) s += (char)rnd();
-	return s;
-}
-
-static const char *const WORDS[] = {
-	"mesh", "node", "hello", "anyone", "hear", "the", "new", "antenna", "test", "from", "Weather", "Wind",
-	"12C", "km", "on", "is", "a", "5", "1013", "repeater", "battery", "prize", "Straße", "ação", "привет",
-	"погода", "天気", "\xF0\x9F\x93\xA1", "www.example.org/x", "73", "de", "QTH", "ok", "3rd", "net", "tonight",
-};
-
-static std::string randomName()
-{
-	static const char ALNUM[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-	static const char *const NATIVE[] = { "Иван", "Σοφία", "山田", "محمد", "José", "Zoë", "\xF0\x9F\xA6\x8A" };
-	switch (below(13)) {
-	case 0: return fromSet(ALNUM, 8);
-	case 1: return fromSet("ABCDEFGHJKLMNPQRSTUVWXYZ0123456789", 5 + below(13));
-	case 2: return fromSet(ALNUM, 1) + fromSet("aeiourstn", 1 + below(8)) + fromSet("0123456789", below(6));
-	case 3: return fromSet("ABKMW", 1 + below(2)) + fromSet("0123456789", 1 + below(2)) +
-		       fromSet("ABCDEFGHIJ", 1 + below(5)) + fromSet("0123456789", below(2));
-	case 4: return fromSet("0123456789ABCDEF", 8);
-	case 5: return fromSet("0123456789abcdef", 8);
-	case 6: return fromSet("abdeiost0134572", 6 + below(8));
-	case 7: return std::string(NATIVE[below(7)]) + (oneIn(2) ? " " : "") + fromSet(ALNUM, below(10));
-	case 8: return fromSet(" \t", below(3)) + fromSet(ALNUM, 6 + below(4)) + fromSet(" \r\n\v\f", below(3));
-	case 9: return rawBytes(1 + below(184));
-	case 10: return fromSet(ALNUM, 1 + below(184));
-	case 11: return std::string(WORDS[below(36)]) + " " + WORDS[below(36)];
-	default: return fromSet("Aa1 -_@[]", 1 + below(20));
-	}
-}
-
-/* Names that share one 16-bit key, so one table entry: with each other, and with a missing sender (key 1,
- * which also stands in for a hash of 0). */
-static std::vector<std::string> collidingNames()
-{
-	std::vector<std::string> out;
-	const uint32_t want = below(65536);
-	uint32_t same = 0, zero = 0, one = 0;
-	for (uint32_t i = below(1u << 30); same < 5 || zero < 1 || one < 1; i++) {
-		char name[16];
-		snprintf(name, sizeof(name), "c%x", (unsigned)i);
-		uint32_t h = FNV_BASIS;
-		for (const char *p = name; *p; p++) h = fnv(h, (uint8_t)*p);
-		const uint16_t key = (uint16_t)((h >> 16) ^ h);
-		uint32_t *left = key == want ? &same : key == 0 ? &zero : key == 1 ? &one : NULL;
-		if (left == NULL || *left >= 5) continue;
-		(*left)++;
-		out.push_back(name);
-	}
-	return out;
-}
-
-static std::string randomText()
-{
-	switch (below(8)) {
-	case 0: return "";
-	case 1: return rawBytes(below(185));
-	case 2: return fromSet("aB1 ,.@[]\xD0\xB0", below(185));
-	default: break;
-	}
-	std::string s;
-	for (uint32_t n = 1 + below(12); n > 0; n--) {
-		s += WORDS[below(36)];
-		s += oneIn(6) ? ", " : " ";
-	}
-	return s;
-}
-
-/* The same line as somebody else might send it. */
-static std::string variant(const std::string &line)
-{
-	std::string s = line;
-	switch (below(8)) {
-	case 0: s = "@[" + randomName() + "] " + s; break;
-	case 1: s = "@[] " + s; break;
-	case 2: s = "@[never closed " + s; break;
-	case 3: for (char &c : s) c = toLower(c); break;
-	case 4: s += std::to_string(below(1000)); break;
-	case 5: s += " !"; break;
-	default: break;
-	}
-	return s.substr(0, 184);
-}
+using spam_test::SpamStream;
 
 /* ---------------------------------------------------------------- comparison */
 
@@ -217,16 +109,15 @@ static void compareState(const Pair &p)
 	same(p, "name memory", 0, memcmp(bloom, p.ours._h.bloom, sizeof(EMPTY)) != 0);
 }
 
-static void message(Pair &p, uint8_t hop, uint8_t chash, const std::string &sender, const std::string &text)
+static void message(Pair &p, const SpamStream::Step &m, bool null_when_empty)
 {
-	/* Exact-size copies, so that reading past the end is a sanitizer error. NULL stands for some of the
-	 * empty ones. */
-	const std::vector<char> s(sender.begin(), sender.end()), t(text.begin(), text.end());
-	const char *sp = s.empty() && oneIn(2) ? NULL : s.data();
-	const char *tp = t.empty() && oneIn(2) ? NULL : t.data();
-	const uint8_t want = refEvaluate(p.ref, p.now, hop, chash, sp, s.size(), tp, t.size());
+	/* Exact-size copies, so that reading past the end is a sanitizer error. */
+	const std::vector<char> s(m.sender.begin(), m.sender.end()), t(m.text.begin(), m.text.end());
+	const char *sp = s.empty() && null_when_empty ? NULL : s.data();
+	const char *tp = t.empty() && null_when_empty ? NULL : t.data();
+	const uint8_t want = refEvaluate(p.ref, p.now, m.first_hop, m.chash, sp, s.size(), tp, t.size());
 	const uint32_t flagged = p.ours.flagged();
-	const uint8_t got = p.ours.evaluate(p.now, hop, chash, sp, s.size(), tp, t.size());
+	const uint8_t got = p.ours.evaluate(p.now, m.first_hop, m.chash, sp, s.size(), tp, t.size());
 	same(p, "score", want, got);
 	same(p, "drop", refShouldDrop(p.ref, want), p.ours.shouldDrop(got));
 	if (p.ours.shouldDrop(got)) {
@@ -239,68 +130,77 @@ static void message(Pair &p, uint8_t hop, uint8_t chash, const std::string &send
 	messages++;
 }
 
-static void setMode(Pair &p, uint8_t m)
-{
-	refSetMode(p.ref, m, p.now);
-	p.ours.setMode(m, p.now);
-}
-
-static void sequence()
+static void sequence(uint32_t seed)
 {
 	Pair p;
-	switch (below(5)) {
-	case 0: p.now = below(60); break;
-	case 1: p.now = (1u << 26) - below(3 * 86400); break;      /* the 24-bit tick wraps */
-	case 2: p.now = 0u - below(12 * 86400); break;             /* the 32-bit second wraps */
-	case 3: p.now = (1u << 18) - below(43200); break;          /* the 16-bit tick wraps */
-	default: p.now = rnd(); break;
-	}
-
-	std::vector<std::string> names, lines;
-	for (uint32_t n = 1 + below(oneIn(3) ? 400 : 12); n > 0; n--) names.push_back(randomName());
-	if (oneIn(8)) names = collidingNames();
-	for (uint32_t n = 1 + below(oneIn(3) ? 120 : 6); n > 0; n--) lines.push_back(randomText());
-	const uint32_t hops = 1 + below(oneIn(3) ? 256 : 4);
-	const uint32_t fresh_names = 2 + below(30), fresh_lines = 2 + below(30);
-
-	/* Most steps are short of `pace`; some jump to or over one of the windows' ends. */
-	static const uint32_t PACES[] = { 1, 5, 21, 60, 240, 900, 3700, 22000, 90000 };
-	static const uint32_t EDGES[] = { 0, 4, 20, 24, 600, 900, 904, 3600, 21600, 21604, 262144, 604800, 1209600,
-					  1u << 26 };
-	const uint32_t pace = PACES[below(9)];
-
-	setMode(p, (uint8_t)(1 + below(2)));
-	if (oneIn(2)) {
-		const uint8_t t = (uint8_t)rnd();
-		refSetThreshold(p.ref, t);
-		p.ours.setThreshold(t);
-	}
-	const uint32_t length = 50 + below(3000);
-	for (p.step = 0; p.step < length; p.step++) {
-		p.now += oneIn(60) ? EDGES[below(14)] + below(3) : below(pace + 1);
-		if (oneIn(400)) setMode(p, (uint8_t)(oneIn(2) ? 1 + below(2) : below(5)));
-		if (oneIn(2000)) {
+	SpamStream stream(seed);
+	const uint32_t steps = 50 + stream.below(3000);
+	for (p.step = 0; p.step < steps; p.step++) {
+		const SpamStream::Step m = stream.next();
+		p.now = m.now_s;
+		switch (m.op) {
+		case SpamStream::SET_MODE:
+			refSetMode(p.ref, m.value, p.now);
+			p.ours.setMode(m.value, p.now);
+			break;
+		case SpamStream::SET_THRESHOLD:
+			refSetThreshold(p.ref, m.value);
+			p.ours.setThreshold(m.value);
+			break;
+		case SpamStream::RESET_COUNTERS:
 			refResetCounters(p.ref);
 			p.ours.resetCounters();
-		}
-		if (oneIn(4000)) {
+			break;
+		case SpamStream::RESET_ALL:
 			refResetAll(p.ref);
 			p.ours.resetAll();
+			break;
+		case SpamStream::SAY:
+			message(p, m, p.step & 1);
+			break;
 		}
-		if (p.ours.mode() == SpamScorer::MODE_OFF) {
-			compareState(p);
-			setMode(p, (uint8_t)(1 + below(2)));
-		}
-		const std::string name = oneIn(40) ? "" : oneIn(fresh_names) ? randomName()
-								: names[below((uint32_t)names.size())];
-		const std::string line = oneIn(fresh_lines) ? randomText()
-							   : variant(lines[below((uint32_t)lines.size())]);
-		const uint8_t hop = (uint8_t)(oneIn(50) ? 0xFF * below(2) : below(hops));
-		const uint8_t chash = (uint8_t)(oneIn(10) ? 0xFF * below(2) : 0x7A);
-		message(p, hop, chash, name, line);
 		compareState(p);
 	}
 	sequences++;
+}
+
+/* The reference with SpamScorer's method names, for digestOf(). */
+struct Reference {
+	RefScorer *r = refCreate();
+	~Reference() { refDestroy(r); }
+	uint32_t status(int i) const
+	{
+		uint32_t s[5];
+		refStatus(r, s);
+		return s[i];
+	}
+	void resetAll() { refResetAll(r); }
+	void resetCounters() { refResetCounters(r); }
+	void setMode(uint8_t m, uint32_t now_s) { refSetMode(r, m, now_s); }
+	void setThreshold(uint8_t t) { refSetThreshold(r, t); }
+	uint8_t evaluate(uint32_t now_s, uint8_t first_hop, uint8_t chash, const char *sender, size_t sender_len,
+			 const char *text, size_t text_len)
+	{
+		return refEvaluate(r, now_s, first_hop, chash, sender, sender_len, text, text_len);
+	}
+	bool shouldDrop(uint8_t score) const { return refShouldDrop(r, score); }
+	uint32_t warmRemainingSeconds(uint32_t now_s) const { return refWarmRemaining(r, now_s); }
+	uint32_t mode() const { return status(0); }
+	uint32_t threshold() const { return status(1); }
+	uint32_t scored() const { return status(2); }
+	uint32_t flagged() const { return status(3); }
+};
+
+static int record()
+{
+	for (uint32_t i = 0; i < spam_test::RECORDED_SEQUENCES; i++) {
+		Reference r;
+		printf("%s0x%08lx,%s", i % 8 ? " " : "\t", (unsigned long)spam_test::digestOf(r, i + 1),
+		       i % 8 == 7 ? "\n" : "");
+	}
+	Reference names;
+	printf("names: 0x%08lx\n", (unsigned long)spam_test::digestOfNames(names));
+	return 0;
 }
 
 /* Every name up to 7 characters over one character of each kind the shape rules tell apart. */
@@ -322,16 +222,19 @@ static uint64_t allShapes()
 
 int main(int argc, char **argv)
 {
+	if (argc == 2 && strcmp(argv[1], "record") == 0) return record();
 	if (argc != 3) {
-		fprintf(stderr, "usage: compare SEED MESSAGES\n");
+		fprintf(stderr, "usage: compare SEED MESSAGES | compare record\n");
 		return 2;
 	}
 	const uint64_t want = strtoull(argv[2], NULL, 10);
-	rng_state = strtoull(argv[1], NULL, 10) * 0x9E3779B97F4A7C15ull + 1;
+	/* Seeds of one run never meet those of another. */
+	uint32_t seed = (uint32_t)strtoul(argv[1], NULL, 10) << 16;
+	SpamStream random(seed);
 	uint64_t shapes = allShapes();
 	Pair none;
 	for (uint64_t i = 0; i < want / 2; i++) {
-		const std::string name = randomName(), text = variant(randomText());
+		const std::string name = random.name(), text = random.variant(random.text());
 		same(none, "name shape", refNameScore(name.data(), name.size()), nameRandomness(name.data(), name.size()));
 		bool sentence = false;
 		const uint32_t fp = refLine(text.data(), text.size(), &sentence);
@@ -340,7 +243,7 @@ int main(int argc, char **argv)
 		same(none, "sentence", sentence, (got & SENTENCE_BIT) != 0);
 		shapes++;
 	}
-	while (messages < want) sequence();
+	while (messages < want) sequence(++seed);
 	printf("equal: %llu messages in %llu sequences (score 0: %llu, 1-79: %llu, 80-99: %llu, 100: %llu; "
 	       "flagged %llu, dropped %llu), %llu names\n",
 	       (unsigned long long)messages, (unsigned long long)sequences, (unsigned long long)buckets[0],

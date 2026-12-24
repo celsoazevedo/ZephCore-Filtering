@@ -22,15 +22,14 @@ set(UPSTREAM_TESTS "${REPO}/tests")
 #
 # Firmware-only, never built here: FilterFile.cpp (Zephyr storage adapter) and
 # RepeaterFilter.cpp (RepeaterMesh members). Do not add them to any area.
-set(FILTER_AREAS support pattern core cli vectors mesh)
+set(FILTER_AREAS support pattern spam core cli vectors mesh)
 set(AREA_FILTER_support "")
 set(AREA_FILTER_pattern FilterPattern.cpp third_party/tinyregex/TinyRegex.cpp)
+set(AREA_FILTER_spam SpamScorer.cpp)
 set(AREA_FILTER_core ${AREA_FILTER_pattern} FilterCodec.cpp AdvertLimiter.cpp PacketFilter.cpp)
 set(AREA_FILTER_cli ${AREA_FILTER_core} FilterCli.cpp)
 set(AREA_FILTER_vectors ${AREA_FILTER_cli})
 set(AREA_FILTER_mesh ${AREA_FILTER_cli})
-list(APPEND FILTER_AREAS spam)
-set(AREA_FILTER_spam SpamScorer.cpp)
 
 # AREA_ZEPHCORE_<area>: ZephCore sources beyond the common set, relative to zephcore/.
 set(AREA_ZEPHCORE_mesh

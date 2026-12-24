@@ -62,6 +62,16 @@
       "source": "zephcore/filter/tests/unit/spam_reference_tests.cpp"
     },
     {
+      "id": "FILT-SPAM-013",
+      "name": "The reference's recorded answers to random and adversarial sequences",
+      "source": "zephcore/filter/tests/unit/spam_recorded_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-014",
+      "name": "The reference's recorded answers to names of every shape",
+      "source": "zephcore/filter/tests/unit/spam_recorded_tests.cpp"
+    },
+    {
       "id": "FILT-SPAM-020",
       "name": "Reference benchmark: spam held, no genuine message or newcomer held",
       "source": "zephcore/filter/tests/unit/spam_bench_tests.cpp"
@@ -142,6 +152,16 @@
       "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
     },
     {
+      "id": "FILT-SPAM-044",
+      "name": "Every copy from the tenth on scores 100, however many there are",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-045",
+      "name": "Five fast resends in an hour score 100, also when no 15 minutes hold five copies",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
       "id": "FILT-SPAM-050",
       "name": "A channel at 30 messages in 10 minutes stays far below the threshold",
       "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
@@ -209,6 +229,11 @@
     {
       "id": "FILT-SPAM-063",
       "name": "Reference behaviour: the name decides, so a flood under Tom's name silences Tom",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-064",
+      "name": "Dropped: regulars' sentences where eight new random names just spoke",
       "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
     }
   ]
