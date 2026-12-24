@@ -173,31 +173,19 @@ def classify(recs, node_pub):
     return recs
 
 
-def rule_args(line):
-    """The text after the command word of a setup line; captures of 1.19.1-zephcore-f1 use `jfilter`."""
-    for w in (devlib.WORD + " ", "jfilter "):
-        if line.startswith(w):
-            return line[len(w):]
-    return None
-
-
-def is_add(line):
-    return (rule_args(line) or "").startswith("add ")
-
-
 def predict(fn_exe, node_pub, setup, recs, include_unknown):
     """Feed the receptions to filter_native; returns the per-rule hits it ends with."""
     fn = FilterNative(fn_exe)
     fn.raw("self " + node_pub.hex())
     fn.cli(b"on")                         # record() counted with the filter on
     for c in setup:
-        fn.cli(rule_args(c).encode())
+        fn.cli(c[len("filter "):].encode())
     fn.cli(b"stats reset")
     for r in recs:
         if r.cls == "feed" or (include_unknown and r.cls == "unknown"):
             direct = (r.raw[0] & 3) in (2, 3)
-            resp = fn.raw("rx hex=%s snr=%d region=%s air=%s stock=1" % (
-                r.raw.hex(), 4 * int(r.rx["snr"]), "none" if direct else "*", r.rx["air"]))
+            resp = fn.raw("rx hex=%s snr=%d region=%s air=%s stock=1 rssi=%d" % (
+                r.raw.hex(), 4 * int(r.rx["snr"]), "none" if direct else "*", r.rx["air"], 4 * int(r.rx["rssi"])))
             r.model = resp
     stats = fn.cli(b"stats").decode()
     fn.close()
@@ -237,14 +225,14 @@ def compare(capture, fn_exe, out=print):
     out("rule  device  predicted  with-unknown  verdict      rule")
     ok_all = True
     exact = True
-    rules = [c for c in capture["setup"] if is_add(c)]
+    rules = [c for c in capture["setup"] if c.startswith("filter add ")]
     for i, rule in enumerate(rules):
         d, a, b = dev.get(i, 0), lo.get(i, 0), hi.get(i, 0)
         ok = a <= d <= b
         ok_all &= ok
         exact &= d == a == b
         out("%4d  %6d  %9d  %12d  %-11s  %s" % (i, d, a, b, "ok" if ok else "MISMATCH",
-                                                 rule_args(rule)[len("add "):]))
+                                                 rule[len("filter add "):]))
     for line in bad[:10]:
         out("unrecognised: %r" % line)
     return ok_all, exact
@@ -366,15 +354,15 @@ def main():
     def fn_for(caps):
         exe = devlib.find_filter_native(args.filter_native, caps)
         if not exe:
-            raise CheckError("no filter_native built at %d/%d/%d: zephcore/filter/tests/differential/build.py "
-                             "--capacity R,C,O" % tuple(caps))
+            raise CheckError("no filter_native built for %d rules, %d channels, %d dead pairs, spam scorer %d: "
+                             "zephcore/filter/tests/differential/build.py --capacity ..." % tuple(caps))
         return exe
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     if args.replay:
         with open(args.replay) as f:
             capture = json.load(f)
-        ok, exact = compare(capture, fn_for(tuple(capture.get("capacity", (32, 32, 512)))))
+        ok, exact = compare(capture, fn_for(capture["capacity"]))
         print("%s (%s)" % ("CONSISTENT" if ok else "INCONSISTENT", "exact" if exact else "within bounds"))
         return 0 if ok else 1
 
@@ -382,7 +370,7 @@ def main():
     if args.rules:
         with open(args.rules) as f:
             setup = [l.strip() for l in f if l.strip() and not l.startswith("#")]
-    check_rules([c for c in setup if is_add(c)])
+    check_rules([c for c in setup if c.startswith("filter add ")])
     log = devlib.RunLog(args.log or "shadow-%s.log" % stamp)
     if args.native:
         target = devlib.NativeTarget(args.native, args.workdir, log, None, inject=True)
@@ -394,17 +382,16 @@ def main():
     changed = False         # nothing is sent that changes the board before the freshness gate has passed
     try:
         probe = con.cmd("filter").s or ""
-        st = devlib.parse_status(probe)
-        if st is None:
+        if devlib.parse_status(probe) is None:
             raise CheckError("`filter` answered %r: no filter in this firmware" % probe)
-        caps = (st["max_rules"], st["max_chans"], st["max_cache"])
+        caps = devlib.read_caps(lambda text: con.cmd(("filter " + text).strip()).s)
         snap = filter_snapshot(con)
         if fresh_diff(snap) and not args.discard_filter_config:
             raise CheckError("the filter is not in a fresh node's state: %s. Nothing was changed. Re-run with "
                              "--discard-filter-config to reset it (rules and channels are lost; private keys "
                              "cannot be read back); it is left fresh, off, at the end" % "; ".join(fresh_diff(snap)))
         fn_exe = fn_for(caps)
-        rules = [c for c in setup if is_add(c)]
+        rules = [c for c in setup if c.startswith("filter add ")]
         if len(rules) > caps[0]:            # a small-RAM build: keep the first ones and the catch-all
             setup = rules[:caps[0] - 1] + rules[-1:]
             print("note: the repeater holds %d rules; using %r" % (caps[0], setup), file=sys.stderr)
@@ -436,7 +423,8 @@ def main():
             except (Exception, KeyboardInterrupt) as e:
                 print("WARNING: could not restore the fresh filter state (%s: %s); restore it by hand: "
                       "`filter clear`, `filter chan del <name>` for each channel, `filter chan add Public %s`, "
-                      "`filter ratelimit advert 0`, `filter off`" % (type(e).__name__, e, devlib.PUBLIC_PSK_HEX),
+                      "`filter ratelimit advert 0`, `filter deadpair off`, `filter spam off`, "
+                      "`filter spam threshold 80`, `filter off`" % (type(e).__name__, e, devlib.PUBLIC_PSK_HEX),
                       file=sys.stderr)
         target.stop()
         log.close()
