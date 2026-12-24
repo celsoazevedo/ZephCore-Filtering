@@ -726,7 +726,8 @@ before you drop.
 ### `rssi`
 
 Signal strength measured at **your** repeater, in whole dBm: closer to 0 is stronger. The reading is taken when the
-packet arrives. It is only good to about 1 dB, so leave some room around a limit.
+packet arrives. It is only good to about 1 dB, so leave some room around a limit. Very rarely, when another packet
+arrives at almost the same moment, the rule sees that packet's strength instead.
 
 | Command | What matches |
 |---|---|
