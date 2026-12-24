@@ -17,7 +17,7 @@ This is [ZephCore 1.19.1](https://github.com/liquidraver/ZephCore/releases/tag/1
 - `filter spam` spots message floods. Run `filter spam shadow`, which only counts, for at least two weeks before `drop`, which also discards some genuine messages. Off by default, and not on boards with 64 KB of RAM or less.
 - Rules can match who sent a packet (`src=`) and its signal strength (`rssi=`).
 - `filter insert` adds a rule at a position, and `filter replace` puts a new rule in place of one: conditions you leave out are gone.
-- The advert limit has no fixed number of nodes any more. The window is a little longer than you set, and now and then it holds back a node it has not seen before.
+- The advert limit has no fixed number of nodes any more, except on boards with 64 KB of RAM or less, which limit about 220 per window. The window is a little longer than you set, and now and then it holds back a node it has not seen before.
 - Group messages are decrypted only when a rule or the spam scorer can use them.
 - Settings carry over from every earlier release. <CHECK: the final upgrade runs, `1.18.2-zephcore-f1` and `-f2` included.>
 - Going back to `1.19.1-zephcore-f1` keeps your rules, but those with `src=` or `rssi=` are switched off there and lose that condition: do not switch them on.
