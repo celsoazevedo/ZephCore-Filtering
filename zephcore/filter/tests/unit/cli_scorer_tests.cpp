@@ -471,20 +471,21 @@ TEST(CliSpamInput, "FILT-CLI-149",
 	CHECK(n.text(0, { 0, 0, 0, 0 }) == (direct.shouldDrop(score) ? DROP : ALLOW));
 	CHECK(scored() == direct.scored() && n.f.spam().flagged() == direct.flagged());
 
-	/* The first hop is a flood's first path byte, else 0: new names, one every 100 s, are too many when six of
-	 * them come over one hop. A path that has run out, and a direct packet's, are not looked at. */
+	/* The first hop is a flood's first path byte, else 0: new names, one every 50 s, are too many when six of
+	 * them come over one hop on one channel. A path that has run out, and a direct packet's, are not looked at. */
 	uint32_t rng = 7;
 	int hub_drops = 0, passed = 0;
 	for (uint32_t i = 0; i < 400; i++) {
 		char name[16];
 		snprintf(name, sizeof(name), "Guest%03u", (unsigned)i);
-		const uint32_t at = T0 + 10000 + 100 * i;
+		const uint32_t at = T0 + 10000 + 50 * i;
 		const uint8_t hop = (uint8_t)(1 + (nextRandom(rng) >> 16) % 3);
 		const bool flood = (nextRandom(rng) >> 16) % 4 != 0;
 		mesh::Packet p = makeGroupText(publicChannel(), i, name, "Hi");
 		p.header = (uint8_t)((p.header & ~PH_ROUTE_MASK) | (flood ? ROUTE_TYPE_FLOOD : ROUTE_TYPE_DIRECT));
 		p.setPathHashSizeAndCount(1, (nextRandom(rng) >> 16) % 4 != 0 ? 1 : 0);
 		p.path[0] = hop;
+		if ((nextRandom(rng) >> 16) % 2) p.payload[0] = 0;   /* the channel, by its hash */
 		const Bytes plain = groupTextPlaintext(i, name, "Hi");
 		const uint8_t s = direct.evaluate(at, flood && p.getPathHashCount() ? hop : 0, p.payload[0], name,
 						  strlen(name), "Hi", 2);
