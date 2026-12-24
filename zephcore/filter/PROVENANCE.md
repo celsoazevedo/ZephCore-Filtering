@@ -61,3 +61,39 @@ scope for this directory. Nor are changes he has not merged at the pinned commit
 See [DESIGN.md](DESIGN.md) §7. In short: change the commit in `tests/oracle/PIN` and here, run the differential
 tests, port the differences, and record any new deliberate difference in [PARITY.md](PARITY.md). Check his branch for
 new filter features before every release.
+
+## How our guide differs from jhuebert's
+
+[docs/FILTER.md](docs/FILTER.md) follows jhuebert's `FILTER.md`, `DEADPAIR.md`, and `SPAM.md` at commit `06cfe802`.
+Changes:
+
+- **Removed:** features not ported (prebuilt firmware, chat bot, fleet replies, battery gate, his shared configuration
+  file), history that never applied here (the `logonly` rename, the October 2026 format changes, two-pass evaluation,
+  old config versions), the scorer's internals, and the unverified `meshcore_py` example.
+- **Rewritten:** saving, limits, the config format, the dead-pair and scorer guides, now sections of that page, and two
+  setups ("Cutting advert noise" and "Turning a rule off"), now pointers.
+- **Added:** building, switching the filter on, capacity per board, cost, failed saves, damaged files, factory
+  reset, upgrades, the per-alternative pattern limit, and the differences from his firmware.
+- **Changed because the filter starts off:** `filter on` is a required quick-start step (optional in his), a
+  fresh node's status line shows `off;`, and troubleshooting has a row for a filter that is off.
+- **Examples:** command blocks have no `# comments` (pasted, they are refused), and replies are quoted as the
+  repeater prints them.
+- **Corrections** (his text, then the fact):
+  - `^Alice$|^Bob$|^Carol$|^Dan$` is "28 of 31 characters": it is 27.
+  - "What doesn't work" says `^(Alice|Bob)$` matches names ending with `Bot)`: it is `Bob)`.
+  - Troubleshooting suggests `filter status`: there is no such command; the status is plain `filter`.
+  - `set off` stops relaying: the command is `set repeat off`.
+  - Bob is throttled with `sender="^bob"`: matching is case-sensitive, so `sender=^Bob`.
+  - `hops=0` is traffic "originated here": it was heard straight from the sender.
+  - Direct ACKs never reach a repeater: direct packets this repeater relays, ACKs included, pass the filter.
+  - `hsize=3,4` compares full IDs: `hsize=3` does; without it a long `path=` ID is compared over the packet's ID
+    size only, so `^A1B2C3` matches any 1-byte ID `A1`.
+  - A `chan=` rule keeps remote admin reachable: admin traffic never uses a channel; forward its packet types.
+  - "Flip the probe's action": no command changes only the action; write the rule again with `filter replace`.
+  - `filter list` shows conditions "in evaluation order": in a fixed order.
+  - Commands are limited to "about 180 characters": 184 after `filter `.
+  - The scorer only sees `Public` and `#` channels: it sees every channel in the store, private ones included.
+  - The scorer's 10-minute counts fade "smoothly": they round up at every message, so on a busy channel they hardly
+    fade.
+  - `filter stats` was listed twice in the command reference, and a link to an "Upgrading from earlier
+    firmware" section pointed nowhere.

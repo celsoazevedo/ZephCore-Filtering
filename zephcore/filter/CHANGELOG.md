@@ -32,7 +32,8 @@ revision on that base (see [DESIGN.md](DESIGN.md) §7).
   one is used. [PARITY.md](PARITY.md) #16.
 - Group messages are decrypted only while the scorer is on, or an enabled rule can match them. [PARITY.md](PARITY.md)
   #20.
-- Settings from every earlier release are kept. A flash error while they move from a 1.18.2 release no longer risks
+- Settings from every earlier release are kept, unless the node ran ZephCore 1.19.1 after a 1.18.2 release: ZephCore
+  replaced the old file. A flash error while they move from a 1.18.2 release no longer risks
   them: nothing overwrites the old file any more.
 - Going back to 1.19.1-zephcore-f1 keeps the rules, but those with `src=` or `rssi=` are switched off there and have
   lost that condition. Going back further can bring back the settings a node had when it left 1.18.2, on/off switch

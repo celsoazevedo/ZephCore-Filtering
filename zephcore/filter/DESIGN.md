@@ -25,7 +25,8 @@ It is a native rewrite of the filter in [jhuebert/MeshCore](https://github.com/j
    filter off, unlike the reference, and `filter on` is saved like any other setting
    ([PARITY.md](PARITY.md) #13). Dead pairs and the scorer have their own switches, off by default as in the reference.
 7. **An upgrade loses nothing.** Every release loads the settings of every earlier one, and never deletes the old copy
-   before the new one is written (§3, "Storage").
+   before the new one is written (§3, "Storage"). Out of our hands: ZephCore 1.19.1 replaces the file of a 1.18.2
+   release.
 
 A deliberate difference from the reference is recorded in [PARITY.md](PARITY.md) with its reason. Anything not
 listed there and not matching the reference is a bug.
