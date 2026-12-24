@@ -624,6 +624,14 @@ TEST(evictionOrder, "FILT-DEADPAIR-009", "A full table gives up, in order: a fre
 			for (int i = 0; i < N; i++) use(d, i, 0, i == v ? 5 : 3, i == v);   /* 0 + 5 against 3 + 3 */
 			CHECK(newcomer(d, 5) == v);
 		}
+		/* the sum goes past 255: 31 + 255 is the most worth keeping, not the least */
+		{
+			D d;
+			on(d);
+			for (int i = 0; i < N; i++) use(d, i, 0, i == v ? 255 : i == w ? 50 : 60, i != v);
+			CHECK(d.slot(v).streak + d.slot(v).rate == 286);
+			CHECK(newcomer(d, 5) == w);
+		}
 		/* on the hour the rates halve: 4 + 4 against 0 + 11 becomes 4 + 2 against 0 + 5 */
 		{
 			D d;

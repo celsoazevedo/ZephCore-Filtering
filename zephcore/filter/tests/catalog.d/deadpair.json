@@ -51,6 +51,61 @@
       "id": "FILT-DEADPAIR-010",
       "name": "A dead pair outranks any live one for 6 hours after it was last heard, and then no longer",
       "source": "zephcore/filter/tests/unit/deadpair_rule_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-020",
+      "name": "After any idle gap, across the minute clock's wrap too, a pair is as it was or, from 7 days on, forgotten",
+      "source": "zephcore/filter/tests/unit/deadpair_time_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-021",
+      "name": "Every gap from 1 minute to three wraps: a dead pair is refused in the hold only, probed for a week, and new after it",
+      "source": "zephcore/filter/tests/unit/deadpair_time_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-022",
+      "name": "A table switched off for a gap ages as if idle, whatever arrives meanwhile, and shows no old time as recent",
+      "source": "zephcore/filter/tests/unit/deadpair_time_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-023",
+      "name": "A poller nobody answers gets one request through per hold for 200 days, whatever its period",
+      "source": "zephcore/filter/tests/unit/deadpair_time_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-024",
+      "name": "Months of replies without a request keep a pair, and its old streak times count for nothing afterwards",
+      "source": "zephcore/filter/tests/unit/deadpair_time_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-025",
+      "name": "The same traffic gets the same answers and the same table at any uptime",
+      "source": "zephcore/filter/tests/unit/deadpair_time_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-040",
+      "name": "Months of random traffic agree with a 64-bit model of the rule: a table with room",
+      "source": "zephcore/filter/tests/unit/deadpair_compare_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-041",
+      "name": "Months of random traffic agree with a 64-bit model of the rule: a table that overflows all the time",
+      "source": "zephcore/filter/tests/unit/deadpair_compare_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-050",
+      "name": "The same decisions, slots, and counters as ZephCore's own filter over months: a table with room",
+      "source": "zephcore/filter/tests/unit/deadpair_compare_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-051",
+      "name": "The same decisions, slots, and counters as ZephCore's own filter over months: a table that overflows",
+      "source": "zephcore/filter/tests/unit/deadpair_compare_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-052",
+      "name": "The hour ZephCore's filter happens to tick at changes no decision, short of a full table and a pair's last hour",
+      "source": "zephcore/filter/tests/unit/deadpair_compare_tests.cpp"
     }
   ]
 }

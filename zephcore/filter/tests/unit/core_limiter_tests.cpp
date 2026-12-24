@@ -444,6 +444,19 @@ TEST(limiterHistory, "FILT-CORE-052", "The history clears without touching count
 		CHECK(forward(f, advert(key), 3000) == FILTER_ACT_DROP);
 		CHECK(f.limiterDrops() == 1);
 	}
+	/* a filter put back to its fresh state has no window, no drops and no history */
+	{
+		PacketFilter f;
+		fixture(f);
+		f.setAdvertRatelimit(48);
+		CHECK(forward(f, origin(1), 1000) == FILTER_ACT_ALLOW);
+		CHECK(forward(f, origin(1), 2000) == FILTER_ACT_DROP);
+		fixture(f);
+		CHECK(f.advertRatelimit() == 0 && f.limiterDrops() == 0 && f.advertCacheCount(2000) == 0);
+		f.setAdvertRatelimit(48);
+		CHECK(f.advertCacheCount(2000) == 0);
+		CHECK(forward(f, origin(1), 3000) == FILTER_ACT_ALLOW);
+	}
 	/* a switched-off filter keeps the history it has, as time goes on */
 	{
 		PacketFilter f;
