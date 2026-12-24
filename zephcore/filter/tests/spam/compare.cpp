@@ -265,7 +265,8 @@ static void sequence()
 
 	/* Most steps are short of `pace`; some jump to or over one of the windows' ends. */
 	static const uint32_t PACES[] = { 1, 5, 21, 60, 240, 900, 3700, 22000, 90000 };
-	static const uint32_t EDGES[] = { 0, 4, 20, 24, 600, 900, 904, 3600, 21600, 21604, 262144, 604800, 1209600 };
+	static const uint32_t EDGES[] = { 0, 4, 20, 24, 600, 900, 904, 3600, 21600, 21604, 262144, 604800, 1209600,
+					  1u << 26 };
 	const uint32_t pace = PACES[below(9)];
 
 	setMode(p, (uint8_t)(1 + below(2)));
@@ -276,7 +277,7 @@ static void sequence()
 	}
 	const uint32_t length = 50 + below(3000);
 	for (p.step = 0; p.step < length; p.step++) {
-		p.now += oneIn(60) ? EDGES[below(13)] + below(3) : below(pace + 1);
+		p.now += oneIn(60) ? EDGES[below(14)] + below(3) : below(pace + 1);
 		if (oneIn(400)) setMode(p, (uint8_t)(oneIn(2) ? 1 + below(2) : below(5)));
 		if (oneIn(2000)) {
 			refResetCounters(p.ref);
