@@ -36,6 +36,7 @@ Every byte sent and received goes to the log file.
 import argparse
 import json
 import os
+import pathlib
 import random
 import re
 import struct
@@ -1510,6 +1511,16 @@ def check_rx(ctx):
     g0, g1 = ctx.cmd("filter get 0").s or "", ctx.cmd("filter get 1").s or ""
     res.check("content hits", g0.startswith("drop chan=Public text=^drop-me hits=1") and
               g1.startswith("forward sender=^Bob$ hits=1"), "%r / %r" % (g0, g1))
+    # a verdict covers one packet: not the next one the repeater keeps in the same buffer. Its pool hands buffers
+    # out in turn, and repeats, which the seen table stops, bring the dropped message's round again
+    config = pathlib.Path(ctx.t.exe).parent.joinpath(".config").read_text()
+    pool = int(re.search(r"^CONFIG_ZEPHCORE_PACKET_POOL_SIZE=(\d+)$", config, re.M).group(1))
+    dropped = radio.group_text(psk, "Alice", "drop-me 4")
+    time.sleep(1)
+    for _ in range(pool):
+        radio.inject_ok(dropped)
+    res.check("the next packet in a dropped message's buffer is relayed", radio.send(oc.packet(1, 3, radio.unique(4))),
+              "not relayed")
     other = bytes(range(16))
     res.check("a channel the repeater does not store is relayed (no decrypt)",
               radio.send(radio.group_text(other, "Alice", "drop-me 2")), "not relayed")
