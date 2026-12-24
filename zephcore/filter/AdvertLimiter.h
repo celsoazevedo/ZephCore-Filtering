@@ -3,10 +3,14 @@
  * AdvertLimiter - per-origin flood advert window: each origin's advert is relayed at most once every N hours.
  * Ported from the reference's examples/simple_repeater/AdvertRateLimiter.{h,cpp}.
  *
- * An origin is keyed by four public-key bytes at fixed offsets and has at most one cache entry. A window
- * starts when the repeater decides to relay an advert (recordForward), not when one is seen. Stamps are
- * minutes of the caller's monotonic clock. RAM only. Callers pass whole adverts: the key reads payload[8..26],
- * and the mesh core refuses adverts shorter than that before they reach the filter.
+ * The history is a time-bucketed Bloom filter over the origin's whole public key: a ring of
+ * FILTER_ADVERT_BUCKETS bit arrays, each holding the origins admitted in one slice of the window. A bucket is
+ * cleared when the ring comes back to it, so an origin is held for the window and at most one slice more. There
+ * is no limit on origins; the more there are, the likelier one that was never relayed is taken for one that was.
+ *
+ * A window starts when the repeater decides to relay an advert (recordForward), not when one is seen. Time is
+ * minutes of the caller's monotonic clock. RAM only. Callers pass whole adverts: the mesh core refuses one
+ * shorter than its public key before it reaches the filter.
  */
 
 #pragma once
@@ -18,40 +22,42 @@
 
 class AdvertLimiter {
 public:
-	AdvertLimiter();
+	AdvertLimiter() { reset(); }
 
-	/* Empty cache, window off, drop counter zero. */
+	/* Empty history, window off, drop counter zero. */
 	void reset();
 
 	uint16_t hours() const { return _hours; }
-	void setHours(uint16_t hours) { _hours = hours; }
-	int cacheCount() const { return _count; }
+
+	/* A window that differs from the current one starts with an empty history. */
+	void setHours(uint16_t hours);
+
+	/* Origins admitted and not yet forgotten at now_ms; 0 while the window is 0. */
+	int cacheCount(uint64_t now_ms);
+
 	uint32_t drops() const { return _drops; }
 	void resetDrops() { _drops = 0; }
 
 	/* Forget every origin; the window and the drop counter are kept. */
 	void clearCache();
 
-	/* True, and the drop counted, when this advert's origin was admitted for relay less than the window
-	 * ago. Records nothing. Always false while the window is 0. */
+	/* True, and the drop counted, when this advert's origin was admitted for relay within the window (or
+	 * looks as if it was). Records nothing. Always false while the window is 0. */
 	bool wouldDrop(const mesh::Packet *pkt, uint64_t now_ms);
 
-	/* The advert was admitted for relay: start (or restart) its origin's window. A new origin in a full
-	 * cache replaces the one entered longest ago (a restart does not count as entering). Does nothing
-	 * while the window is 0. */
+	/* The advert was admitted for relay: start its origin's window, unless the history already holds it.
+	 * Does nothing while the window is 0. */
 	void recordForward(const mesh::Packet *pkt, uint64_t now_ms);
 
 private:
-	struct Entry {
-		uint8_t  key[4];
-		uint32_t stamp_min;
-	};
+	uint32_t sliceMinutes() const;
+	void advance(uint64_t now_ms);
+	bool present(const uint32_t offsets[FILTER_ADVERT_HASHES]) const;
 
-	int findOrigin(const uint8_t key[4]) const;
-
-	Entry    _cache[FILTER_ADVERT_CACHE_SIZE];
-	int      _count;   /* used entries */
-	int      _head;    /* entry overwritten next once the cache is full: the oldest entered */
-	uint16_t _hours;
+	uint32_t _bits[FILTER_ADVERT_BUCKETS][FILTER_ADVERT_BUCKET_BYTES / 4];
+	uint16_t _inserts[FILTER_ADVERT_BUCKETS];   /* origins admitted into each bucket */
+	uint32_t _slice;    /* time slice of the current bucket, counted from boot */
 	uint32_t _drops;
+	uint16_t _hours;
+	uint8_t  _current;  /* bucket new origins go into */
 };

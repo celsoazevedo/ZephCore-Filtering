@@ -6,13 +6,15 @@ config ZEPHCORE_PACKET_FILTER
 	depends on ZEPHCORE_ROLE_REPEATER
 	default y
 	help
-	  Relay rules, a keyed channel store and a per-origin advert rate
-	  limiter, configured at runtime with `jfilter ...` CLI commands and
-	  saved in /lfs/repeater/jfilter. See zephcore/filter/README.md.
+	  Relay rules, a keyed channel store, a per-origin advert rate
+	  limiter, a dead-pair back-off and a spam scorer, configured at
+	  runtime with `filter ...` CLI commands and saved in
+	  /lfs/repeater/jfilter. Takes the place of ZephCore's own filter.
+	  See zephcore/filter/README.md.
 	  This option only builds the filter in: a node with no saved
 	  filter configuration starts with it switched off, until an
-	  operator types `jfilter on`. With this option
-	  off, the repeater is built as without this directory.
+	  operator types `filter on`. With this option off, the repeater
+	  is built as without this directory.
 
 if ZEPHCORE_PACKET_FILTER
 
@@ -30,7 +32,7 @@ config ZEPHCORE_FILTER_MAX_RULES
 	default 32
 	range 2 32
 	help
-	  Rules the filter holds (about 220 bytes of RAM each). The default
+	  Rules the filter holds (about 235 bytes of RAM each). The default
 	  is 8 on a SoC with 64 KB of RAM or less.
 
 config ZEPHCORE_FILTER_MAX_CHANNELS
@@ -43,14 +45,33 @@ config ZEPHCORE_FILTER_MAX_CHANNELS
 	  of RAM each). A rule names channels by bit in a 32-bit mask. The
 	  default is 8 on a SoC with 64 KB of RAM or less.
 
-config ZEPHCORE_FILTER_ADVERT_CACHE_SIZE
-	int "Packet filter: advert rate-limit origins"
-	default 32 if ZEPHCORE_FILTER_SRAM_KB > 0 && ZEPHCORE_FILTER_SRAM_KB <= 64
+config ZEPHCORE_FILTER_ADVERT_BUCKET_BYTES
+	int "Packet filter: advert history bucket size"
+	default 64 if ZEPHCORE_FILTER_SRAM_KB > 0 && ZEPHCORE_FILTER_SRAM_KB <= 64
 	default 512
-	range 1 4096
+	range 16 4096
 	help
-	  Advert origins the rate limiter remembers (8 bytes of RAM each).
-	  When full, the oldest origin is forgotten. The default is 32 on a
-	  SoC with 64 KB of RAM or less.
+	  Bytes in each of the 8 buckets the advert rate limiter remembers
+	  origins in; a power of two. The more origins relay adverts in one
+	  window, the likelier an advert is held back for one that was never
+	  relayed: about 1 % at 260 origins with 64 bytes, and at 2100 with
+	  512. The default is 64 on a SoC with 64 KB of RAM or less.
+
+config ZEPHCORE_FILTER_DEADPAIR_SLOTS
+	int "Packet filter: dead-pair table size"
+	default 128
+	range 16 1024
+	help
+	  Requester and target pairs the dead-pair back-off follows (14 bytes
+	  of RAM each). When full, the pair least worth keeping is forgotten.
+
+config ZEPHCORE_FILTER_SPAM
+	bool "Packet filter: spam scorer"
+	default y if ZEPHCORE_FILTER_SRAM_KB = 0 || ZEPHCORE_FILTER_SRAM_KB > 64
+	help
+	  Scores decrypted group texts by how they are sent (about 4 KB of
+	  RAM). Without it `filter spam` answers that the build has none, and
+	  a saved mode and threshold are kept. The default is off on a SoC
+	  with 64 KB of RAM or less.
 
 endif # ZEPHCORE_PACKET_FILTER

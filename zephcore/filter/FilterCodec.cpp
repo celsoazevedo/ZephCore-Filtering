@@ -40,6 +40,9 @@
 #define C_SECRET_LEN   48
 #define C_HASH         49
 
+/* Every bit an interval's flags may carry. */
+#define INTERVAL_FLAGS (FILTER_IV_LO_INC | FILTER_IV_HI_INC | FILTER_IV_LO_ANY | FILTER_IV_HI_ANY | FILTER_IV_SET)
+
 static_assert(R_PATH_LEN == R_PATH_BYTES + sizeof(FilterPath::bytes), "path.bytes size");
 static_assert(R_PATH_COUNT == R_PATH_LEN + sizeof(FilterPath::len), "path.len size");
 static_assert(R_TEXT == R_SENDER + sizeof(FilterRule::sender), "sender size");
@@ -49,6 +52,8 @@ static_assert(R_CRC == FILTER_RULE_PAYLOAD_BYTES && R_CRC + 2 == FILTER_RULE_REC
 static_assert(C_SECRET == C_NAME + sizeof(FilterChannel::name), "channel name size");
 static_assert(C_SECRET_LEN == C_SECRET + sizeof(FilterChannel::secret), "channel secret size");
 static_assert(C_HASH + 1 == FILTER_CHANNEL_RECORD_BYTES, "channel record size");
+static_assert(sizeof(FILTER_EXT_MAGIC) - 1 == FILTER_EXT_MAGIC_BYTES, "extension magic size");
+static_assert(FILTER_EXT_RULE_BYTES == 4 + 2 + FILTER_SRC_MAX + 2 + 5, "rule field size");
 
 static void put16(uint8_t *p, uint16_t v)
 {
@@ -88,9 +93,8 @@ static void getInterval(const uint8_t *p, FilterInterval *iv)
 	iv->flags = p[4];
 }
 
-uint16_t filterCrc16(const uint8_t *data, size_t len)
+uint16_t filterCrc16(const uint8_t *data, size_t len, uint16_t crc)
 {
-	uint16_t crc = 0xFFFF;
 	for (size_t i = 0; i < len; i++) {
 		crc ^= (uint16_t)data[i] << 8;
 		for (uint8_t b = 0; b < 8; b++) {
@@ -121,7 +125,7 @@ void filterDecodeHeader(const uint8_t in[FILTER_FILE_HEADER_BYTES], FilterFileHe
 void filterEncodeRulePayload(const FilterRule &r, uint8_t out[FILTER_RULE_PAYLOAD_BYTES])
 {
 	memset(out, 0, FILTER_RULE_PAYLOAD_BYTES);
-	out[R_ENABLED] = r.enabled ? 1 : 0;
+	out[R_ENABLED] = r.enabled && !filterRuleIsExtended(r) ? 1 : 0;
 	out[R_ACTION] = r.action;
 	out[R_TYPE_LO] = (uint8_t)r.type_mask;
 	out[R_ROUTE] = r.route_mask;
@@ -156,9 +160,8 @@ bool filterRuleValid(const FilterRule &r)
 	if (r.type_mask & (uint16_t)~FILTER_TYPE_MASK_ALL) return false;
 	if (r.route_mask & ~(FILTER_ROUTE_FLOOD | FILTER_ROUTE_DIRECT)) return false;
 
-	const uint8_t iv_bits = FILTER_IV_LO_INC | FILTER_IV_HI_INC | FILTER_IV_LO_ANY | FILTER_IV_HI_ANY |
-				FILTER_IV_SET;
-	if ((r.hops.flags | r.len.flags | r.snr.flags) & ~iv_bits) return false;
+	if ((r.hops.flags | r.len.flags | r.snr.flags | r.rssi.flags) & ~INTERVAL_FLAGS) return false;
+	if (r.src_count > FILTER_SRC_MAX) return false;
 
 	if (r.path.count > FILTER_PATH_SLOTS) return false;
 	if (r.path.pos & ~(FILTER_PATH_FIRST | FILTER_PATH_LAST)) return false;
@@ -203,6 +206,9 @@ bool filterDecodeRule(const uint8_t in[FILTER_RULE_RECORD_BYTES], FilterRule *r)
 	memcpy(r->regions, &in[R_REGIONS], sizeof(r->regions));
 	r->prob = in[R_PROB];
 	r->throttle = get16(&in[R_THROTTLE]);
+	r->src_count = 0;
+	memset(r->src, 0, sizeof(r->src));
+	memset(&r->rssi, 0, sizeof(r->rssi));
 	return filterRuleValid(*r);
 }
 
@@ -235,4 +241,63 @@ bool filterDecodeChannel(const uint8_t in[FILTER_CHANNEL_RECORD_BYTES], FilterCh
 	if (c->name[0] == 0) return false;
 	if (memchr(c->name, 0, sizeof(c->name)) == NULL) return false;
 	return c->secret_len == 16 || c->secret_len == 32;
+}
+
+void filterEncodeExtHeader(uint16_t body_len, uint8_t out[FILTER_EXT_HEADER_BYTES])
+{
+	memcpy(out, FILTER_EXT_MAGIC, FILTER_EXT_MAGIC_BYTES);
+	out[4] = FILTER_EXT_VERSION;
+	put16(&out[5], body_len);
+}
+
+int filterDecodeExtHeader(const uint8_t in[FILTER_EXT_HEADER_BYTES])
+{
+	if (memcmp(in, FILTER_EXT_MAGIC, FILTER_EXT_MAGIC_BYTES) != 0 || in[4] != FILTER_EXT_VERSION) return -1;
+	return get16(&in[5]);
+}
+
+size_t filterEncodeRuleExt(uint8_t idx, const FilterRule &r, uint8_t out[FILTER_EXT_RULE_BYTES])
+{
+	size_t n = 0;
+	out[n++] = FILTER_EXT_RULE;
+	n++;   /* value length, below */
+	out[n++] = idx;
+	out[n++] = r.enabled ? 1 : 0;
+	if (r.src_count != 0) {
+		out[n++] = FILTER_EXT_COND_SRC;
+		out[n++] = r.src_count;
+		memcpy(&out[n], r.src, r.src_count);
+		n += r.src_count;
+	}
+	if (r.rssi.flags != 0) {
+		out[n++] = FILTER_EXT_COND_RSSI;
+		out[n++] = 5;
+		putInterval(&out[n], r.rssi);
+		n += 5;
+	}
+	out[1] = (uint8_t)(n - 2);
+	return n;
+}
+
+bool filterDecodeRuleExt(const uint8_t *value, size_t len, FilterRule *r, bool *enabled)
+{
+	if (len < 1 || value[0] > 1) return false;
+	for (size_t i = 1; i < len;) {
+		if (len - i < 2 || value[i + 1] > len - i - 2) return false;
+		const uint8_t id = value[i];
+		const uint8_t n = value[i + 1];
+		const uint8_t *v = &value[i + 2];
+		if (id == FILTER_EXT_COND_SRC && n >= 1 && n <= FILTER_SRC_MAX) {
+			r->src_count = n;
+			memset(r->src, 0, sizeof(r->src));
+			memcpy(r->src, v, n);
+		} else if (id == FILTER_EXT_COND_RSSI && n == 5 && v[4] != 0 && !(v[4] & ~INTERVAL_FLAGS)) {
+			getInterval(v, &r->rssi);
+		} else {
+			return false;
+		}
+		i += 2 + (size_t)n;
+	}
+	*enabled = value[0] != 0;
+	return filterRuleIsExtended(*r);
 }
