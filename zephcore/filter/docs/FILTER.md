@@ -399,8 +399,8 @@ the threshold. It is off by default and needs `filter on` as well.
    `flagged` is what `drop` would have discarded, plus flagged messages from the bots you exempted. It does not say
    which messages they were. If you saw no spam in that time, they were genuine.
 5. **Decide.** If you can live with that number, send `filter spam drop`. If people then miss messages, go back with
-   `filter spam shadow`. Expect a few more losses after a reboot before a quiet time, such as the night: see
-   [warm-up](#how-it-works).
+   `filter spam shadow`. Expect more losses after a reboot before a quiet time, such as the night: many people can
+   then lose their first message of the morning. See [warm-up](#how-it-works).
 
 ### What `drop` gets wrong
 
@@ -441,8 +441,9 @@ counts as repeated, so the scorer does not catch repeated spam in it either.
   filter on, and when you switch the scorer from `off` to `shadow` or `drop`. It drops nothing for the first 6 hours, or
   until it has learned 128 names, and then shows `warmed up`. Going from `shadow` to `drop` starts no new warm-up.
   Messages can be flagged during the warm-up.
-- **The 6 hours count even if hardly anybody was heard**, overnight for example. Regulars still look new then: when six
-  people behind the same first repeater write within 10 minutes, the sixth can lose a message.
+- **The 6 hours count even if hardly anybody was heard**, overnight for example. Regulars still look new then. When many
+  of them behind the same first repeater write within a short time, the first five get through, and the others lose
+  their first message: 35 of 40 in a test with one message a minute. Their next messages get through.
 - **What it sees.** Group text on channels the repeater can decrypt: `Public` and any other channel in the store, a
   private one included if you added its key. Direct messages and channels without a key are never scored.
 - **Rules win.** When a rule decides a message, `drop` or `forward`, the scorer does not. The message is still scored
