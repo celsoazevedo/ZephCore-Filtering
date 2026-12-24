@@ -21,8 +21,6 @@ Guide: [docs/FILTER.md](docs/FILTER.md).
 
 ## Testing
 
-<CHECK: the host test, fuzzing, and Linux process rows, against the final runs for 1.19.1-zephcore-f2.>
-
 | What | Result |
 |---|---|
 | Host tests: macOS (clang), Linux (GCC, arm64 and x86-64), plain and with ASan and UBSan | Pass |
