@@ -12,7 +12,7 @@ project(filter_oracle CXX)
 set(FILTER_ORACLE_SRC "" CACHE PATH "Checkout of the reference at the commit in PIN")
 option(FILTER_ORACLE_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 set(FILTER_ORACLE_CAPACITY "" CACHE STRING
-  "RULES,CHANNELS,ORIGINS for the reference's PacketFilterConfig.h; empty for its defaults (32,32,512)")
+  "RULES,CHANNELS,BUCKET,PAIRS for the reference's PacketFilterConfig.h; empty for its defaults (32,32,512,128)")
 
 if(NOT FILTER_ORACLE_SRC)
   message(FATAL_ERROR "set FILTER_ORACLE_SRC to the reference checkout (see fetch.py)")
@@ -50,6 +50,9 @@ set(REF_SOURCES
   ${REF}/examples/simple_repeater/PatternMatch.cpp
   ${REF}/examples/simple_repeater/TinyRegex.cpp
   ${REF}/examples/simple_repeater/AdvertRateLimiter.cpp
+  ${REF}/examples/simple_repeater/CliUtil.cpp
+  ${REF}/examples/simple_repeater/DeadPairFilter.cpp
+  ${REF}/examples/simple_repeater/SpamScorer.cpp
   ${REF}/test/test_packet_filter/NativeTestStubs.cpp
 )
 
@@ -79,14 +82,15 @@ target_compile_options(filter_oracle PRIVATE -funsigned-char)
 if(FILTER_ORACLE_CAPACITY)
   string(REPLACE "," ";" caps "${FILTER_ORACLE_CAPACITY}")
   list(LENGTH caps ncaps)
-  if(NOT ncaps EQUAL 3)
-    message(FATAL_ERROR "FILTER_ORACLE_CAPACITY must be RULES,CHANNELS,ORIGINS")
+  if(NOT ncaps EQUAL 4)
+    message(FATAL_ERROR "FILTER_ORACLE_CAPACITY must be RULES,CHANNELS,BUCKET,PAIRS")
   endif()
   list(GET caps 0 cap_rules)
   list(GET caps 1 cap_chans)
-  list(GET caps 2 cap_origins)
+  list(GET caps 2 cap_bucket)
+  list(GET caps 3 cap_pairs)
   target_compile_definitions(filter_oracle PRIVATE FILTER_MAX_RULES=${cap_rules}
-    FILTER_MAX_CHANNELS=${cap_chans} FILTER_ADVERT_CACHE_SIZE=${cap_origins})
+    FILTER_MAX_CHANNELS=${cap_chans} FILTER_ADVERT_BUCKET_BYTES=${cap_bucket} DEADPAIR_SLOTS=${cap_pairs})
 endif()
 
 # Reference code is compiled as it is; its warnings are not ours to fix.

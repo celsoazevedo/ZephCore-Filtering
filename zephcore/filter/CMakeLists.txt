@@ -4,6 +4,7 @@
 if(CONFIG_ZEPHCORE_PACKET_FILTER)
   target_sources(app PRIVATE
     AdvertLimiter.cpp
+    DeadPairs.cpp
     FilterCli.cpp
     FilterCodec.cpp
     FilterFile.cpp
@@ -12,4 +13,5 @@ if(CONFIG_ZEPHCORE_PACKET_FILTER)
     RepeaterFilter.cpp
     third_party/tinyregex/TinyRegex.cpp
   )
+  target_sources_ifdef(CONFIG_ZEPHCORE_FILTER_SPAM app PRIVATE SpamScorer.cpp)
 endif()

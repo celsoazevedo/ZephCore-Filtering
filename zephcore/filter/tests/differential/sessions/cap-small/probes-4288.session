@@ -3,7 +3,7 @@
 # Kept at 8/8/64, re-recorded at 8/8/32 (`fuzz.py record`) when the small-RAM default became 32 origins.
 # Random traffic at 8/8/32 around probes of PARITY #3, #7, #9, #10 and CORE#1.
 # `cli on` follows each boot that leaves the filter off here and on in the reference (PARITY.md #13).
-#! capacity 8 8 32
+#! capacity 8 8 64 128 0
 > cli on
 < ok OK - filter on
 > region #
@@ -75,7 +75,8 @@
 > cfg get
 < ok hex=070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
 > cli add text=^ab.* action=DROP sender=^P/M\xc2\xa3<\\$\xc2\xa3H$
-< ok Err - action must be drop|forward
+< ok Err - value
+! PARITY#15 ok Err - action must be drop|forward
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=1903674422 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > loop
@@ -85,13 +86,16 @@
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=1903674422 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > cli ON
-< ok Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats
+< ok Err - usage
+! PARITY#15 ok Err - usage: on|off|add|insert|replace|list|get|enable|disable|move|del|clear|chan|ratelimit|stats|deadpair|spam
 > rx hex=1694eeeeeea487235a4438eeeeeeeeeeeec76afea1b2c3101112eeeeee303132101112a1b2c3303132101112eeeeeeeeeeee51a7b1b4e92c303132eeeeeed96ffd8c7df08c46d5f50e5ad4bc686441e314 snr=-27 region=none air=120 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > rx hex=1500116857a94566da46db43008ff54bf5b52cf5b012d6d477aeffcd1606a10dbd5335eb6b snr=-38 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > rx hex=1700006b5c00113a83c15f4fd5d15996e14373d25a492177f212d6d477aeffcd1606a10dbd5335eb6b snr=-32 region=none air=0 stock=0
 < ok relay=0 hook=- check=- content=allow cand=1 dec=1
+! PARITY#20 ok relay=0 hook=- check=- content=- cand=0 dec=0
 > wipe 0
 < err unknown command
 > dump
@@ -99,17 +103,21 @@
 > rx hex=154170f306065a4033c48671d9ae06aea866b28aed62d78568aed1bc3c8a2bf89f64e9181d4917dd09c0bbe95f82a03f8508ccd526c42f snr=23 region=* air=338177995 stock=0
 < ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > cli ch\x80a"n \x01list 0
-< ok Err - unbalanced quotes
+< ok Err - usage
+! PARITY#15 ok Err - unbalanced quotes
 > cli ratelimit advert 721
-< ok Err - hours must be 0..720 (0=off)
+< ok Err - range
+! PARITY#15 ok Err - hours must be 0..720 (0=off)
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=2241852537 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > cli add action=ban type=msg snr=-10.75 hops=3
-< ok Err - action must be drop|forward
+< ok Err - value
+! PARITY#15 ok Err - action must be drop|forward
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=2241852537 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > rx hex=1400009a9b08305e1030a1ee10611137e7bd38bfd6f4e2f2ab5fde52549c5612d55353c599ca822147dde1e645d13f68c0 snr=-65 region=* air=1000 stock=0
 < ok relay=0 hook=0 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > cli chan add \xc3\xa9t\xc3\xa9 0DBDD82A63EC5B304A8DF9B98A6DE8B9
 < ok OK - chan \xc3\xa9t\xc3\xa9 h=D9
 > dump
@@ -117,7 +125,8 @@
 > rx hex=1588a1b2c3e57af7303132eeeeee1011121168feeeeeeea1b2c3e083f3f27b968423a7485c5b334f3f61364196e113917349c5074b96365b3edfbcda49 snr=0 region=* air=4294967295 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > cli add region=#,# pro\x1fb=99 text="^v1.*" type=txt snr=(-11.75,-8.00)
-< ok Err - unknown param 'pro\x1fb'
+< ok Err - not found
+! PARITY#15 ok Err - unknown param 'pro\x1fb'
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=6536820832 rules=0 chans=2 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=\xc3\xa9t\xc3\xa9 secret=0dbdd82a63ec5b304a8df9b98a6de8b900000000000000000000000000000000 slen=16 hash=d9
 > rx hex=0903ee3010ec2ae1f08489b45189a621d694403705281fd5649c7857513c09e989527cc82af4519a3a snr=-43 region=* air=2500 stock=1
@@ -127,11 +136,13 @@
 > adv 4294970296
 < ok t=4294976296
 > cli ratelimit advert
-< ok Err - hours must be 0..720 (0=off)
+< ok Err - range
+! PARITY#15 ok Err - hours must be 0..720 (0=off)
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=6536823332 rules=0 chans=2 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11 chan=1 name=\xc3\xa9t\xc3\xa9 secret=0dbdd82a63ec5b304a8df9b98a6de8b900000000000000000000000000000000 slen=16 hash=d9
 > rx hex=140000d8ad04a15730a111cbd5485e6d1613f807645671e9dc986ddfcd snr=0 region=* air=250 stock=0
 < ok relay=0 hook=0 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > rx hex=1694eeeeeecbc6f0a1b2c3a1b2c3a1b2c31011121011123031327d7675303132eeeeeea1b2c36f1241ac00fc3031322e6af25099aa0ac38212f662eeeeee113a83c15f4fd5d15996e14373d25a492177f212d6d477aeffcd1606a10dbd5335eb6b snr=94 region=none air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > rx
@@ -163,7 +174,8 @@
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > cli del 1
-< ok Err - no such rule
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > rx hex=1100 snr=0 region=* air=0 stock=1 stock=1
@@ -198,6 +210,7 @@
 < ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > rx hex=15087e10bd10eeeeee30119c7623b42c48cfec7b736cf771f8791917a9050209be4518e48365cd0a3a05ad821367e4ddbc699841269ebdae64581000008bc49ccee32324b8f8944baf96a5f070 snr=-38 region=# air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=1 dec=0
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > cli add type=data,trace snr=[-14.00,*] region=*
 < ok OK - rule 0 added
 > dump
@@ -215,7 +228,8 @@
 > rx hex=1504ee29a1a111ec88ed1c6c9272c58854190bd8df178f8037 snr=-38 region=# air=250 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
 > cli add route=Flood
-< ok Err - route must be flood|direct
+< ok Err - value
+! PARITY#15 ok Err - route must be flood|direct
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=3050967215 rules=2 chans=1 rule=0 en=1 act=drop type=0240 route=0 hops=0:0:00 len=0:0:00 snr=-56:0:0b path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region=unscoped prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=59:60:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=11 cflags=2 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > cli disable 0
@@ -241,7 +255,8 @@
 > rx hex=1682eeeeeeeeeeee11903ed304df85f23f72ea05af277a10961e2f12d6d477aeffcd1606a10dbd5335eb6b snr=-70 region=# air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli add sender="^qqqqqqqqqqq" sender=
-< ok Err - empty regex
+< ok Err - value
+! PARITY#15 ok Err - empty regex
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=5371433232 rules=2 chans=1 rule=0 en=1 act=drop type=0240 route=0 hops=0:0:00 len=0:0:00 snr=-56:0:0b path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region=unscoped prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=59:60:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=11 cflags=2 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > rx hex=1b264c001885eeeeee3031321011128fa665303132df snr=-11 region=none air=2500 stock=1
@@ -259,7 +274,8 @@
 > rx hex=18ea45aa1901a111012bfab4602347e50e4e67565d4dff97a0e4526b886071a5cf5400cc19158b386e86 snr=17 region=# air=1000 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
 > cli add action=ban text=^ID.* sender=^bob$|^Alice$|^Dan$ chan=#mychan,Public,#defer,Public,#foo,Public,Public,#local,Public,#memes,Public,#test,#auction,#xy,Public,Public,Public,Public,Public,Public,Public,Public,Public,#chan32,#test,Public,Public,Public,Public,#memes,Public,Public,#chan32
-< ok Err - command too long
+< ok Err - usage
+! PARITY#15 ok Err - command too long
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=5371441012 rules=2 chans=1 rule=0 en=1 act=drop type=0240 route=0 hops=0:0:00 len=0:0:00 snr=-56:0:0b path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region=unscoped prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0000 route=0 hops=59:60:03 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=11 cflags=2 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > rx hex=1641eeee9005c6256f29197c02d99b05a7b6aa057e9fbc80d4f258ebc14e076c205d06e9bfaaaaee00dca8e53175090a9e1ecdc2ffe0af6d91398738333876238635ca526ae760 snr=-4 region=none air=1000 stock=1
@@ -291,12 +307,15 @@
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > rx hex=14bf658b9303a130d611d766e3ed618cbcbb7ce0874a7d4136665e5a snr=-38 region=* air=24371793 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > cli add chan=#qqqqqqqqqqqqqqq,#foo
-< ok Err - unknown chan '#qqqqqqqqqqqqqqq'
+< ok Err - not found
+! PARITY#15 ok Err - unknown chan '#qqqqqqqqqqqqqqq'
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=24371793 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > cli get 0
-< ok Err - no such rule
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
 > rx hex=23000024013c10919deeeea110e7a1bfccaf8b3010a130eea130a1eeeea1101010105e3010d210a13030303010a11610a130a1ee6810b12ae610e230b8a13055e4a1fb1139d6de74 snr=-61 region=none air=0 stock=1
 < ok relay=0 hook=- check=- content=- cand=- dec=-
 #! parity7 len=5 rules=2 chans=8 enabled=1 rl=3
@@ -317,7 +336,8 @@
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > cli add route=sideways
-< ok Err - route must be flood|direct
+< ok Err - value
+! PARITY#15 ok Err - route must be flood|direct
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > rx hex=1a05eef830348224095931bb19270e7ed66cf1ae0307e3204d80 snr=55 region=none air=497486222 stock=1
@@ -330,6 +350,7 @@
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=497486222 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > rx hex=153c33eea1303010101020eea130a130708010a115ee3810eea110a1309fee3010302ca139301070eeee106ceea1d62ea8845e1030a10347a1f3eea130ee11ce52227064210f227cdfd268534f3f6e28c7 snr=72 region=* air=0 stock=0
 < ok relay=0 hook=0 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=0 hook=0 check=allow content=- cand=0 dec=0
 > cli add
 < ok OK - rule 0 added
 > dump
@@ -339,6 +360,7 @@
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=0 eval=497486222 rules=2 chans=1 rule=0 en=1 act=drop type=0000 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0800 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=1:3:3031 hsize=0 cmask=00000000 chash=11 cflags=2 sender= text= region= prob=33 thr=65535 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > cli get 3
-< ok Err - no such rule
+< ok Err - not found
+! PARITY#15 ok Err - no such rule
 > version
-< ok pin=602d3f4bc4c0c040597f4aacc155d098bc07299d cfgver=7
+< ok pin=06cfe8023bbf0e47cd45ae70303ea342d15d43ca cfgver=7

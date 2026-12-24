@@ -1,11 +1,12 @@
 /*
  * SPDX-License-Identifier: MIT
- * FilterCli - the `jfilter ...` console commands. See FilterCli.h.
+ * FilterCli - the `filter ...` console commands. See FilterCli.h.
  * Ported from the reference's examples/simple_repeater/PacketFilter.cpp (CLI) and CliUtil.h.
  */
 
 #include "FilterCli.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -27,12 +28,13 @@
 #define LIST_VALUE_LEN  80
 #define HSIZE_VALUE_LEN 12
 
-/* Room a `jfilter list` page keeps free for its "\n..." line and the NUL. */
+/* Room a `filter list` page keeps free for its "\n..." line and the NUL. */
 #define LIST_MARKER_ROOM 5
 
-#define USAGE "Err - usage: on|off|add|list|get|enable|disable|move|del|clear|chan|ratelimit|stats"
+#define USAGE "Err - usage: on|off|add|insert|replace|list|get|enable|disable|move|del|clear|chan|ratelimit|stats|" \
+	      "deadpair|spam"
 
-/* type= names, in the order `jfilter get` prints them. */
+/* type= names, in the order `filter get` prints them. */
 static const struct {
 	const char *name;
 	uint8_t type;
@@ -211,34 +213,48 @@ static bool parseIntRange(const char *tok, long lo, long hi, long *out)
 	return true;
 }
 
-/* A rule index: digits only (no sign, no space), naming an existing rule. */
-static bool ruleIndex(const PacketFilter &filter, const char *arg, int *idx, char *reply)
+/* A rule index: digits only (no sign, no space). -1 when it does not start with one; an index with anything else
+ * after it, or too large for an int, is INT_MAX. */
+static int parseRuleIndex(const char *arg)
 {
-	if (arg == NULL || !isDigit(arg[0])) {
-		replys(reply, "Err - rule index required");
-		return false;
-	}
+	if (arg == NULL || !isDigit(arg[0])) return -1;
 	long v = 0;
 	const char *s = arg;
 	for (; isDigit(*s); s++) {
 		if (v <= 100000000L) v = v * 10 + (*s - '0');
 	}
-	if (*s != 0 || v >= filter.numRules()) {
+	return *s != 0 ? INT_MAX : (int)v;
+}
+
+/* The index of an existing rule. */
+static bool ruleIndex(const PacketFilter &filter, const char *arg, int *idx, char *reply)
+{
+	*idx = parseRuleIndex(arg);
+	if (*idx < 0) {
+		replys(reply, "Err - rule index required");
+		return false;
+	}
+	if (*idx >= filter.numRules()) {
 		replys(reply, "Err - no such rule");
 		return false;
 	}
-	*idx = (int)v;
 	return true;
 }
 
 /* ---------------------------------------------------------------- intervals, hashes, paths */
 
-/* An interval endpoint: hops/len a decimal 0..32767; snr signed dB rounded to the nearest quarter. */
-static bool parseEndpoint(const char *s, bool snr, uint16_t *out)
+/* How an interval's endpoints are written. */
+enum class Unit : uint8_t {
+	Count,   /* hops, len: a decimal 0..32767 */
+	Snr,     /* signed dB, rounded to the nearest quarter */
+	Dbm,     /* rssi: a signed whole number */
+};
+
+static bool parseEndpoint(const char *s, Unit unit, uint16_t *out)
 {
-	if (!snr) {
+	if (unit != Unit::Snr) {
 		long v;
-		if (!parseIntRange(s, 0, 32767, &v)) return false;
+		if (!parseIntRange(s, unit == Unit::Dbm ? -32768 : 0, 32767, &v)) return false;
 		*out = (uint16_t)v;
 		return true;
 	}
@@ -254,11 +270,11 @@ static bool parseEndpoint(const char *s, bool snr, uint16_t *out)
 
 /* "[a,b]", "(a,*]", ... (bracket inclusive, parenthesis exclusive, '*' open) or a bare exact value.
  * "(*,*)" leaves the predicate unset. */
-static bool parseInterval(const char *tok, bool snr, FilterInterval *iv)
+static bool parseInterval(const char *tok, Unit unit, FilterInterval *iv)
 {
 	memset(iv, 0, sizeof(*iv));
 	if (tok[0] != '[' && tok[0] != '(') {
-		if (!parseEndpoint(tok, snr, &iv->lo)) return false;
+		if (!parseEndpoint(tok, unit, &iv->lo)) return false;
 		iv->hi = iv->lo;
 		iv->flags = FILTER_IV_LO_INC | FILTER_IV_HI_INC;
 		return true;
@@ -283,12 +299,12 @@ static bool parseInterval(const char *tok, bool snr, FilterInterval *iv)
 
 	if (strcmp(los, "*") == 0) {
 		flags |= FILTER_IV_LO_ANY;
-	} else if (!parseEndpoint(los, snr, &iv->lo)) {
+	} else if (!parseEndpoint(los, unit, &iv->lo)) {
 		return false;
 	}
 	if (strcmp(his, "*") == 0) {
 		flags |= FILTER_IV_HI_ANY;
-	} else if (!parseEndpoint(his, snr, &iv->hi)) {
+	} else if (!parseEndpoint(his, unit, &iv->hi)) {
 		return false;
 	}
 	if ((flags & FILTER_IV_LO_ANY) && (flags & FILTER_IV_HI_ANY)) return true;
@@ -353,7 +369,7 @@ static bool parsePath(const char *tok, FilterPath *path)
 	return true;
 }
 
-/* ---------------------------------------------------------------- jfilter add */
+/* ---------------------------------------------------------------- filter add */
 
 /* strcpy(): the bytes after the new NUL keep what an earlier value left, as the reference stores them. */
 static void copyString(char *dest, const char *src)
@@ -510,7 +526,32 @@ static bool setHashSizes(FilterRule &r, char *val, char *reply)
 	return true;
 }
 
-/* One key=value of `jfilter add`; a repeated key replaces the earlier value. */
+/* src=: comma list of up to FILTER_SRC_MAX source hash bytes, 2 hex digits each. */
+static bool setSources(FilterRule &r, const char *val, char *reply)
+{
+	uint8_t list[FILTER_SRC_MAX] = { 0 };
+	uint8_t count = 0;
+	for (const char *p = val;;) {
+		const int hi = hexNibble((unsigned char)p[0]);
+		const int lo = hi < 0 ? -1 : hexNibble((unsigned char)p[1]);
+		if (lo < 0 || (p[2] != 0 && p[2] != ',')) {
+			replys(reply, "Err - src entries must be 2 hex chars");
+			return false;
+		}
+		if (count == FILTER_SRC_MAX) {
+			replyf(reply, "Err - src takes at most %d entries", FILTER_SRC_MAX);
+			return false;
+		}
+		list[count++] = (uint8_t)((hi << 4) | lo);
+		if (p[2] == 0) break;
+		p += 3;
+	}
+	r.src_count = count;
+	memcpy(r.src, list, sizeof(r.src));
+	return true;
+}
+
+/* One key=value of a rule; a repeated key replaces the earlier value. */
 static bool addParam(PacketFilter &filter, FilterRegionResolver &regions, FilterRule &r, const char *key,
 		     char *val, char *reply)
 {
@@ -524,6 +565,7 @@ static bool addParam(PacketFilter &filter, FilterRegionResolver &regions, Filter
 		r.chan_flags |= FILTER_CHANFLG_HASH_SET;
 		return true;
 	}
+	if (strcmp(key, "src") == 0) return setSources(r, val, reply);
 	if (strcmp(key, "type") == 0) return setTypes(r, val, reply);
 	if (strcmp(key, "route") == 0) {
 		if (strcmp(val, "flood") == 0) {
@@ -536,10 +578,11 @@ static bool addParam(PacketFilter &filter, FilterRegionResolver &regions, Filter
 		}
 		return true;
 	}
-	if (strcmp(key, "hops") == 0 || strcmp(key, "len") == 0 || strcmp(key, "snr") == 0) {
-		const bool snr = strcmp(key, "snr") == 0;
-		FilterInterval *iv = snr ? &r.snr : (strcmp(key, "hops") == 0 ? &r.hops : &r.len);
-		if (!parseInterval(val, snr, iv)) {
+	const bool snr = strcmp(key, "snr") == 0;
+	const bool rssi = strcmp(key, "rssi") == 0;
+	if (snr || rssi || strcmp(key, "hops") == 0 || strcmp(key, "len") == 0) {
+		FilterInterval *iv = snr ? &r.snr : rssi ? &r.rssi : key[0] == 'h' ? &r.hops : &r.len;
+		if (!parseInterval(val, snr ? Unit::Snr : rssi ? Unit::Dbm : Unit::Count, iv)) {
 			replyf(reply, "Err - bad %s interval", key);
 			return false;
 		}
@@ -595,51 +638,94 @@ static bool addParam(PacketFilter &filter, FilterRegionResolver &regions, Filter
 	return false;
 }
 
-/* Undo a refused `jfilter add`: the new rule, and the channels its chan= provisioned (the top of the store). */
-static void rollbackAdd(PacketFilter &filter, int idx, int chans_before)
+/* Read the key=value conditions left on the line into r. A refused line takes back the channels its chan=
+ * provisioned, which are the last ones of the store. */
+static bool parseRule(PacketFilter &filter, FilterRegionResolver &regions, FilterRule &r, char *p, char *reply)
 {
-	filter.delRule(idx);
-	for (int i = filter.numChannels(); i > chans_before; i--) filter.delChannel(i - 1);
+	const int chans_before = filter.numChannels();
+	bool ok = true;
+	char *tok;
+	while (ok && (tok = nextToken(&p)) != NULL) {
+		char *eq = strchr(tok, '=');
+		if (eq == NULL) {
+			replyf(reply, "Err - expected key=value, got '%s'", tok);
+			ok = false;
+		} else {
+			*eq = 0;
+			ok = addParam(filter, regions, r, tok, eq + 1, reply);
+		}
+	}
+	const bool content = filterRuleIsDeferred(r);
+	if (ok && content && r.type_mask != 0 && !(r.type_mask & (FILTER_TYPE_GRP_TXT | FILTER_TYPE_GRP_DATA))) {
+		replys(reply, "Err - sender=/text=/chan= only match group traffic");
+		ok = false;
+	}
+	if (ok && r.src_count != 0 &&
+	    (content || (r.chan_flags & FILTER_CHANFLG_HASH_SET) ||
+	     (r.type_mask != 0 && !(r.type_mask & FILTER_TYPE_SRC_MASK)))) {
+		replys(reply, "Err - src= only matches req/response/msg/path traffic");
+		ok = false;
+	}
+	if (ok && !filterRuleValid(r)) {
+		replys(reply, "Err - invalid rule");
+		ok = false;
+	}
+	if (!ok) {
+		for (int i = filter.numChannels(); i > chans_before; i--) filter.delChannel(i - 1);
+	}
+	return ok;
 }
 
-/* The rule is appended before parsing, so a refused add still counts as an edit, as in the reference. */
-static OUT_OF_LINE void cmdAdd(PacketFilter &filter, FilterRegionResolver &regions, char *p, char *reply)
+/* Append a rule built from the line; its index, or -1 when refused. The rule is appended before parsing, so a
+ * refused one still counts as an edit, as in the reference. */
+static int appendRule(PacketFilter &filter, FilterRegionResolver &regions, char *p, char *reply)
 {
 	const int idx = filter.addRule();
 	if (idx < 0) {
 		replys(reply, "Err - rule list full");
-		return;
+		return -1;
 	}
-	const int chans_before = filter.numChannels();
 	FilterRule r = filter.rule(idx);
+	if (!parseRule(filter, regions, r, p, reply)) {
+		filter.delRule(idx);
+		return -1;
+	}
+	filter.updateRule(idx, r);
+	return idx;
+}
 
-	char *tok;
-	while ((tok = nextToken(&p)) != NULL) {
-		char *eq = strchr(tok, '=');
-		if (eq == NULL) {
-			replyf(reply, "Err - expected key=value, got '%s'", tok);
-			rollbackAdd(filter, idx, chans_before);
-			return;
-		}
-		*eq = 0;
-		if (!addParam(filter, regions, r, tok, eq + 1, reply)) {
-			rollbackAdd(filter, idx, chans_before);
-			return;
-		}
-	}
-	if (filterRuleIsDeferred(r) && r.type_mask != 0 &&
-	    !(r.type_mask & (FILTER_TYPE_GRP_TXT | FILTER_TYPE_GRP_DATA))) {
-		replys(reply, "Err - sender=/text=/chan= only match group traffic");
-		rollbackAdd(filter, idx, chans_before);
+static OUT_OF_LINE void cmdAdd(PacketFilter &filter, FilterRegionResolver &regions, char *p, char *reply)
+{
+	const int idx = appendRule(filter, regions, p, reply);
+	if (idx >= 0) replyf(reply, "OK - rule %d added", idx);
+}
+
+static OUT_OF_LINE void cmdInsert(PacketFilter &filter, FilterRegionResolver &regions, char *p, char *reply)
+{
+	const int idx = parseRuleIndex(nextToken(&p));
+	if (idx < 0) {
+		replys(reply, "Err - rule index required");
 		return;
 	}
-	/* a rule the engine refuses must not leave the default rule behind: it drops every packet */
-	if (!filter.updateRule(idx, r)) {
-		replys(reply, "Err - invalid rule");
-		rollbackAdd(filter, idx, chans_before);
+	if (idx > filter.numRules()) {
+		replyf(reply, "Err - insert index must be 0..%d", filter.numRules());
 		return;
 	}
-	replyf(reply, "OK - rule %d added", idx);
+	const int at = appendRule(filter, regions, p, reply);
+	if (at < 0) return;
+	filter.moveRule(at, idx);
+	replyf(reply, "OK - rule %d inserted", idx);
+}
+
+static OUT_OF_LINE void cmdReplace(PacketFilter &filter, FilterRegionResolver &regions, char *p, char *reply)
+{
+	int idx = 0;
+	if (!ruleIndex(filter, nextToken(&p), &idx, reply)) return;
+	FilterRule r;
+	filterInitRule(r);
+	if (!parseRule(filter, regions, r, p, reply)) return;
+	filter.replaceRule(idx, r);
+	replyf(reply, "OK - rule %d replaced", idx);
 }
 
 /* ---------------------------------------------------------------- rule display */
@@ -659,24 +745,25 @@ static bool cutBody(ReplyBuf &buf)
 	return false;
 }
 
-/* One interval endpoint: '*' when open; hops/len as stored; SNR in dB with two decimals, the reference's
+/* One interval endpoint: '*' when open; counts and dBm as stored; SNR in dB with two decimals, the reference's
  * "%.2f" of qdb / 4 computed in integers. */
-static bool addEndpoint(Field &f, uint16_t v, bool open, bool snr)
+static bool addEndpoint(Field &f, uint16_t v, bool open, Unit unit)
 {
 	if (open) return f.add("*");
-	if (!snr) return f.add("%u", (unsigned)v);
+	if (unit == Unit::Count) return f.add("%u", (unsigned)v);
+	if (unit == Unit::Dbm) return f.add("%d", (int)(int16_t)v);
 	const int q = (int16_t)v;
 	const unsigned mag = (unsigned)(q < 0 ? -q : q);
 	return f.add("%s%u.%02u", q < 0 ? "-" : "", mag / 4, (mag % 4) * 25);
 }
 
 /* Interval field " <key>=<interval>": bracket inclusive, parenthesis exclusive. */
-static bool addIntervalField(ReplyBuf &buf, Field &f, const char *key, const FilterInterval &iv, bool snr)
+static bool addIntervalField(ReplyBuf &buf, Field &f, const char *key, const FilterInterval &iv, Unit unit)
 {
 	f.clear();
 	return f.add(" %s=%c", key, (iv.flags & FILTER_IV_LO_INC) ? '[' : '(') &&
-	       addEndpoint(f, iv.lo, (iv.flags & FILTER_IV_LO_ANY) != 0, snr) && f.add(",") &&
-	       addEndpoint(f, iv.hi, (iv.flags & FILTER_IV_HI_ANY) != 0, snr) &&
+	       addEndpoint(f, iv.lo, (iv.flags & FILTER_IV_LO_ANY) != 0, unit) && f.add(",") &&
+	       addEndpoint(f, iv.hi, (iv.flags & FILTER_IV_HI_ANY) != 0, unit) &&
 	       f.add("%c", (iv.flags & FILTER_IV_HI_INC) ? ']' : ')') && addField(buf, f);
 }
 
@@ -706,7 +793,7 @@ static bool addChannelsField(ReplyBuf &buf, Field &f, const PacketFilter &filter
 	return f.add("%s", quote ? "\"" : "") && addField(buf, f);
 }
 
-/* "[disabled ]<drop|forward> <predicates>" in `jfilter add` syntax. True when it all fit; otherwise it
+/* "[disabled ]<drop|forward> <predicates>" in `filter add` syntax. True when it all fit; otherwise it
  * stops before the first field that does not, appends "..", and returns false. */
 static OUT_OF_LINE bool formatRuleBody(const PacketFilter &filter, const FilterRule &r, ReplyBuf &buf)
 {
@@ -731,9 +818,9 @@ static OUT_OF_LINE bool formatRuleBody(const PacketFilter &filter, const FilterR
 			return cutBody(buf);
 		}
 	}
-	if (r.hops.flags && !addIntervalField(buf, f, "hops", r.hops, false)) return cutBody(buf);
-	if (r.len.flags && !addIntervalField(buf, f, "len", r.len, false)) return cutBody(buf);
-	if (r.snr.flags && !addIntervalField(buf, f, "snr", r.snr, true)) return cutBody(buf);
+	if (r.hops.flags && !addIntervalField(buf, f, "hops", r.hops, Unit::Count)) return cutBody(buf);
+	if (r.len.flags && !addIntervalField(buf, f, "len", r.len, Unit::Count)) return cutBody(buf);
+	if (r.snr.flags && !addIntervalField(buf, f, "snr", r.snr, Unit::Snr)) return cutBody(buf);
 	if (r.path.count) {
 		f.clear();
 		if (!f.add(" path=%s", (r.path.pos & FILTER_PATH_FIRST) ? "^" : "")) return cutBody(buf);
@@ -765,6 +852,12 @@ static OUT_OF_LINE bool formatRuleBody(const PacketFilter &filter, const FilterR
 		f.clear();
 		if (!f.add(" chanhash=%02X", r.chan_hash) || !addField(buf, f)) return cutBody(buf);
 	}
+	if (r.src_count) {
+		f.clear();
+		for (int i = 0; i < r.src_count; i++) f.add("%s%02X", i ? "," : " src=", r.src[i]);
+		if (!addField(buf, f)) return cutBody(buf);
+	}
+	if (r.rssi.flags && !addIntervalField(buf, f, "rssi", r.rssi, Unit::Dbm)) return cutBody(buf);
 	if (r.regions[0]) {
 		f.clear();
 		if (!f.add(" region=%s", r.regions) || !addField(buf, f)) return cutBody(buf);
@@ -784,13 +877,12 @@ static OUT_OF_LINE bool formatRuleBody(const PacketFilter &filter, const FilterR
 
 /* ---------------------------------------------------------------- commands */
 
-static void cmdStatus(const PacketFilter &filter, char *reply)
+static void cmdStatus(PacketFilter &filter, char *reply, uint64_t now_ms)
 {
 	ReplyBuf buf(reply, FILTER_CLI_REPLY_MAX);
-	buf.add("%s; rules %d/%d; chans %d/%d; ratelimit advert %uh; cache %d/%d", filter.isEnabled() ? "on" : "off",
+	buf.add("%s; rules %d/%d; chans %d/%d; ratelimit advert %uh; cache %d", filter.isEnabled() ? "on" : "off",
 		filter.numRules(), FILTER_MAX_RULES, filter.numChannels(), FILTER_MAX_CHANNELS,
-		(unsigned)filter.advertRatelimit(), filter.advertRatelimit() ? filter.advertCacheCount() : 0,
-		FILTER_ADVERT_CACHE_SIZE);
+		(unsigned)filter.advertRatelimit(), filter.advertCacheCount(now_ms));
 	buf.add("; limiter %lu; aborted %lu", (unsigned long)filter.limiterDrops(),
 		(unsigned long)filter.budgetAborts());
 }
@@ -993,7 +1085,7 @@ static void cmdGet(const PacketFilter &filter, int idx, char *reply)
 	}
 }
 
-/* Totals first: a cut reply loses per-rule hits (also shown by `jfilter get`) before them. */
+/* Totals first: a cut reply loses per-rule hits (also shown by `filter get`) before them. */
 static void cmdStats(const PacketFilter &filter, char *reply)
 {
 	ReplyBuf buf(reply, FILTER_CLI_REPLY_MAX);
@@ -1005,12 +1097,12 @@ static void cmdStats(const PacketFilter &filter, char *reply)
 	}
 }
 
-static void cmdRatelimit(PacketFilter &filter, char *p, char *reply)
+static void cmdRatelimit(PacketFilter &filter, char *p, char *reply, uint64_t now_ms)
 {
 	char *sub = nextToken(&p);
 	if (sub == NULL) {
-		replyf(reply, "ratelimit advert %uh; cache %d/%d", (unsigned)filter.advertRatelimit(),
-		       filter.advertCacheCount(), FILTER_ADVERT_CACHE_SIZE);
+		replyf(reply, "ratelimit advert %uh; cache %d", (unsigned)filter.advertRatelimit(),
+		       filter.advertCacheCount(now_ms));
 	} else if (strcmp(sub, "advert") == 0) {
 		long v;
 		if (!parseIntRange(nextToken(&p), 0, FILTER_ADVERT_HOURS_MAX, &v)) {
@@ -1042,6 +1134,79 @@ static void cmdStatsOrReset(PacketFilter &filter, char *p, char *reply)
 	}
 }
 
+static void cmdDeadPair(PacketFilter &filter, char *p, char *reply, uint64_t now_ms)
+{
+	static const char usage[] = "Err - usage: deadpair [on|off|status|clear]";
+	char *sub = nextToken(&p);
+	if (!noExtra(p, reply, usage)) return;
+	if (sub == NULL || strcmp(sub, "status") == 0) {
+		const DeadPairs &dp = filter.deadPairs(now_ms);
+		replyf(reply, "%s; pairs %d/%d; dead %d; refused req %lu anon %lu; probes %lu; timed out %lu",
+		       dp.isEnabled() ? "on" : "off", dp.numUsed(), DeadPairs::SLOTS, dp.numDead(),
+		       (unsigned long)dp.refusedReq(), (unsigned long)dp.refusedAnon(), (unsigned long)dp.probes(),
+		       (unsigned long)dp.timedOut());
+	} else if (strcmp(sub, "on") == 0 || strcmp(sub, "off") == 0) {
+		filter.setDeadPairEnabled(strcmp(sub, "on") == 0);
+		filter.resumeDeadPairs(now_ms);
+		replyf(reply, "OK - deadpair %s", sub);
+	} else if (strcmp(sub, "clear") == 0) {
+		filter.clearDeadPairs();
+		replys(reply, "OK - deadpair cleared");
+	} else {
+		replys(reply, usage);
+	}
+}
+
+#if FILTER_SPAM
+static void cmdSpam(PacketFilter &filter, char *p, char *reply, uint64_t now_ms)
+{
+	static const char usage[] = "Err - usage: spam [off|shadow|drop|threshold <1..100>|reset]";
+	static const char *const MODES[] = { "off", "shadow", "drop" };   /* by SpamScorer::Mode */
+	const uint32_t now_s = (uint32_t)(now_ms / 1000u);
+	char *sub = nextToken(&p);
+	if (sub == NULL) {
+		const SpamScorer &spam = filter.spam();
+		ReplyBuf buf(reply, FILTER_CLI_REPLY_MAX);
+		buf.add("spam %s; threshold %u; scored %lu; flagged %lu; dropped %lu", MODES[spam.mode()],
+			(unsigned)spam.threshold(), (unsigned long)spam.scored(), (unsigned long)spam.flagged(),
+			(unsigned long)spam.dropped());
+		if (spam.mode() == SpamScorer::MODE_OFF) return;
+		const unsigned long left_s = spam.warmRemainingSeconds(now_s);
+		if (left_s > 0) buf.add("; warming up %luh", (left_s + 3599) / 3600);
+		else buf.str("; warmed up");
+		return;
+	}
+	if (strcmp(sub, "threshold") == 0) {
+		long v;
+		if (!parseIntRange(nextToken(&p), 1, 100, &v)) {
+			replys(reply, "Err - threshold must be 1..100");
+		} else if (noExtra(p, reply, usage)) {
+			filter.setSpamThreshold((uint8_t)v);
+			replyf(reply, "OK - spam threshold %ld", v);
+		}
+		return;
+	}
+	if (!noExtra(p, reply, usage)) return;
+	if (strcmp(sub, "reset") == 0) {
+		filter.resetSpamCounters();
+		replys(reply, "OK - spam counters reset");
+		return;
+	}
+	for (uint8_t mode = 0; mode < sizeof(MODES) / sizeof(MODES[0]); mode++) {
+		if (strcmp(sub, MODES[mode]) != 0) continue;
+		filter.setSpamMode(mode, now_s);
+		replyf(reply, "OK - spam %s", sub);
+		return;
+	}
+	replys(reply, usage);
+}
+#else
+static void cmdSpam(PacketFilter &, char *, char *reply, uint64_t)
+{
+	replys(reply, "Err - no spam scorer in this build");
+}
+#endif
+
 static OUT_OF_LINE void cmdEnable(PacketFilter &filter, char *p, bool on, char *reply)
 {
 	int idx = 0;
@@ -1065,9 +1230,22 @@ static bool quotesBalanced(const char *s)
 	return (n % 2) == 0;
 }
 
+const char *filterCliArgs(const char *line)
+{
+	static const char *const WORDS[] = { FILTER_CLI_WORD, FILTER_CLI_OLD_WORD };
+	for (const char *word : WORDS) {
+		const size_t len = strlen(word);
+		if (strncmp(line, word, len) != 0 || (line[len] != ' ' && line[len] != 0)) continue;
+		line += len;
+		while (*line == ' ') line++;
+		return line;
+	}
+	return NULL;
+}
+
 /* A command with unbalanced quotes or too long for the tokenizer's copy is refused before anything
  * changes. */
-void filterCli(PacketFilter &filter, FilterRegionResolver &regions, const char *args, char *reply)
+void filterCli(PacketFilter &filter, FilterRegionResolver &regions, const char *args, char *reply, uint64_t now_ms)
 {
 	if (!quotesBalanced(args)) {
 		replys(reply, "Err - unbalanced quotes");
@@ -1084,17 +1262,26 @@ void filterCli(PacketFilter &filter, FilterRegionResolver &regions, const char *
 	char *cmd = nextToken(&p);
 	int idx = 0;
 
+	filter.deadPairs(now_ms);   /* pairs that timed out go before a switch or a counter changes */
+
 	if (cmd == NULL) {
-		cmdStatus(filter, reply);
+		cmdStatus(filter, reply, now_ms);
 	} else if (strcmp(cmd, "on") == 0 || strcmp(cmd, "off") == 0) {
 		const bool on = strcmp(cmd, "on") == 0;
 		if (!noExtra(p, reply, on ? "Err - usage: on" : "Err - usage: off")) return;
+		const bool switched_on = on && !filter.isEnabled();
 		filter.setEnabled(on);
+		filter.resumeDeadPairs(now_ms);
+		if (switched_on) filter.restartSpamScorer((uint32_t)(now_ms / 1000u));
 		replys(reply, on ? "OK - filter on" : "OK - filter off");
 	} else if (strcmp(cmd, "chan") == 0) {
 		cmdChan(filter, p, reply);
 	} else if (strcmp(cmd, "add") == 0) {
 		cmdAdd(filter, regions, p, reply);
+	} else if (strcmp(cmd, "insert") == 0) {
+		cmdInsert(filter, regions, p, reply);
+	} else if (strcmp(cmd, "replace") == 0) {
+		cmdReplace(filter, regions, p, reply);
 	} else if (strcmp(cmd, "list") == 0) {
 		char *tok = nextToken(&p);
 		long start = 0;
@@ -1131,9 +1318,13 @@ void filterCli(PacketFilter &filter, FilterRegionResolver &regions, const char *
 		filter.clearRules();
 		replys(reply, "OK - rules cleared (chans kept)");
 	} else if (strcmp(cmd, "ratelimit") == 0) {
-		cmdRatelimit(filter, p, reply);
+		cmdRatelimit(filter, p, reply, now_ms);
 	} else if (strcmp(cmd, "stats") == 0) {
 		cmdStatsOrReset(filter, p, reply);
+	} else if (strcmp(cmd, "deadpair") == 0) {
+		cmdDeadPair(filter, p, reply, now_ms);
+	} else if (strcmp(cmd, "spam") == 0) {
+		cmdSpam(filter, p, reply, now_ms);
 	} else {
 		replys(reply, USAGE);
 	}

@@ -22,10 +22,13 @@ set(UPSTREAM_TESTS "${REPO}/tests")
 #
 # Firmware-only, never built here: FilterFile.cpp (Zephyr storage adapter) and
 # RepeaterFilter.cpp (RepeaterMesh members). Do not add them to any area.
-set(FILTER_AREAS support pattern core cli vectors mesh)
+set(FILTER_AREAS support pattern deadpair spam core cli vectors mesh)
 set(AREA_FILTER_support "")
 set(AREA_FILTER_pattern FilterPattern.cpp third_party/tinyregex/TinyRegex.cpp)
-set(AREA_FILTER_core ${AREA_FILTER_pattern} FilterCodec.cpp AdvertLimiter.cpp PacketFilter.cpp)
+set(AREA_FILTER_deadpair DeadPairs.cpp)
+set(AREA_FILTER_spam SpamScorer.cpp)
+set(AREA_FILTER_core ${AREA_FILTER_pattern} FilterCodec.cpp AdvertLimiter.cpp DeadPairs.cpp SpamScorer.cpp
+  PacketFilter.cpp)
 set(AREA_FILTER_cli ${AREA_FILTER_core} FilterCli.cpp)
 set(AREA_FILTER_vectors ${AREA_FILTER_cli})
 set(AREA_FILTER_mesh ${AREA_FILTER_cli})
@@ -39,6 +42,8 @@ set(AREA_ZEPHCORE_mesh
   src/ContentionTracker.cpp
   lib/monocypher/monocypher.c
   lib/monocypher/monocypher-ed25519.c)
+# ZephCore's own dead-pair filter, which DeadPairs is compared with. No firmware of ours links it.
+set(AREA_ZEPHCORE_deadpair helpers/FwdFilter.cpp)
 # Recorded sessions replay through the mesh core with differential/native_identity.h's Identity.
 set(AREA_ZEPHCORE_vectors src/Mesh.cpp src/Dispatcher.cpp src/ContentionTracker.cpp lib/monocypher/monocypher.c)
 
@@ -68,15 +73,25 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 add_compile_options(-funsigned-char)
 
 # Filter capacities, as Kconfig would set them (FilterConfig.h). Empty: the
-# header's fallbacks, which are the firmware defaults (32 / 32 / 512).
+# header's fallbacks, which are the firmware defaults (capacity.py).
 set(FILTER_TEST_MAX_RULES "" CACHE STRING "CONFIG_ZEPHCORE_FILTER_MAX_RULES; empty for the default")
 set(FILTER_TEST_MAX_CHANNELS "" CACHE STRING "CONFIG_ZEPHCORE_FILTER_MAX_CHANNELS; empty for the default")
-set(FILTER_TEST_ADVERT_CACHE_SIZE "" CACHE STRING "CONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE; empty for the default")
-foreach(cap MAX_RULES MAX_CHANNELS ADVERT_CACHE_SIZE)
+set(FILTER_TEST_ADVERT_BUCKET_BYTES "" CACHE STRING "CONFIG_ZEPHCORE_FILTER_ADVERT_BUCKET_BYTES; empty for the default")
+set(FILTER_TEST_DEADPAIR_SLOTS "" CACHE STRING "CONFIG_ZEPHCORE_FILTER_DEADPAIR_SLOTS; empty for the default")
+set(FILTER_TEST_SPAM "" CACHE STRING "1 or 0, as CONFIG_ZEPHCORE_FILTER_SPAM=y or n; empty for the default")
+set(FILTER_TEST_SMALL_CAPACITY "" CACHE STRING "The small preset of capacity.py, which run.py passes")
+foreach(cap MAX_RULES MAX_CHANNELS ADVERT_BUCKET_BYTES DEADPAIR_SLOTS)
   if(NOT "${FILTER_TEST_${cap}}" STREQUAL "")
     add_compile_definitions(CONFIG_ZEPHCORE_FILTER_${cap}=${FILTER_TEST_${cap}})
   endif()
 endforeach()
+if("${FILTER_TEST_SPAM}" STREQUAL "0")
+  # A Kconfig build whose CONFIG_ZEPHCORE_FILTER_SPAM is n leaves that symbol undefined.
+  add_compile_definitions(CONFIG_ZEPHCORE_PACKET_FILTER=1)
+endif()
+if(NOT "${FILTER_TEST_SMALL_CAPACITY}" STREQUAL "")
+  add_compile_definitions("FILTER_TEST_SMALL_CAPACITY=${FILTER_TEST_SMALL_CAPACITY}")
+endif()
 
 if(FILTER_TEST_SANITIZERS)
   add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all

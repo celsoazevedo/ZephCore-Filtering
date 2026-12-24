@@ -38,7 +38,7 @@ struct FreshNode {
 	{
 		char buf[FILTER_CLI_REPLY_MAX + 1];
 		memset(buf, 0xA5, sizeof(buf));
-		filterCli(f, regions, cmd.c_str(), buf);
+		filterCli(f, regions, cmd.c_str(), buf, 0);
 		CHECK((uint8_t)buf[FILTER_CLI_REPLY_MAX] == 0xA5);
 		CHECK(memchr(buf, 0, FILTER_CLI_REPLY_MAX) != NULL);
 		return std::string(buf);
@@ -56,8 +56,8 @@ struct FreshNode {
 std::string status(const char *state)
 {
 	char want[FILTER_CLI_REPLY_MAX];
-	snprintf(want, sizeof(want), "%s; rules 0/%d; chans 1/%d; ratelimit advert 0h; cache 0/%d; limiter 0; aborted 0",
-		 state, FILTER_MAX_RULES, FILTER_MAX_CHANNELS, FILTER_ADVERT_CACHE_SIZE);
+	snprintf(want, sizeof(want), "%s; rules 0/%d; chans 1/%d; ratelimit advert 0h; cache 0; limiter 0; aborted 0",
+		 state, FILTER_MAX_RULES, FILTER_MAX_CHANNELS);
 	return want;
 }
 

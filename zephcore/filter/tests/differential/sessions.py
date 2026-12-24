@@ -2,7 +2,7 @@
 """Recorded session files: protocol commands, each followed by the oracle's response.
 
     # text          a comment, kept as written
-    #! capacity R C O  the rules, channels and advert origins the reference was built with; required
+    #! capacity R C B P S  the capacity.py numbers the drivers were built with; required
     #! name k=v     a comparator directive (fuzzcmp.py), not sent to a driver
     > command       a protocol command line
     < response      what the oracle (the reference at the pinned commit) answered
@@ -84,18 +84,18 @@ def save(path, entries):
 
 
 def capacity_directive(caps):
-    return "#! capacity %d %d %d" % tuple(caps)
+    return "#! capacity " + " ".join(map(str, caps))
 
 
 def declared_capacity(entries, where="<session>"):
-    """(rules, channels, origins) the file was recorded at, from its `#! capacity R C O` line."""
+    """The capacity.NAMES numbers the file was recorded at, from its `#! capacity R C B P S` line."""
     for e in entries:
         if e.kind == "directive" and e.text.split()[1:2] == ["capacity"]:
             parts = e.text.split()[2:]
-            if len(parts) == 3 and all(p.isdigit() for p in parts):
+            if len(parts) == 5 and all(p.isdigit() for p in parts):
                 return tuple(int(p) for p in parts)
             raise FormatError("%s: bad capacity line %r" % (where, e.text))
-    raise FormatError("%s: no '#! capacity R C O' line" % where)
+    raise FormatError("%s: no '#! capacity R C B P S' line" % where)
 
 
 def items(entries):

@@ -42,7 +42,7 @@ class UsageError(Exception):
     """Bad arguments, catalogs or selection: exit 2."""
 
 
-def parse_capacity(text: str) -> tuple[int, int, int]:
+def parse_capacity(text: str) -> tuple[int, ...]:
     try:
         return caplib.parse(text)
     except ValueError as exc:
@@ -202,19 +202,20 @@ def cached_compiler(build: Path) -> str | None:
     return None
 
 
-def configure(build: Path, tools: dict, sanitize: bool, capacity: tuple[int, int, int]) -> dict:
+def configure(build: Path, tools: dict, sanitize: bool, capacity: tuple[int, ...]) -> dict:
     """Configure (always: cheap, and it refreshes the area manifest); returns the manifest."""
     previous = cached_compiler(build)
     if previous is not None and previous != tools["cxx"]:
         print(f"Compiler changed ({previous} -> {tools['cxx']}): clearing {rel(build)}", flush=True)
         shutil.rmtree(build)
     # The default build leaves the capacities to FilterConfig.h's fallbacks.
-    caps = ("", "", "") if capacity == DEFAULT_CAPACITY else tuple(map(str, capacity))
+    caps = ("",) * len(capacity) if capacity == DEFAULT_CAPACITY else tuple(map(str, capacity))
     cmd = [tools["cmake"], "-S", HERE, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Debug",
            f"-DCMAKE_MAKE_PROGRAM={tools['ninja']}", f"-DCMAKE_CXX_COMPILER={tools['cxx']}",
            f"-DFILTER_TEST_SANITIZERS={'ON' if sanitize else 'OFF'}",
            f"-DFILTER_TEST_MAX_RULES={caps[0]}", f"-DFILTER_TEST_MAX_CHANNELS={caps[1]}",
-           f"-DFILTER_TEST_ADVERT_CACHE_SIZE={caps[2]}"]
+           f"-DFILTER_TEST_ADVERT_BUCKET_BYTES={caps[2]}", f"-DFILTER_TEST_DEADPAIR_SLOTS={caps[3]}",
+           f"-DFILTER_TEST_SPAM={caps[4]}", f"-DFILTER_TEST_SMALL_CAPACITY={caplib.text(caplib.PRESETS['small'])}"]
     if tools["cc"]:
         cmd.append(f"-DCMAKE_C_COMPILER={tools['cc']}")
     code, out = run_tool(cmd, CONFIGURE_TIMEOUT)
@@ -355,7 +356,7 @@ def main(argv=None) -> int:
     build = BUILD_ROOT / mode
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:6]
     report = {"schema_version": 1, "run_id": run_id, "mode": mode, "sanitize": sanitize,
-              "capacity": {"rules": capacity[0], "channels": capacity[1], "advert_origins": capacity[2]},
+              "capacity": dict(zip(caplib.NAMES, capacity)),
               "selection": {"areas": args.area, "case": args.case, "allow_missing": args.allow_missing},
               "host": platform.platform(), "python": sys.version.split()[0],
               "areas": {}, "cases": [], "errors": []}
@@ -372,7 +373,7 @@ def main(argv=None) -> int:
         return 2
     report["compiler"] = tools["compiler_version"]
     print(f"Compiler: {tools['compiler_version'].splitlines()[0] if tools['compiler_version'] else tools['cxx']}")
-    print(f"Capacity: {capacity[0]} rules, {capacity[1]} channels, {capacity[2]} advert origins ({rel(build)})")
+    print(f"Capacity: {', '.join(f'{n} {v}' for n, v in zip(caplib.NAMES, capacity))} ({rel(build)})")
 
     env = test_environment(sanitize)
     timeout = SANITIZED_CASE_TIMEOUT if sanitize else CASE_TIMEOUT

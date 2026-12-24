@@ -1,6 +1,6 @@
 # chan=, sender= and text= on really encrypted group traffic
 # (FILTER.md: Channels, senders, and message text; Writing sender/text patterns).
-#! capacity 32 32 512
+#! capacity 32 32 512 128 1
 # The filter starts off here and on in the reference (PARITY.md #13): switch it on.
 > cli on
 < ok OK - filter on
@@ -10,6 +10,7 @@
 # Public, Alice: hello
 > rx hex=15001147019d386f021e8c2157002b6ac3b761c08ca10f37a224f5064d772354633c4c1f22 snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > cli add sender=^Alice$
 < ok OK - rule 0 added
 # Alice: dropped by content (never reaches the hook)
@@ -135,7 +136,7 @@
 > rx hex=1500117b5cd1350e4a7114dfcbeaf6e87d0e3620f48ef079744355a2a2302332a351fd0c0e8ef079744355a2a2302332a351fd0c0e8ef079744355a2a2302332a351fd0c0ef03e49297a96f0038cd7f734714e13f1 snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=forward content=forward cand=1 dec=1
 > cli 
-< ok on; rules 2/32; chans 2/32; ratelimit advert 0h; cache 0/512; limiter 0; aborted 1
+< ok on; rules 2/32; chans 2/32; ratelimit advert 0h; cache 0; limiter 0; aborted 1
 > cli stats
 < ok lim:0 abort:1 air:0s:0%; hits: 0:0 1:1
 > cli clear

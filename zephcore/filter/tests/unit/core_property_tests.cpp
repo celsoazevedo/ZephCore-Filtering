@@ -18,7 +18,7 @@ using namespace filter_test;
 
 static uint32_t pick(uint32_t &seed, uint32_t n)
 {
-	return nextRandom(seed) % n;
+	return (nextRandom(seed) >> 16) % n;   /* an LCG: its low bits repeat after a few draws */
 }
 
 static const char *const NAMES[] = { "alice", "bob", "Bot7", "x", "" };
@@ -73,6 +73,15 @@ static FilterRule randomRule(uint32_t &seed, int num_channels)
 	if (pick(seed, 4) == 0) strcpy(r.regions, REGIONS[pick(seed, 5)]);
 	if (pick(seed, 3) == 0) r.prob = (uint8_t)pick(seed, 101);
 	if (pick(seed, 4) == 0) r.throttle = (uint16_t)(1 + pick(seed, 5));
+	if (pick(seed, 5) == 0) {
+		r.src_count = (uint8_t)(1 + pick(seed, FILTER_SRC_MAX));
+		for (int i = 0; i < r.src_count; i++) r.src[i] = (uint8_t)pick(seed, 6);
+	}
+	if (pick(seed, 5) == 0) {
+		r.rssi = randomInterval(seed, 80, true);
+		r.rssi.lo = (uint16_t)(r.rssi.lo - 80);
+		r.rssi.hi = (uint16_t)(r.rssi.hi - 80);
+	}
 	CHECK(filterRuleValid(r));
 	return r;
 }
@@ -98,6 +107,8 @@ static void randomConfig(PacketFilter &f, uint32_t &seed)
 		CHECK(idx == i && f.updateRule(idx, randomRule(seed, f.numChannels())));
 	}
 	f.setAdvertRatelimit((uint16_t)pick(seed, 3));
+	f.setSpamThreshold((uint8_t)(20 + pick(seed, 60)));
+	f.setSpamMode((uint8_t)pick(seed, 3), 0);
 }
 
 struct Step {
@@ -107,6 +118,7 @@ struct Step {
 	uint64_t now;
 	const char *region;
 	uint32_t air;
+	float rssi;
 	bool relayed;          /* the stock checks after the filter pass */
 };
 
@@ -116,8 +128,8 @@ static Step randomStep(uint32_t &seed, uint64_t now, int num_channels)
 	PacketSpec spec;
 	spec.route = (uint8_t)pick(seed, 4);
 	const uint8_t types[] = { PAYLOAD_TYPE_GRP_TXT, PAYLOAD_TYPE_GRP_DATA, PAYLOAD_TYPE_ADVERT, PAYLOAD_TYPE_ACK,
-				  PAYLOAD_TYPE_TRACE, PAYLOAD_TYPE_REQ, PAYLOAD_TYPE_RAW_CUSTOM };
-	spec.type = types[pick(seed, 7)];
+				  PAYLOAD_TYPE_TRACE, PAYLOAD_TYPE_REQ, PAYLOAD_TYPE_RAW_CUSTOM, PAYLOAD_TYPE_TXT_MSG };
+	spec.type = types[pick(seed, 8)];
 	spec.hash_size = (uint8_t)(1 + pick(seed, 3));
 	spec.hops = (uint8_t)pick(seed, 5);
 	for (int i = 0; i < spec.hops * spec.hash_size; i++) spec.path.push_back(PATH_BYTES[pick(seed, 4)]);
@@ -128,6 +140,7 @@ static Step randomStep(uint32_t &seed, uint64_t now, int num_channels)
 		for (int k : { 8, 14, 20, 26 }) spec.payload[k] = (uint8_t)pick(seed, 3);   /* few origins */
 	}
 	if (!spec.payload.empty() && pick(seed, 2)) spec.payload[0] = (uint8_t)pick(seed, 4);
+	if (spec.payload.size() > 1 && pick(seed, 2)) spec.payload[1] = (uint8_t)pick(seed, 6);   /* a src= byte */
 	spec.snr_qdb = (int8_t)(pick(seed, 80) - 40);
 	if (spec.route == ROUTE_TYPE_TRANSPORT_FLOOD || spec.route == ROUTE_TYPE_TRANSPORT_DIRECT) {
 		spec.transport_codes[0] = (uint16_t)nextRandom(seed);
@@ -142,14 +155,16 @@ static Step randomStep(uint32_t &seed, uint64_t now, int num_channels)
 	s.now = now;
 	s.region = ARRIVAL[pick(seed, 5)];
 	s.air = pick(seed, 500);
+	s.rssi = -40.0f - (float)pick(seed, 900) / 10.0f;
 	s.relayed = pick(seed, 4) != 0;
 	return s;
 }
 
-/* One received packet as RepeaterMesh drives the filter: bracket, content check for a decrypted group
+/* One received packet as RepeaterMesh drives the filter: its RSSI recorded, bracket, content check for a decrypted group
  * packet, the forwarding check unless the content check dropped it, the commit when relayed. */
 static uint8_t receive(PacketFilter &f, Step &s)
 {
+	f.noteRxRssi(&s.pkt, s.rssi);
 	f.clearContentVerdict();
 	uint8_t v = FILTER_ACT_ALLOW;
 	bool stop = false;
@@ -179,7 +194,7 @@ TEST(propEmpty, "FILT-CORE-090", "Property: with no rules every packet is allowe
 		Step s = randomStep(seed, (uint64_t)i * 1000, 1);
 		CHECK(receive(f, s) == FILTER_ACT_ALLOW);
 	}
-	CHECK(f.airSavedMs() == 0 && f.limiterDrops() == 0 && f.budgetAborts() == 0 && f.advertCacheCount() == 0);
+	CHECK(f.airSavedMs() == 0 && f.limiterDrops() == 0 && f.budgetAborts() == 0 && f.advertCacheCount(0) == 0);
 	CHECK(f.airEvaluatedMs() > 0);
 }
 
@@ -200,7 +215,7 @@ TEST(propDisabled, "FILT-CORE-091", "Property: a disabled filter allows everythi
 			}
 		}
 		CHECK(f.airSavedMs() == 0 && f.airEvaluatedMs() == 0 && f.limiterDrops() == 0);
-		CHECK(f.budgetAborts() == 0 && f.advertCacheCount() == 0);
+		CHECK(f.budgetAborts() == 0 && f.advertCacheCount(0) == 0);
 		for (int r = 0; r < f.numRules(); r++) {
 			CHECK(f.ruleStats(r).hits == 0 && f.ruleStats(r).throttle_pass == 0 && f.ruleStats(r).air_ms == 0);
 		}
@@ -239,10 +254,77 @@ TEST(propPersist, "FILT-CORE-092", "Property: save then load preserves every ver
 		}
 		CHECK(a.airSavedMs() == b.airSavedMs() && a.airEvaluatedMs() == b.airEvaluatedMs());
 		CHECK(a.limiterDrops() == b.limiterDrops() && a.budgetAborts() == b.budgetAborts());
-		CHECK(a.advertCacheCount() == b.advertCacheCount());
+		CHECK(a.advertCacheCount(now) == b.advertCacheCount(now));
 		CHECK(saveBytes(b) == bytes);
 	}
 	CHECK(decided > 500);   /* the generated rules do decide packets */
+}
+
+TEST(propUnreadContent, "FILT-CORE-095",
+     "Property: with no key offered, as when nothing reads content, everything comes out as with the message decrypted")
+{
+	if (FILTER_MAX_RULES < 3) {
+		fprintf(stderr, "note: no room for a rule set and the rule that forces decryption: case skipped\n");
+		return;
+	}
+	uint32_t seed = 0x5EED;
+	int unread = 0, read = 0, dropped = 0;
+	for (int cfg = 0; cfg < 400; cfg++) {
+		PacketFilter a, b;
+		randomConfig(a, seed);
+		if (a.numRules() == FILTER_MAX_RULES) a.delRule(0);
+		if (pick(seed, 4)) a.setSpamMode(SpamScorer::MODE_OFF, 0);
+		const bool only_others = pick(seed, 4) != 0;
+		for (int i = 0; i < a.numRules() && only_others; i++) {
+			FilterRule r = a.rule(i);
+			r.type_mask &= (uint16_t)~(FILTER_TYPE_GRP_TXT | FILTER_TYPE_GRP_DATA);
+			if (r.type_mask == 0) r.type_mask = FILTER_TYPE_BIT(1 + pick(seed, 4));
+			if (pick(seed, 8) == 0) {
+				r.enabled = false;
+				r.type_mask = 0;
+			}
+			CHECK(a.updateRule(i, r));
+		}
+		/* b is a and one rule more, last, that takes a group text of more hops than there are: it decides
+		 * nothing, but has every message decrypted */
+		CHECK(loadBytes(b, saveBytes(a)) == FilterLoadResult::Loaded);
+		FilterRule never;
+		filterInitRule(never);
+		never.type_mask = FILTER_TYPE_GRP_TXT;
+		never.hops = { 64, 0, FILTER_IV_LO_INC | FILTER_IV_HI_ANY };
+		CHECK(b.updateRule(b.addRule(), never));
+
+		uint64_t now = 1000;
+		for (int i = 0; i < 100; i++) {
+			now += pick(seed, 4000);
+			Step s = randomStep(seed, now, a.numChannels());
+			Step t = s;
+			if (s.channel >= 0) {
+				/* the core decrypts with the keys it is offered */
+				mesh::GroupChannel dest[4];
+				const uint8_t hash = a.channel(s.channel).hash;
+				CHECK(b.searchChannelsByHash(&hash, dest, 4) > 0);
+				if (a.searchChannelsByHash(&hash, dest, 4) == 0) s.channel = -1;
+				(s.channel < 0 ? unread : read)++;
+			}
+			const uint8_t v = receive(a, s);
+			CHECK(receive(b, t) == v);
+			dropped += v == FILTER_ACT_DROP;
+			CHECK(a.airSavedMs() == b.airSavedMs() && a.airEvaluatedMs() == b.airEvaluatedMs());
+			CHECK(a.budgetAborts() == b.budgetAborts() && a.limiterDrops() == b.limiterDrops());
+			CHECK(a.advertCacheCount(now) == b.advertCacheCount(now));
+		}
+		CHECK(b.ruleStats(b.numRules() - 1).hits == 0);
+		for (int r = 0; r < a.numRules(); r++) {
+			CHECK(a.ruleStats(r).hits == b.ruleStats(r).hits && a.ruleStats(r).air_ms == b.ruleStats(r).air_ms);
+			CHECK(a.ruleStats(r).throttle_pass == b.ruleStats(r).throttle_pass);
+		}
+#if FILTER_SPAM
+		CHECK(a.spam().scored() == b.spam().scored() && a.spam().flagged() == b.spam().flagged());
+		CHECK(a.spam().dropped() == b.spam().dropped());
+#endif
+	}
+	CHECK(unread > 1000 && read > 1000 && dropped > 1000);
 }
 
 TEST(propSearch, "FILT-CORE-093", "Property: searchChannelsByHash offers each distinct stored key with the hash once, in store order")
@@ -252,6 +334,7 @@ TEST(propSearch, "FILT-CORE-093", "Property: searchChannelsByHash offers each di
 		PacketFilter f;
 		f.resetFresh();
 		f.setEnabled(true);
+		CHECK(f.addRule() == 0);   /* any type: content is read */
 		const char *keys[] = { "00112233445566778899aabbccddeeff", "ffeeddccbbaa99887766554433221100",
 				       "8b3387e9c5cdea6ac9e5edbaa115cd72" };
 		/* 1 to capacity - 1 channels besides Public; a store that holds only Public refuses any */
@@ -293,6 +376,36 @@ TEST(propSearch, "FILT-CORE-093", "Property: searchChannelsByHash offers each di
 	}
 }
 
+namespace {
+
+/* An extension block (layout in FilterCodec.h) of random fields, known and unknown, with a sound length and CRC. */
+void appendRandomBlock(uint32_t &seed, std::vector<uint8_t> &b)
+{
+	std::vector<uint8_t> body;
+	for (uint32_t n = pick(seed, 6); n > 0; n--) {
+		const uint8_t id = (uint8_t)pick(seed, 5);
+		std::vector<uint8_t> value(pick(seed, 12));
+		for (uint8_t &x : value) x = (uint8_t)pick(seed, 8);
+		if (id == FILTER_EXT_RULE && pick(seed, 2)) {
+			/* rule, enabled, src= with one entry, rssi= with a lower limit */
+			value = { (uint8_t)pick(seed, 2), 1, 1, 1, (uint8_t)nextRandom(seed), 2, 5, (uint8_t)nextRandom(seed),
+				  0xFF, 0, 0, 1 };
+		}
+		body.push_back(id);
+		body.push_back((uint8_t)value.size());
+		body.insert(body.end(), value.begin(), value.end());
+	}
+	uint8_t hdr[FILTER_EXT_HEADER_BYTES];
+	filterEncodeExtHeader((uint16_t)body.size(), hdr);
+	const uint16_t crc = filterCrc16(body.data(), body.size(), filterCrc16(hdr, sizeof(hdr)));
+	b.insert(b.end(), hdr, hdr + sizeof(hdr));
+	b.insert(b.end(), body.begin(), body.end());
+	b.push_back((uint8_t)crc);
+	b.push_back((uint8_t)(crc >> 8));
+}
+
+}
+
 TEST(propLoadAnything, "FILT-CORE-094", "Property: any byte string loads to a valid state that saves and reloads unchanged")
 {
 	/* Random files: random bytes, then the same with a version-7 header in range and rule records whose
@@ -300,6 +413,7 @@ TEST(propLoadAnything, "FILT-CORE-094", "Property: any byte string loads to a va
 	uint32_t seed = 0x5EED;
 	int outcomes[4] = { 0, 0, 0, 0 };
 	int adopted_rules = 0;
+	int extended_rules = 0;
 	for (int round = 0; round < 3000; round++) {
 		std::vector<uint8_t> b(pick(seed, 7 + 6 * 190 + 6 * 50));
 		for (uint8_t &x : b) x = (uint8_t)nextRandom(seed);
@@ -310,6 +424,12 @@ TEST(propLoadAnything, "FILT-CORE-094", "Property: any byte string loads to a va
 			b[3] = (uint8_t)pick(seed, 7);
 			b[5] = (uint8_t)pick(seed, 0xD1);
 			b[6] = (uint8_t)pick(seed, 3);
+			const size_t records = 7 + 190u * b[2] + 50u * b[3];
+			if (round % 3 == 2) {   /* a file whole to its last record, and maybe a block after it */
+				while (b.size() < records) b.push_back((uint8_t)nextRandom(seed));
+				b.resize(records);
+				if (pick(seed, 2)) appendRandomBlock(seed, b);
+			}
 			for (size_t off = 7; off + 190 <= b.size() && off < 7 + 190u * b[2]; off += 190) {
 				uint8_t *rec = &b[off];
 				/* plausible field values, so some records pass every check */
@@ -351,6 +471,7 @@ TEST(propLoadAnything, "FILT-CORE-094", "Property: any byte string loads to a va
 		CHECK(f.advertRatelimit() <= FILTER_ADVERT_HOURS_MAX);
 		for (int i = 0; i < f.numRules(); i++) {
 			CHECK(filterRuleValid(f.rule(i)));
+			if (f.rule(i).enabled && filterRuleIsExtended(f.rule(i))) extended_rules++;
 			CHECK((f.rule(i).chan_mask >> f.numChannels()) == 0 || f.numChannels() >= 32);
 		}
 		for (int i = 0; i < f.numChannels(); i++) {
@@ -369,5 +490,5 @@ TEST(propLoadAnything, "FILT-CORE-094", "Property: any byte string loads to a va
 	}
 	/* every outcome was reached, and records got past the CRC into the field checks */
 	for (int o = 0; o < 4; o++) CHECK(outcomes[o] > 0);
-	CHECK(adopted_rules > 100);
+	CHECK(adopted_rules > 100 && extended_rules > 10);
 }

@@ -19,6 +19,7 @@ driver, the shims the reference lacks, the build scripts, and these documents.
 | `shim/RegionMapShim.cpp` | the `RegionMap` members used, with the semantics of the real `RegionMap.cpp` |
 | `shim/IdentityShim.cpp` | the `Identity` members `Mesh.cpp` links against, without Ed25519 |
 | `oracle_client.py` | escaping, a process wrapper, and MeshCore packet builders (real group encryption) |
+| `errkinds.py` | the kinds of refusal: the reference's short error for a command, and whether our longer text is of the same kind (PARITY #15) |
 | `selfcheck.py` | cases from the reference's test suite, driven through the protocol |
 | `PROTOCOL.md` | the protocol |
 
@@ -29,16 +30,16 @@ Needs git, CMake 3.16 or newer, a C++17 compiler, and Python 3; Ninja is used wh
 ```sh
 python3 zephcore/filter/tests/oracle/build.py              # prints .../build-filter-tests/oracle/filter_oracle
 python3 zephcore/filter/tests/oracle/build.py --sanitize   # ASan + UBSan, in build-filter-tests/oracle-san/
-python3 zephcore/filter/tests/oracle/build.py --capacity small   # 8 rules, 8 channels, 32 advert origins
+python3 zephcore/filter/tests/oracle/build.py --capacity small   # 8 rules, 8 channels, 64-byte advert slices
 python3 zephcore/filter/tests/oracle/selfcheck.py          # builds, then runs the cases
 python3 zephcore/filter/tests/oracle/selfcheck.py --exe <path>
 ```
 
-`--capacity` (`default`, `small`, or `RULES,CHANNELS,ORIGINS` within the ranges of `zephcore/filter/Kconfig`,
-2..32, 2..32, 1..4096) builds the reference with other capacities, as its own build flags set them
-(`-DFILTER_MAX_RULES`, `-DFILTER_MAX_CHANNELS`, `-DFILTER_ADVERT_CACHE_SIZE`, read by `PacketFilterConfig.h`),
-into a directory named with them (`oracle-8x8x32/`). At start-up the oracle writes
-`capacity rules=R channels=C origins=O` on stderr.
+`--capacity` (`default`, `small`, or `RULES,CHANNELS,BUCKET,PAIRS,SPAM`; the names and ranges are in
+[../capacity.py](../capacity.py)) builds the reference with other capacities, as its own build flags set them
+(`-DFILTER_MAX_RULES`, `-DFILTER_MAX_CHANNELS`, `-DFILTER_ADVERT_BUCKET_BYTES`, `-DDEADPAIR_SLOTS`), into a directory
+named with them. `SPAM` is ours alone: the reference always has its scorer. At start-up the oracle writes
+`capacity rules=R channels=C bucket=B pairs=P` on stderr.
 
 `build.py` calls `fetch.py`, which uses `FILTER_ORACLE_SRC` when it is set (an existing checkout, used as it is
 and required to be at the pin) and otherwise keeps a blobless clone of
@@ -72,7 +73,7 @@ o.rx(packet(ROUTE_FLOOD, T_GRP_TXT, group_payload(PUBLIC_PSK, group_text("Alice"
 ## What is compiled, and what is emulated
 
 From the reference, unmodified: the sources its own host test environment builds (`[env:native_packet_filter]`
-in `platformio.ini`: `src/Utils.cpp`, `src/Packet.cpp`, `src/helpers/TxtDataHelpers.cpp`, the four filter
+in `platformio.ini`: `src/Utils.cpp`, `src/Packet.cpp`, `src/helpers/TxtDataHelpers.cpp`, the seven filter
 `.cpp` files in `examples/simple_repeater/`, and `test/test_packet_filter/NativeTestStubs.cpp` for `ltoa`), plus
 `src/Mesh.cpp` and `src/Dispatcher.cpp`, so the receive path in front of the filter is the core's own code. Its
 host shims are used from the checkout by include path: `NativeShim.h` (force-included, as PlatformIO does: the
@@ -98,6 +99,14 @@ Ours, and why:
   the fleet and bot channels, and the battery gate; `rx` brackets one receive as `MyMesh::onRecvPacket` does.
   PROTOCOL.md section 5 restates the whole sequence, and `selfcheck.py` checks that restatement against the
   real core on 3000 random packets.
+- **The fork store.** The reference keeps the settings of all its features in one file, `/fork_cfg`, through
+  `ForkConfig`. The oracle writes and reads that container with the filter's part alone, by `ForkConfig`'s own
+  readers and writers, and imports `/filter_cfg` (version 7) when there is no fork store, as `ForkConfig::begin()`
+  does. **When it saves is not the reference's.** `loop` runs the filter's older save timer, 3 s after the latest edit;
+  `ForkConfig` saves 3 s after the first unsaved one. So a differential run compares what is saved, not when
+  (PARITY #2).
+- **The hourly tick of dead pairs.** The repeater's main loop ages the table every hour. A clock step in a session is
+  walked in such steps, on the phase the table started with.
 
 Choices the oracle makes where the repeater has state it does not model (PROTOCOL.md section 7): every packet
 is a first reception, signatures verify, there are no contacts, the arrival region and the post-filter stock
@@ -106,26 +115,23 @@ bytes), and the clock restarts at 0 on `reboot`.
 
 ## Self-check
 
-`selfcheck.py` runs 31 cases in fresh oracle processes: CLI replies (status, usage, 25 rejected `add` forms,
-get/enable/disable/del/clear, list and stats, and shared channel hashes), packet verdicts (first match,
-forward, hops, path anchors, route, regions, and region prefixes), content rules on really encrypted group
-texts (sender, channel, both, quoted text, regex budget abort, stash counted once, and throttle), the advert
-limiter (repeat, window expiry, and refusal by the stock checks), persistence (lazy save, round trip through a
-power cycle, disabled state, first boot, and recovery from the backup file), and two core-path cases (TRACE
-next hop, and the section 5 model). Each case names the reference test it reproduces and says where the
+`selfcheck.py` runs 47 cases in fresh oracle processes: CLI replies, packet verdicts, content rules on really
+encrypted group texts, the advert limiter, `src=` and `rssi=`, `insert` and `replace`, dead pairs, the spam scorer,
+persistence (among them recovery from the backup file), and two core-path cases (TRACE next hop, and the section 5
+model). Each case names the reference test it reproduces and says where the
 packet had to change to pass through the core (adverts of 100+ bytes, a direct packet addressed to this node,
 and a region on flood packets). One case documents a divergence from the reference's test rather than
 agreeing with it: the region prefix lookup above.
 
 ## Limits
 
-- **Host `long` is 64-bit.** The `snr=` parser does `(int32_t)lroundf(x * 4)` (PacketFilter.cpp:917-919).
+- **Host `long` is 64-bit.** The `snr=` parser does `(int32_t)lroundf(x * 4)` (PacketFilter.cpp:1286).
   For non-finite input or `|x * 4| >= 2^31` the result depends on the platform: on this host `snr=inf` is
   accepted as -0.25 dB and `snr=nan` as 0 dB, where a 32-bit MCU saturates or does something else. A fuzzer
   should keep `snr` endpoints finite and well inside `+-2^29`, or classify those inputs separately. `strtof`
   also accepts hex floats (`0x1p2`) and leading spaces inside quotes.
 - **Float formatting.** `filter get`/`list` print SNR with `%.2f`; the oracle uses the host's printf.
-- **32-bit save timer.** The lazy save compares 32-bit `millis()` (PersistUtil.h:32), so a pending save that
+- **32-bit save timer.** The oracle's save timer compares 32-bit `millis()` (PersistUtil.h:32), so a pending save that
   sees no `loop` for 2^32 ms or more may not be due. The repeater loops constantly; a fuzzer should run `loop`
   at least once between large clock jumps if it compares save timing.
 - **Stale bytes.** A direct TRACE shorter than 9 payload bytes makes the core read its flags byte, and up to
@@ -141,15 +147,11 @@ agreeing with it: the region prefix lookup above.
 
 Seen while building the oracle; the oracle reproduces all of it.
 
-- `filter add` accepts an interval that the loader's `validRule()` refuses: both ends exclusive with
-  `lo > hi` compared as *unsigned 16-bit*, which includes every `snr=(a,b)` with `a < 0 <= b`, e.g.
-  `snr=(-1,1)` (PacketFilter.cpp:665-667). From then on every save fails its read-back, is retried every
-  3 s (each attempt writes the scratch file), and a reboot loses every edit since the last good save.
-- `filter` (status) shows `cache 0/512` while the advert window is 0; `filter ratelimit` shows the real count
-  (PacketFilter.cpp:1239 vs 1723).
-- Numeric arguments go through `strtol` (CliUtil.h:394), so `prob=+5`, `list +1`, and `throttle=" 7"` are
-  accepted, while a rule index (`get +1`) is refused (PacketFilter.cpp:1615).
-- A rejected `filter add` still schedules a save, and with 32 rules any `filter add`, malformed or not, answers
-  `Err - rule list full` (the rule is allocated before parsing, PacketFilter.cpp:1341).
-- A first boot provisions `Public` and marks the config dirty, so it is written 3 s after boot unprompted.
-- `checkContent` reads `millis()` itself while `checkPacket` is handed the time (PacketFilter.cpp:540 vs 451).
+- `filter add` accepts an interval that the loader's `validRule()` refuses: both ends exclusive, with `lo > hi`
+  compared as signed numbers, as in `hops=(3,2)`. It is saved, and the next boot loses that rule and every rule after
+  it (PARITY #6).
+- Numeric arguments go through `strtol` (CliUtil.h:402), so `prob=+5`, `list +1`, and `throttle=" 7"` are accepted,
+  while a rule index (`get +1`) is refused.
+- With the rule list full, any `filter add`, malformed or not, answers `Err - rule list full`.
+- A first boot provisions `Public` and marks the config dirty, so it is written unprompted.
+- `checkContent` reads `millis()` itself while `checkPacket` is handed the time (PacketFilter.cpp:648 vs 555).

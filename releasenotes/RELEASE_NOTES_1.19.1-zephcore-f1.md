@@ -1,5 +1,5 @@
 > [!CAUTION]
-> - The command is now `jfilter`, not `filter`.
+> - This version uses the `jfilter` command. All other versions use `filter`.
 > - `filter` now controls ZephCore's own filter, which is on by default.
 > - `filter on` and `filter off` reply exactly as ours did, so an old `filter off` looks as if it worked, but it switched ZephCore's filter off, not this one.
 > - This filter still runs first, before ZephCore's.

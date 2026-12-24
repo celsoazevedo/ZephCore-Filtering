@@ -262,7 +262,7 @@ TEST(persistRoundTrip, "FILT-CORE-070", "Save then load keeps every setting; cou
 			CHECK(g.ruleStats(i).hits == 0 && g.ruleStats(i).air_ms == 0 && g.ruleStats(i).throttle_pass == 0);
 		}
 		CHECK(g.airSavedMs() == 0 && g.airEvaluatedMs() == 0 && g.airSavedPercent() == 0);
-		CHECK(g.advertCacheCount() == 0 && g.limiterDrops() == 0 && g.budgetAborts() == 0);
+		CHECK(g.advertCacheCount(1) == 0 && g.limiterDrops() == 0 && g.budgetAborts() == 0);
 		CHECK(g.checkPacket(&adv, 2, NULL, 0) == FILTER_ACT_ALLOW);   /* a free pass again */
 	}
 	/* NewPayloadTypesRoundTrip; HighPayloadTypesRoundTripAndMatch (persistence part) */
@@ -505,14 +505,15 @@ TEST(persistHeader, "FILT-CORE-072", "Header damage, an unknown version and a mi
 		CHECK(g.advertRatelimit() == 0 && !g.isEnabled() && g.numRules() == 0 && g.numChannels() == 0);
 		CHECK(!g.isDirty() && !g.takeEdited());
 	}
-	/* bytes after the last record are ignored */
+	/* bytes after the last record that are no extension block: reported, and nothing else changes */
 	{
 		std::vector<uint8_t> b = good;
 		b.push_back(0xFF);
 		b.push_back(0x00);
 		PacketFilter g;
-		CHECK(loadBytes(g, b) == FilterLoadResult::Loaded);
-		CHECK(g.numRules() == 1);
+		CHECK(loadBytes(g, b) == FilterLoadResult::Salvaged);
+		CHECK(g.numRules() == 1 && g.rule(0).enabled);
+		CHECK(saveBytes(g) == good);
 	}
 }
 
@@ -591,6 +592,7 @@ TEST(persistRecords, "FILT-CORE-073", "A bad rule record ends the rule list, lat
 		CHECK(memcmp(&g.channel(0), &odd, sizeof(odd)) == 0);
 		mesh::GroupChannel dest[4];
 		uint8_t h[1] = { 0x77 };
+		CHECK(g.addRule() == 0);   /* any type: content is read */
 		CHECK(g.searchChannelsByHash(h, dest, 4) == 1 && memcmp(dest[0].secret, odd.secret, 32) == 0);
 	}
 	/* RuleReferencingAnAbsentChannelIsConfinedNotWidened */

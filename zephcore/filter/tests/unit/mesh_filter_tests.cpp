@@ -25,7 +25,7 @@ struct NoRegions final : FilterRegionResolver {
 	const char *resolveRegion(const char *) override { return NULL; }
 };
 
-/* The node under test: a fresh filter (Public stored) switched on with `jfilter on`, as the reference boots (a
+/* The node under test: a fresh filter (Public stored) switched on with `filter on`, as the reference boots (a
  * fresh node starts off here, PARITY #13); floods arrive unscoped. */
 struct Node : BasicMeshFixture<FilterMesh> {
 	FilterFileStore store;
@@ -42,12 +42,12 @@ struct Node : BasicMeshFixture<FilterMesh> {
 	std::string cli(const char *args)
 	{
 		char reply[CLI_REPLY_SIZE] = { 0 };
-		const std::string command = std::string("jfilter ") + args;
+		const std::string command = std::string("filter ") + args;
 		CHECK(mesh.handlePacketFilterCommand(command.c_str(), reply));
 		return reply;
 	}
 
-	const PacketFilter &filter() const { return mesh._packet_filter; }
+	PacketFilter &filter() { return mesh._packet_filter; }
 };
 
 mesh::Packet groupText(const mesh::GroupChannel &ch, const char *sender, const char *text, uint8_t hops = 2,
@@ -239,15 +239,15 @@ TEST(mesh_filter_advert_limiter, "FILT-MESH-010", "The advert limiter relays an 
 	n.receive(makeSignedAdvert(y, TS, fromHex("81"), spec));
 	CHECK(n.mesh.seen.check == FILTER_ACT_ALLOW && n.mesh.seen.hook == 0);
 	CHECK(n.transmitAll().empty());
-	CHECK(n.filter().advertCacheCount() == 1);
+	CHECK(n.filter().advertCacheCount(0) == 1);
 	n.mesh.stock_checks_pass = true;
 	const mesh::Packet y2 = makeSignedAdvert(y, TS + 1, fromHex("81"), spec);
 	n.receive(y2);
 	CHECK(n.mesh.seen.check == FILTER_ACT_ALLOW && n.mesh.seen.hook == 1);
 	checkRelayed(n, y2);
 
-	/* an hour of uptime minutes after x's relay (minute 0), x is relayed again */
-	n.mesh.uptime_ms = 3600000;
+	/* the window of an hour and one slice of 9 minutes after x's relay (minute 0), x is relayed again */
+	n.mesh.uptime_ms = 72 * 60000;
 	const mesh::Packet x3 = makeSignedAdvert(x, TS + 3600, fromHex("81"), spec);
 	n.receive(x3);
 	CHECK(n.mesh.seen.check == FILTER_ACT_ALLOW);

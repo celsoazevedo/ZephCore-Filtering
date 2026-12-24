@@ -123,7 +123,7 @@
     },
     {
       "id": "FILT-MESH-025",
-      "name": "The hook takes jfilter, alone or before a space; filter, upstream's dead-pair filter command, and other words pass on untouched",
+      "name": "The hook takes filter, and jfilter as the same command, alone or before a space; other words pass on untouched",
       "source": "zephcore/filter/tests/unit/mesh_default_tests.cpp"
     },
     {
@@ -154,6 +154,26 @@
     {
       "id": "FILT-MESH-031",
       "name": "Every combination of the three files and their faults: a boot deletes only filter_cfg, never touches the old file of f1 and f2, rewrites no jfilter it found, and deletes filter_cfg only when jfilter loads to the state in RAM",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-032",
+      "name": "An rssi= rule sees each packet at the RSSI the radio had for it, on its envelope and on its content",
+      "source": "zephcore/filter/tests/unit/mesh_hooks_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-033",
+      "name": "Dead pairs: a request whose target never answers is no longer relayed, a reply heard on any route brings it back",
+      "source": "zephcore/filter/tests/unit/mesh_hooks_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-034",
+      "name": "Spam scorer: a message is scored once however many copies are heard, a flagged one is not relayed, a forward rule keeps one",
+      "source": "zephcore/filter/tests/unit/mesh_hooks_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-035",
+      "name": "Upgraded from any release or from plain ZephCore, then given dead pairs, the scorer and a src= rule: all of it is there after a reboot, and after a trip to 1.19.1-f1 the old settings are",
       "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
     }
   ]

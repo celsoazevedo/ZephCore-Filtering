@@ -1,0 +1,240 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "FILT-SPAM-001",
+      "name": "Reference vectors: every score of the recorded sequence",
+      "source": "zephcore/filter/tests/unit/spam_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-002",
+      "name": "Defaults, mode and threshold ranges, and the state's size",
+      "source": "zephcore/filter/tests/unit/spam_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-003",
+      "name": "The warm-up flags but never drops, and ends at 128 learned names",
+      "source": "zephcore/filter/tests/unit/spam_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-004",
+      "name": "The warm-up runs from switching on, needs no traffic, and restarts after off",
+      "source": "zephcore/filter/tests/unit/spam_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-005",
+      "name": "The fifth copy of a sentence within 15 minutes scores 100",
+      "source": "zephcore/filter/tests/unit/spam_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-006",
+      "name": "A copy from hours earlier is not part of the 15 minute burst",
+      "source": "zephcore/filter/tests/unit/spam_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-007",
+      "name": "Fast resends of one line do not count against the next line",
+      "source": "zephcore/filter/tests/unit/spam_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-008",
+      "name": "Fast resends fade over an hour",
+      "source": "zephcore/filter/tests/unit/spam_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-009",
+      "name": "An entry three days old does not look recent when the 16-bit tick wraps",
+      "source": "zephcore/filter/tests/unit/spam_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-010",
+      "name": "The second new random-looking name over one first hop scores 100",
+      "source": "zephcore/filter/tests/unit/spam_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-011",
+      "name": "Shadow mode scores and flags but never drops",
+      "source": "zephcore/filter/tests/unit/spam_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-012",
+      "name": "Resetting the counters keeps the history and settings; resetAll clears everything",
+      "source": "zephcore/filter/tests/unit/spam_reference_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-013",
+      "name": "The reference's recorded answers to random and adversarial sequences",
+      "source": "zephcore/filter/tests/unit/spam_recorded_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-014",
+      "name": "The reference's recorded answers to names of every shape",
+      "source": "zephcore/filter/tests/unit/spam_recorded_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-020",
+      "name": "Reference benchmark: spam held, no genuine message or newcomer held",
+      "source": "zephcore/filter/tests/unit/spam_bench_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-021",
+      "name": "Reference benchmark: an attack ten minutes after boot is not held",
+      "source": "zephcore/filter/tests/unit/spam_bench_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-030",
+      "name": "A missing sender or text, as NULL or as length 0, scores like an empty one",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-031",
+      "name": "Any byte at any length a packet can carry, without reading past the end",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-032",
+      "name": "What counts as a sentence, and as the same one",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-033",
+      "name": "Only a closed mention at the start is left out of a line",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-034",
+      "name": "A score at the threshold is flagged and dropped, one below it is not",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-035",
+      "name": "While off nothing is scored or learned, and switching off forgets everything",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-036",
+      "name": "Counts go on across the wraps of the 16-bit tick (3 days) and of its epoch (776 days)",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-037",
+      "name": "Reference behaviour: after exactly 776 days an old entry looks fresh again",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-038",
+      "name": "A fourth sender in a set replaces the one idle longest, the first on a tie",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-039",
+      "name": "Reference behaviour: names with one 16-bit hash share a rate budget",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-040",
+      "name": "New names are counted per first hop and channel; hop 0 channel 0 shares FF/FF",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-041",
+      "name": "A convicted line stays so for 7 days from its last flood, hits not counted",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-042",
+      "name": "The 33rd convicted line replaces the first",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-043",
+      "name": "A line's 6 h run from its first copy, not from its last",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-044",
+      "name": "Every copy from the tenth on scores 100, however many there are",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-045",
+      "name": "Five fast resends in an hour score 100, also when no 15 minutes hold five copies",
+      "source": "zephcore/filter/tests/unit/spam_edge_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-050",
+      "name": "A channel at 30 messages in 10 minutes stays far below the threshold",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-051",
+      "name": "Dropped: from the 32nd message in 10 minutes, and a newcomer's 24th sentence",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-052",
+      "name": "Dropped: the same reply to a fifth person within 15 minutes, not a fourth",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-053",
+      "name": "Dropped: a bot's fifth fixed answer in 15 minutes, then all but one in 6 h for 7 days",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-054",
+      "name": "A bot's hourly weather line passes; dropped: one every 40 minutes or less",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-055",
+      "name": "Dropped: the first message of a sixth newcomer in 10 minutes over one hop",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-056",
+      "name": "Dropped: a sixth newcomer hours later, while the channel never pauses for 2 minutes",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-057",
+      "name": "Dropped: a second new name that looks random; which ordinary names do",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-058",
+      "name": "Dropped: a greeting three newcomers share, and from newcomers for 7 days",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-059",
+      "name": "Dropped: regulars the name memory forgets every second week, however active",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-060",
+      "name": "A mesh behind one first hop is hit more than the same mesh behind eight",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-061",
+      "name": "Dropped: texts without a \"name: \" in front, each of which counts as a new name",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-062",
+      "name": "Text in other alphabets is never a sentence: only rate and new names count",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-063",
+      "name": "Reference behaviour: the name decides, so a flood under Tom's name silences Tom",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    },
+    {
+      "id": "FILT-SPAM-064",
+      "name": "Dropped: regulars' sentences where eight new random names just spoke",
+      "source": "zephcore/filter/tests/unit/spam_traffic_tests.cpp"
+    }
+  ]
+}

@@ -11,6 +11,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 #include <mesh/Packet.h>
 
 /* Rule actions (the persisted action byte) and the verdicts PacketFilter returns. */
@@ -38,6 +39,9 @@
 	FILTER_TYPE_ACK | FILTER_TYPE_ADVERT | FILTER_TYPE_GRP_TXT | FILTER_TYPE_GRP_DATA | \
 	FILTER_TYPE_ANON_REQ | FILTER_TYPE_PATH | FILTER_TYPE_TRACE | FILTER_TYPE_MULTIPART | \
 	FILTER_TYPE_CONTROL | FILTER_TYPE_RAW))
+/* The payload types whose payload[1] is a source hash byte: the ones src= can match. */
+#define FILTER_TYPE_SRC_MASK  ((uint16_t)(FILTER_TYPE_REQ | FILTER_TYPE_RESPONSE | FILTER_TYPE_TXT_MSG | \
+	FILTER_TYPE_PATH))
 
 /* FilterRule::route_mask bits; 0 = any route. */
 #define FILTER_ROUTE_FLOOD   0x01
@@ -71,9 +75,10 @@
 #define FILTER_REGIONS_LEN     32
 #define FILTER_CHAN_NAME_LEN   16
 #define FILTER_CHAN_SECRET_LEN 32
+#define FILTER_SRC_MAX         4
 
-/* Numeric predicate over hops, payload length or SNR. lo/hi are compared as int16; SNR is in
- * quarter-dB. */
+/* Numeric predicate over hops, payload length, SNR or RSSI. lo/hi are compared as int16; SNR is in
+ * quarter-dB, RSSI in dBm. */
 struct FilterInterval {
 	uint16_t lo;
 	uint16_t hi;
@@ -108,7 +113,20 @@ struct FilterRule {
 	char           regions[FILTER_REGIONS_LEN];  /* comma list of region names and/or "unscoped"; "" = any */
 	uint8_t        prob;             /* percent of matches the rule decides; 0 = always */
 	uint16_t       throttle;         /* seconds per within-budget pass; 0 = no limit */
+
+	/* Not in the rule's version 7 record: persisted in the extension block (FilterCodec.h). */
+	uint8_t        src_count;        /* entries in src; 0 = any source */
+	uint8_t        src[FILTER_SRC_MAX];          /* source hash bytes; unused ones are 0 */
+	FilterInterval rssi;             /* dBm at reception */
 };
+
+/* A new rule: enabled, drop, every predicate unset, every other byte zero. */
+inline void filterInitRule(FilterRule &r)
+{
+	memset(&r, 0, sizeof(r));
+	r.enabled = true;
+	r.action = FILTER_ACT_DROP;
+}
 
 /* One keyed channel, stored as persisted: name and secret keep every byte of their arrays. */
 struct FilterChannel {
@@ -123,4 +141,10 @@ struct FilterChannel {
 inline bool filterRuleIsDeferred(const FilterRule &r)
 {
 	return (r.chan_flags & FILTER_CHANFLG_MASK_SET) || r.sender[0] != 0 || r.text[0] != 0;
+}
+
+/* True when the rule has a predicate (src=, rssi=) that its version 7 record cannot hold. */
+inline bool filterRuleIsExtended(const FilterRule &r)
+{
+	return r.src_count != 0 || r.rssi.flags != 0;
 }

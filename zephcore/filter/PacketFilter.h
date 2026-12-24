@@ -1,14 +1,19 @@
 /*
  * SPDX-License-Identifier: MIT
- * PacketFilter - the repeater packet filter: rule list, keyed channel store, advert limiter, evaluation,
- * counters, and load/save over streams.
+ * PacketFilter - the repeater packet filter: rule list, keyed channel store, advert limiter, dead-pair
+ * back-off, spam scorer, evaluation, counters, and load/save over streams.
  * Ported from the reference's examples/simple_repeater/PacketFilter.{h,cpp}.
  *
  * Enabled rules are evaluated in list order and the first whose predicates all match, and whose prob=
  * and throttle= gates admit the packet, decides it (drop, or forward: stop the list and relay). For a
  * decrypted group packet checkContent() evaluates the whole list and stashes the verdict, which
  * checkPacket() then returns for that same packet; every other packet gets checkPacket()'s scan, which
- * skips rules that need decrypted content (filterRuleIsDeferred).
+ * skips rules that need decrypted content (filterRuleIsDeferred). The spam scorer sees every decrypted group
+ * text and decides the ones no rule did. The dead-pair back-off is asked last, about requests that would
+ * otherwise be relayed. Both work only while the filter is on.
+ *
+ * rssi= needs the signal strength a packet arrived with. The mesh core finishes each packet before it reads the
+ * next, so one recorded value is enough where the reference keeps a slot per queued packet.
  *
  * Pure logic: time, estimated airtime, the arrival region and file I/O are passed in. Main thread only.
  * Region names: NULL when the packet has no region (direct route or unknown transport code),
@@ -26,6 +31,8 @@
 #include "FilterRule.h"
 #include "FilterCodec.h"
 #include "AdvertLimiter.h"
+#include "DeadPairs.h"
+#include "SpamScorer.h"
 
 /* Counters of one rule. RAM only; they travel with the rule when it moves. */
 struct FilterRuleStats {
@@ -35,12 +42,15 @@ struct FilterRuleStats {
 };
 
 enum class FilterLoadResult : uint8_t {
-	Loaded,          /* every record the header announced was adopted */
+	Loaded,          /* everything in the file was adopted */
 	Salvaged,        /* header adopted, some records not: a bad rule record, or one beyond this build's
 			  * capacity, ends the rule list (the channels still load); a bad or surplus channel
 			  * record ends the channel list; a file cut short keeps the whole records before the
 			  * cut, and no channels when the cut is among the rules. A header announcing at most
-			  * 32 rules and 32 channels loads the records that fit this build. */
+			  * 32 rules and 32 channels loads the records that fit this build. Bytes after the
+			  * channels that are not a sound extension block count as none: dead pairs and spam
+			  * scorer at their defaults, and the rules that had src= or rssi= without them and
+			  * disabled. A rule with a condition this build does not know is disabled too. */
 	UnknownVersion,  /* version byte is not FILTER_FILE_VERSION: empty state */
 	Damaged,         /* header missing or short, or out of range (more than 32 rules or channels,
 			  * enabled above 1, window above FILTER_ADVERT_HOURS_MAX): empty state */
@@ -57,8 +67,9 @@ public:
 
 	/* ---- whole-state transitions */
 
-	/* Empty state: no rules, no channels, filter off, advert window 0, limiter cache and every counter
-	 * cleared, no stashed verdict, no unsaved changes. What load() leaves when it fails. A filter only
+	/* Empty state: no rules, no channels, filter off, advert window 0, dead pairs and spam scorer off with
+	 * nothing learned, spam threshold at its default, limiter cache and every counter cleared, no stashed
+	 * verdict, no recorded RSSI, no unsaved changes. What load() leaves when it fails. A filter only
 	 * runs once switched on (setEnabled(true)), which a loaded file can carry. */
 	void resetEmpty();
 
@@ -79,7 +90,7 @@ public:
 	bool isDirty() const { return _dirty; }
 
 	/* True when an edit happened since the previous call. The caller arms (or re-arms) its save
-	 * deadline on true: the reference saves a fixed delay after the latest edit. */
+	 * deadline on true, so a save follows the latest edit (PARITY #2). */
 	bool takeEdited();
 
 	/* The state as of the last save() has been committed to storage. */
@@ -106,6 +117,9 @@ public:
 	 * succeeds. False, changing nothing, when idx is out of range or filterRuleValid(r) is false (a rule
 	 * the CLI cannot produce). */
 	bool updateRule(int idx, const FilterRule &r);
+
+	/* As updateRule(), but the counters and throttle state start afresh, as a new rule's. */
+	bool replaceRule(int idx, const FilterRule &r);
 
 	/* Delete rule idx; later rules move down one index. An edit; out of range does nothing. */
 	void delRule(int idx);
@@ -144,10 +158,48 @@ public:
 	 * CLI enforces it; load() refuses a larger one). Always an edit. */
 	void setAdvertRatelimit(uint16_t hours);
 
-	int advertCacheCount() const { return _limiter.cacheCount(); }
+	/* Origins the limiter holds at now_ms; 0 while the window is 0. */
+	int advertCacheCount(uint64_t now_ms) { return _limiter.cacheCount(now_ms); }
 
 	/* Forget every advert origin. Not an edit. */
 	void clearAdvertCache() { _limiter.clearCache(); }
+
+	/* ---- dead-pair back-off (works only while the filter is on too) */
+
+	bool deadPairEnabled() const { return _dead_pairs.isEnabled(); }
+
+	/* An actual change is an edit. Known pairs and counters are kept either way. */
+	void setDeadPairEnabled(bool on);
+
+	/* The table and its counters, brought up to now_ms while the back-off works. */
+	const DeadPairs &deadPairs(uint64_t now_ms);
+
+	/* Call after setEnabled() or setDeadPairEnabled(): the pairs age by the time they were switched off. */
+	void resumeDeadPairs(uint64_t now_ms) { if (deadPairActive()) _dead_pairs.resume(now_ms); }
+
+	/* Forget every pair and zero the dead-pair counters. Not an edit. */
+	void clearDeadPairs() { _dead_pairs.clear(); }
+
+	/* ---- spam scorer (works only while the filter is on too). A build without it (FILTER_SPAM 0) keeps
+	 * the two settings and scores nothing. */
+
+	uint8_t spamMode() const;        /* SpamScorer::Mode */
+	uint8_t spamThreshold() const;   /* 1..100 */
+
+	/* Always an edit. Switching on from off starts the warm-up at now_s, seconds of uptime. */
+	void setSpamMode(uint8_t mode, uint32_t now_s);
+	void setSpamThreshold(uint8_t threshold);
+
+	/* Call when the filter has been switched on: a scorer that is on starts afresh, as after mode off and then
+	 * its mode again. Its warm-up would otherwise have run on while nothing was learned. Not an edit. */
+	void restartSpamScorer(uint32_t now_s);
+
+#if FILTER_SPAM
+	const SpamScorer &spam() const { return _spam; }
+
+	/* Zero the scorer's counters. Not an edit. */
+	void resetSpamCounters() { _spam.resetCounters(); }
+#endif
 
 	/* ---- counters (RAM only) */
 
@@ -159,38 +211,56 @@ public:
 	/* airSavedMs() as a rounded percentage of airEvaluatedMs(); 0 when nothing was evaluated. */
 	unsigned airSavedPercent() const;
 
-	/* Zero the counters: per-rule hits, airtime and throttle passes, limiter drops, regex aborts and
-	 * the airtime totals. Throttle windows and the advert cache are kept. Not an edit. */
+	/* Zero the counters: per-rule hits, airtime and throttle passes, limiter drops, dead-pair counters,
+	 * regex aborts and the airtime totals. Throttle windows, the advert cache, the known pairs and the
+	 * spam scorer's counters are kept. Not an edit. */
 	void resetStats();
 
 	/* ---- evaluation */
 
+	/* The signal strength in dBm the packet arrived with, for rssi=. Call for every received packet, before
+	 * it is processed. checkPacket() and checkContent() use it for this packet only: an rssi= condition
+	 * does not match any other. */
+	void noteRxRssi(const mesh::Packet *pkt, float rssi_dbm);
+
 	/* Forwarding check for a received packet; returns FILTER_ACT_ALLOW, _DROP or _FORWARD. A verdict
-	 * stashed by checkContent() for this same packet (pointer and content hash) is returned as is;
-	 * otherwise the non-deferred enabled rules are scanned and, unless that drops, a flood advert is
-	 * checked against the advert window. The stash is consumed either way. est_air_ms is the
-	 * estimated airtime of relaying the packet: added to airEvaluatedMs() and, on a drop, to
-	 * airSavedMs(). Always ALLOW while the filter is off. */
+	 * stashed by checkContent() for this same packet object is returned as is; otherwise the
+	 * non-deferred enabled rules are scanned and, unless that drops, a flood advert is checked
+	 * against the advert window. The stash is consumed either way. est_air_ms is the estimated
+	 * airtime of relaying the packet: added to airEvaluatedMs() and, on a drop, to airSavedMs().
+	 * Always ALLOW while the filter is off. */
 	uint8_t checkPacket(const mesh::Packet *pkt, uint64_t now_ms, const char *region, uint32_t est_air_ms);
 
 	/* Call when the repeater has decided to relay the packet (the end of allowPacketForward): starts a
 	 * flood advert's origin window. Does nothing while the filter is off. */
 	void onForwardAllowed(const mesh::Packet *pkt, uint64_t now_ms);
 
+	/* Any received packet, before duplicates are dropped, flood or direct: a reply revives the dead pairs it
+	 * answers. Does nothing unless the filter and the dead-pair back-off are on. */
+	void noteReply(const mesh::Packet *pkt, uint64_t now_ms);
+
+	/* Ask last, once per packet that would otherwise be relayed: true when it is a request of a dead pair
+	 * and must not be. self_hash is this node's own hash byte. est_air_ms: as in checkPacket(). Always
+	 * false unless the filter and the dead-pair back-off are on. */
+	bool refusesRequest(const mesh::Packet *pkt, uint64_t now_ms, uint8_t self_hash, uint32_t est_air_ms);
+
 	/* Content check for a group packet decrypted with `channel` (data/len: the decrypted payload). Scans
-	 * every enabled rule, stashes the verdict for checkPacket() and returns it; on a drop the caller
-	 * stops the packet. Drops any earlier stash first. Returns ALLOW without stashing while the filter
-	 * is off, for a type other than GRP_TXT/GRP_DATA, or with no rules. */
+	 * every enabled rule, gives a group text to the spam scorer, stashes the verdict for checkPacket() and
+	 * returns it; on a drop the caller stops the packet. Drops any earlier stash first. Returns ALLOW
+	 * without stashing for a type other than GRP_TXT/GRP_DATA, or while no content is read (as in
+	 * searchChannelsByHash()). */
 	uint8_t checkContent(const mesh::Packet *pkt, uint8_t type, const mesh::GroupChannel &channel,
 			     const uint8_t *data, size_t len, uint64_t now_ms, const char *region,
 			     uint32_t est_air_ms);
 
-	/* Forget the stashed verdict. Call before each received packet. */
+	/* Forget the stashed verdict. Call before each received packet: the pool reuses packet objects, and a
+	 * dropped message leaves its verdict behind. */
 	void clearContentVerdict() { _stash.pkt = NULL; }
 
 	/* Write to dest[0..] the stored channels whose on-air hash is hash[0], in store order, for the mesh
 	 * core's decryption; a key already written by this call is skipped (aliases of one key take one
-	 * slot). Returns the number written, at most max_matches; 0 while the filter is off. */
+	 * slot). Returns the number written, at most max_matches. 0 while no content is read, so that nothing is
+	 * decrypted: the filter off, or the scorer off and no enabled rule that takes a group type. */
 	int searchChannelsByHash(const uint8_t *hash, mesh::GroupChannel dest[], int max_matches) const;
 
 private:
@@ -204,6 +274,14 @@ private:
 
 	class HashCache;
 
+	/* Whether a group packet's content can matter: the filter is on, and so is the scorer or a rule whose
+	 * types include a group type. If not, checkPacket() alone comes to the same as checkContent() first. */
+	bool readsContent() const;
+
+	bool deadPairActive() const { return _enabled && _dead_pairs.isEnabled(); }
+	const int16_t *rssiOf(const mesh::Packet *pkt) const { return _rx_rssi.pkt == pkt ? &_rx_rssi.dbm : NULL; }
+	bool loadExtension(FilterReader &in);
+	bool saveExtension(FilterWriter &out) const;
 	void markEdited();
 	void billSaved(uint32_t est_air_ms) { _air_saved_ms += est_air_ms; }
 	void billEvaluated(uint32_t est_air_ms) { _air_evaluated_ms += est_air_ms; }
@@ -216,14 +294,24 @@ private:
 	FilterChannel _channels[FILTER_MAX_CHANNELS];
 	int           _num_channels;
 	AdvertLimiter _limiter;
+	DeadPairs     _dead_pairs;
+#if FILTER_SPAM
+	SpamScorer    _spam;
+#else
+	uint8_t       _spam_mode;
+	uint8_t       _spam_threshold;
+#endif
 	uint64_t      _air_saved_ms;
 	uint64_t      _air_evaluated_ms;
 	uint32_t      _budget_aborts;
 	struct {
 		const mesh::Packet *pkt;           /* NULL = nothing stashed */
-		uint8_t             hash[MAX_HASH_SIZE];
 		uint8_t             verdict;
 	} _stash;
+	struct {
+		const mesh::Packet *pkt;           /* NULL = nothing recorded */
+		int16_t             dbm;
+	} _rx_rssi;
 	bool          _enabled;
 	bool          _dirty;
 	bool          _edited;

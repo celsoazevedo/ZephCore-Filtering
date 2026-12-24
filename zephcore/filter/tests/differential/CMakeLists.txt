@@ -6,7 +6,7 @@ project(filter_native C CXX)
 
 option(FILTER_NATIVE_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 set(FILTER_NATIVE_CAPACITY "" CACHE STRING
-  "RULES,CHANNELS,ORIGINS as Kconfig sets them (CONFIG_ZEPHCORE_FILTER_*); empty for FilterConfig.h's defaults")
+  "RULES,CHANNELS,BUCKET,PAIRS,SPAM as Kconfig sets them (CONFIG_ZEPHCORE_FILTER_*); empty for FilterConfig.h's defaults")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,6 +33,8 @@ set(FILTER_SOURCES
   ${FILTER}/third_party/tinyregex/TinyRegex.cpp
   ${FILTER}/FilterCodec.cpp
   ${FILTER}/AdvertLimiter.cpp
+  ${FILTER}/DeadPairs.cpp
+  ${FILTER}/SpamScorer.cpp
   ${FILTER}/PacketFilter.cpp
   ${FILTER}/FilterCli.cpp)
 
@@ -66,14 +68,20 @@ target_compile_definitions(filter_native PRIVATE NATIVE_DRIVER_PIN="${NATIVE_PIN
 if(FILTER_NATIVE_CAPACITY)
   string(REPLACE "," ";" caps "${FILTER_NATIVE_CAPACITY}")
   list(LENGTH caps ncaps)
-  if(NOT ncaps EQUAL 3)
-    message(FATAL_ERROR "FILTER_NATIVE_CAPACITY must be RULES,CHANNELS,ORIGINS")
+  if(NOT ncaps EQUAL 5)
+    message(FATAL_ERROR "FILTER_NATIVE_CAPACITY must be RULES,CHANNELS,BUCKET,PAIRS,SPAM")
   endif()
   list(GET caps 0 cap_rules)
   list(GET caps 1 cap_chans)
-  list(GET caps 2 cap_origins)
-  target_compile_definitions(filter_native PRIVATE CONFIG_ZEPHCORE_FILTER_MAX_RULES=${cap_rules}
-    CONFIG_ZEPHCORE_FILTER_MAX_CHANNELS=${cap_chans} CONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE=${cap_origins})
+  list(GET caps 2 cap_bucket)
+  list(GET caps 3 cap_pairs)
+  list(GET caps 4 cap_spam)
+  target_compile_definitions(filter_native PRIVATE CONFIG_ZEPHCORE_PACKET_FILTER=1
+    CONFIG_ZEPHCORE_FILTER_MAX_RULES=${cap_rules} CONFIG_ZEPHCORE_FILTER_MAX_CHANNELS=${cap_chans}
+    CONFIG_ZEPHCORE_FILTER_ADVERT_BUCKET_BYTES=${cap_bucket} CONFIG_ZEPHCORE_FILTER_DEADPAIR_SLOTS=${cap_pairs})
+  if(cap_spam)
+    target_compile_definitions(filter_native PRIVATE CONFIG_ZEPHCORE_FILTER_SPAM=1)
+  endif()
 endif()
 # Plain char is unsigned on every target; the oracle is built the same way.
 target_compile_options(filter_native PRIVATE -funsigned-char -Wall -Wextra)

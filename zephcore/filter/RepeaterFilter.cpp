@@ -8,7 +8,6 @@
 
 #include "RepeaterMesh.h"
 
-#include <string.h>
 #include <zephyr/kernel.h>
 
 #include "FilterCli.h"
@@ -53,8 +52,9 @@ bool RepeaterMesh::packetFilterDrops(const mesh::Packet *packet)
 	       FILTER_ACT_DROP;
 }
 
-/* Once per reception, before the seen table: the packet's RSSI is still the radio's last (received packets are
- * processed at once), a reply revives its pairs, and the content verdict covers one packet. */
+/* Once per reception, before the seen table: the RSSI is the radio's last, which is this packet's unless another
+ * one finished in the short gap since (as with the SNR); a reply revives its pairs, and the content verdict covers
+ * one packet. */
 void RepeaterMesh::packetFilterReceives(const mesh::Packet *packet)
 {
 	_packet_filter.noteRxRssi(packet, _radio->getLastRSSI());
@@ -89,14 +89,11 @@ void RepeaterMesh::onGroupDataRecv(mesh::Packet *packet, uint8_t type, const mes
 
 bool RepeaterMesh::handlePacketFilterCommand(const char *command, char *reply)
 {
-	const size_t word = sizeof(FILTER_CLI_WORD) - 1;
-	if (*command == 'j') command++; /* `jfilter`, the word of 1.19.1-f1, is the same command */
-	if (strncmp(command, FILTER_CLI_WORD, word) != 0 || (command[word] != ' ' && command[word] != 0)) return false;
-	const char *args = command + word;
-	while (*args == ' ') args++;
+	const char *args = filterCliArgs(command);
+	if (args == NULL) return false;
 
 	PacketFilterRegionResolver regions(region_map);
-	filterCli(_packet_filter, regions, args, reply);
+	filterCli(_packet_filter, regions, args, reply, k_uptime_get());
 
 	if (_packet_filter.takeEdited()) _packet_filter_save_at = k_uptime_get() + PACKET_FILTER_SAVE_DELAY_MS;
 	return true;

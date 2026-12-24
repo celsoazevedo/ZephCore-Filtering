@@ -18,8 +18,8 @@ python3 zephcore/filter/tests/run.py run                       # every area
 python3 zephcore/filter/tests/run.py run --area core           # one area (repeatable)
 python3 zephcore/filter/tests/run.py run --case FILT-CORE-001  # one case
 python3 zephcore/filter/tests/run.py run --sanitize            # ASan + UBSan
-python3 zephcore/filter/tests/run.py run --capacity small      # 8 rules, 8 channels, 32 advert origins
-python3 zephcore/filter/tests/run.py run --capacity 8,4,16     # any RULES,CHANNELS,ORIGINS
+python3 zephcore/filter/tests/run.py run --capacity small      # the sizes of a 64 KB board
+python3 zephcore/filter/tests/run.py run --capacity 8,4,16,16,1   # any sizes, see below
 python3 zephcore/filter/tests/run.py run --allow-missing       # a NOT-BUILT area is not a failure
 python3 zephcore/filter/tests/run.py list                      # catalogued cases, no build
 ```
@@ -28,12 +28,11 @@ Builds go to `build-filter-tests/plain/` or `build-filter-tests/asan/` and are r
 runs; a JSON summary of each run is written to `build-filter-tests/results/`. Concurrent runs
 are safe: configure and build hold a lock, and cases run from a copy of the executables.
 
-`--capacity` builds the suite with other filter capacities, as Kconfig sets them
-(`CONFIG_ZEPHCORE_FILTER_MAX_RULES`, `..._MAX_CHANNELS`, `..._ADVERT_CACHE_SIZE`, read by
-`FilterConfig.h`): `default` (32, 32, 512), `small` (8, 8, 32, the firmware default on a SoC with
-64 KB of RAM or less), or `RULES,CHANNELS,ORIGINS` within the Kconfig ranges (2..32, 2..32,
-1..4096; the smallest is `2,2,1`). Each capacity has its own build directory (`plain-8x8x32/`,
-`asan-8x8x32/`, ...) and combines with `--sanitize`. A test must be correct at every capacity: it
+`--capacity` builds the suite with other filter capacities, as Kconfig sets them and `FilterConfig.h`
+reads them: `RULES,CHANNELS,BUCKET,PAIRS,SPAM`, the last one 1 or 0 for a build with or without the spam
+scorer. `default` is 32,32,512,128,1, and `small` is 8,8,64,128,0, the firmware default on a SoC with 64 KB of
+RAM or less. The ranges are those of Kconfig (`capacity.py`); the smallest is 2,2,16,16,0. Each capacity has
+its own build directory and combines with `--sanitize`. A test must be correct at every capacity: it
 derives its sizes from `FILTER_MAX_*`, and a part that needs more rules or channels than the build
 holds checks instead that the next one is refused (`fits()` in `support/capacity_fit.h`) and writes
 a `note:` line on stderr. The runner prints every note under its case's `PASS` line and counts the
@@ -60,7 +59,9 @@ area table at the top of `CMakeLists.txt` names each area's production sources:
 |---|---|
 | `support` | none (tests of the scaffold itself) |
 | `pattern` | `FilterPattern.cpp`, `third_party/tinyregex/TinyRegex.cpp` |
-| `core` | `pattern` + `FilterCodec.cpp`, `AdvertLimiter.cpp`, `PacketFilter.cpp` |
+| `deadpair` | `DeadPairs.cpp`, plus ZephCore's own `helpers/FwdFilter.cpp` to compare it with |
+| `spam` | `SpamScorer.cpp` |
+| `core` | `pattern`, `deadpair`, and `spam` + `FilterCodec.cpp`, `AdvertLimiter.cpp`, `PacketFilter.cpp` |
 | `cli`, `vectors` | `core` + `FilterCli.cpp` |
 | `mesh` | as `cli`, plus ZephCore's mesh core (`Mesh.cpp`, `Dispatcher.cpp`, packet pool, `Identity.cpp`, and monocypher) |
 
@@ -128,12 +129,11 @@ Helpers in `support/`:
     it from the packet;
   - the stock forwarding checks are one boolean, before the region check: `disable_fwd`, the flood
     hop limits, loop detection, and the refusals upstream's repeater adds after the region check
-    (the twin guard, `roleAllowsForward`, and its own dead-pair filter, `FwdFilter::onRequest`). Each only
-    refuses, so their order relative to the region check changes nothing the filter sees; the upstream
-    receive-time hooks (`filterRecvFloodPacket`, twin bookkeeping, and `FwdFilter::noteReply`) are not
-    mirrored;
-  - what `handleCommand` does itself (blank lines, leading spaces, the remote `xx|` header, the
-    routing of `region load`, and passing `filter` on to upstream's `FwdFilter`) is not mirrored;
+    (the twin guard and `roleAllowsForward`). Each only refuses, so their order relative to the region
+    check changes nothing the filter sees; the upstream receive-time hooks (`filterRecvFloodPacket` and
+    twin bookkeeping) are not mirrored;
+  - what `handleCommand` does itself (blank lines, leading spaces, the remote `xx|` header, and the
+    routing of `region load`) is not mirrored;
   - the reply buffer sizes are literals copied from the firmware;
   - that `loop()` and `msUntilNextMaintenance()` call the save hooks is not exercised;
   - the file store is in memory: `jfilter`, `filter_cfg` of 1.18.3-f1 to 1.19.0-f1, and the old `filter` of
