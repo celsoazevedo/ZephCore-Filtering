@@ -29,6 +29,14 @@
 #define FILTER_ADVERT_BUCKETS  8
 #define FILTER_ADVERT_HASHES   8
 
+/* Origins one bucket takes. One smaller than the reference's 512 bytes stops with at most half of its bits set:
+ * further origins are relayed and not remembered, where a fuller bucket would hold back ones never relayed. */
+#if FILTER_ADVERT_BUCKET_BYTES < 512
+	#define FILTER_ADVERT_BUCKET_ORIGINS  (FILTER_ADVERT_BUCKET_BYTES / 2)
+#else
+	#define FILTER_ADVERT_BUCKET_ORIGINS  0xFFFF   /* never reached: every origin sets a bit no other had */
+#endif
+
 #ifdef CONFIG_ZEPHCORE_FILTER_DEADPAIR_SLOTS
 	#define FILTER_DEADPAIR_SLOTS  CONFIG_ZEPHCORE_FILTER_DEADPAIR_SLOTS
 #else

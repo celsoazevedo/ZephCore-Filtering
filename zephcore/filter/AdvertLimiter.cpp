@@ -112,9 +112,10 @@ void AdvertLimiter::recordForward(const mesh::Packet *pkt, uint64_t now_ms)
 {
 	if (_hours == 0) return;
 	advance(now_ms);
+	if (_inserts[_head] == FILTER_ADVERT_BUCKET_ORIGINS) return;
 	uint32_t offsets[FILTER_ADVERT_HASHES];
 	makeOffsets(pkt, offsets);
 	if (present(offsets)) return;
 	for (int i = 0; i < FILTER_ADVERT_HASHES; i++) _bits[_head][offsets[i] / 32] |= 1u << (offsets[i] % 32);
-	if (_inserts[_head] != UINT16_MAX) _inserts[_head]++;
+	_inserts[_head]++;
 }

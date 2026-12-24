@@ -14,9 +14,11 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
 #include <array>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "AdvertLimiter.h"
@@ -705,7 +707,7 @@ TEST(limiterMany, "FILT-CORE-056", "Many origins are held without eviction, and 
 		CHECK(forward(f, a, 2000) == FILTER_ACT_DROP);
 		CHECK(forward(f, b, 2000) == FILTER_ACT_DROP);
 	}
-	/* a bucket far past its load still holds every origin it took: no false negative, whatever the load */
+	/* a bucket offered far more than its load holds every origin it took: no false negative, whatever the load */
 	{
 		AdvertLimiter lim;
 		lim.setHours(48);
@@ -713,7 +715,8 @@ TEST(limiterMany, "FILT-CORE-056", "Many origins are held without eviction, and 
 		std::vector<Key> admitted;
 		for (int i = 0; i < FILTER_ADVERT_BUCKET_BYTES * 8; i++) {
 			const Key k = randomKey(rng);
-			if (relay(lim, advertOf(k), 0)) admitted.push_back(k);
+			const bool room = admitted.size() < FILTER_ADVERT_BUCKET_ORIGINS;
+			if (relay(lim, advertOf(k), 0) && room) admitted.push_back(k);
 			CHECK(lim.cacheCount(0) == (int)admitted.size());
 		}
 		for (const Key &k : admitted) CHECK(held(lim, advertOf(k), 48 * HOUR));
@@ -724,8 +727,8 @@ TEST(limiterFalsePositives, "FILT-CORE-057", "Origins never relayed are refused 
 {
 	uint32_t rng = 0x057;
 	const uint64_t slice = 412 * MIN;
-	/* half the bits of a bucket set, where the rate is 1 in 256 per bucket */
-	const int load = (int)lround(FILTER_ADVERT_BUCKET_BYTES * 8 * log(2.0) / 8.0);
+	/* half the bits of a bucket set, where the rate is 1 in 256 per bucket; or a small bucket full */
+	const int load = std::min((int)lround(FILTER_ADVERT_BUCKET_BYTES * 8 * log(2.0) / 8.0), FILTER_ADVERT_BUCKET_ORIGINS);
 	const int trials = FILTER_ADVERT_BUCKET_BYTES >= 256 ? 10 : 80;
 	const int queries = 160000 / trials;
 	for (uint32_t buckets : { 1u, BUCKETS }) {
@@ -779,7 +782,7 @@ TEST(limiterFalsePositives, "FILT-CORE-057", "Origins never relayed are refused 
 	for (int q = 0; q < 200000; q++) CHECK(!held(lim, advertOf(randomKey(rng)), 7 * slice));
 }
 
-/* A map of origin to the minute it was admitted, against the limiter, over five windows or more of traffic. */
+/* A map of origin to the minute it was recorded, against the limiter, over five windows or more of traffic. */
 static void compareWithMap(const Window &w, uint32_t seed, uint64_t start_ms)
 {
 	uint32_t rng = seed;
@@ -795,7 +798,8 @@ static void compareWithMap(const Window &w, uint32_t seed, uint64_t start_ms)
 	std::vector<Key> regular;
 	for (int i = 0; i < 3 * FILTER_ADVERT_BUCKET_BYTES; i++) regular.push_back(randomKey(rng));
 	const uint64_t mean_ms = w.hours * HOUR / (3 * regular.size());
-	const int events = 20000 + 20 * (int)regular.size();
+	/* a full small bucket holds back few by mistake: more events for as many of them */
+	const int events = (FILTER_ADVERT_BUCKET_BYTES < 512 ? 80000 : 20000) + 20 * (int)regular.size();
 
 	std::map<Key, uint64_t> admitted;     /* origin -> minute */
 	std::map<uint64_t, int> per_slice;    /* slice -> origins admitted in it */
@@ -841,9 +845,11 @@ static void compareWithMap(const Window &w, uint32_t seed, uint64_t start_ms)
 		if (!dropped && below(10) != 0) {   /* one in ten is refused by a later check */
 			lim.recordForward(&p, now);
 			if (below(4) == 0) lim.recordForward(&p, now);
-			admitted[k] = minute;
-			per_slice[slice]++;
-			live++;
+			if (per_slice[slice] < FILTER_ADVERT_BUCKET_ORIGINS) {
+				admitted[k] = minute;
+				per_slice[slice]++;
+				live++;
+			}
 		}
 		if (e % 16 == 0) CHECK(lim.cacheCount(now) == live);
 		CHECK(lim.drops() == drops);
@@ -906,11 +912,12 @@ TEST(limiterLongUptime, "FILT-CORE-059", "The same adverts get the same answers 
 
 TEST(limiterReferenceBits, "FILT-CORE-181", "The origins held by mistake are the very ones the reference's limiter holds")
 {
-	/* from the reference's AdvertRateLimiter, fed as below */
+	/* from the reference's AdvertRateLimiter, fed as below: at 512 bytes with more origins than the buckets can tell
+	 * apart, at 64 with as many as ours records */
 	const struct {
-		int bucket_bytes, count, held;
+		int bucket_bytes, fed, asked, count, held;
 		uint32_t digest;
-	} recorded[] = { { 512, 3133, 1290, 0x9a86aac7 }, { 64, 393, 1415, 0xb4efe9ae } };
+	} recorded[] = { { 512, 4096, 4000, 3133, 1290, 0x9a86aac7 }, { 64, 136, 100000, 136, 131, 0xd0f75a4c } };
 	for (const auto &want : recorded) {
 		if (want.bucket_bytes != FILTER_ADVERT_BUCKET_BYTES) continue;
 		AdvertLimiter lim;
@@ -921,15 +928,13 @@ TEST(limiterReferenceBits, "FILT-CORE-181", "The origins held by mistake are the
 			for (uint8_t &b : k) b = (uint8_t)(nextRandom(rng) >> 16);
 			return advertOf(k);
 		};
-		/* more origins than the buckets can tell apart, over 2000 minutes */
-		const int n = FILTER_ADVERT_BUCKET_BYTES * 8;
-		for (int i = 0; i < n; i++) {
+		for (int i = 0; i < want.fed; i++) {   /* over 2000 minutes */
 			const mesh::Packet p = next();
-			lim.recordForward(&p, (uint64_t)i * MIN * 2000 / n);
+			lim.recordForward(&p, (uint64_t)i * MIN * 2000 / want.fed);
 		}
 		int count = 0;
-		uint32_t digest = 0x811c9dc5;   /* FNV-1a over the answers for 4000 origins never relayed */
-		for (int i = 0; i < 4000; i++) {
+		uint32_t digest = 0x811c9dc5;   /* FNV-1a over the answers for origins never relayed */
+		for (int i = 0; i < want.asked; i++) {
 			const bool d = held(lim, next(), 2000 * MIN);
 			count += d;
 			digest = (digest ^ (uint32_t)d) * 0x01000193;
@@ -939,6 +944,116 @@ TEST(limiterReferenceBits, "FILT-CORE-181", "The origins held by mistake are the
 		return;
 	}
 	fprintf(stderr, "note: nothing recorded for %d bytes a bucket\n", FILTER_ADVERT_BUCKET_BYTES);
+}
+
+TEST(limiterFullBucket, "FILT-CORE-182",
+     "A small bucket that is full relays further origins and forgets none it holds; the next slice takes origins again; 512 bytes has no limit")
+{
+	const uint64_t slice = 412 * MIN;
+	/* six times a small bucket's limit; twice what it would be at 512 bytes */
+	const uint32_t offered = FILTER_ADVERT_BUCKET_BYTES * (FILTER_ADVERT_BUCKET_BYTES < 512 ? 3 : 1);
+	PacketFilter f;
+	fixture(f);
+	f.setAdvertRatelimit(48);
+	std::vector<mesh::Packet> recorded;
+	int over = 0;
+	for (uint32_t i = 0; i < offered; i++) {
+		const mesh::Packet p = origin(i);
+		const int before = f.advertCacheCount(0);
+		const bool relayed = forward(f, p, 0) != FILTER_ACT_DROP;
+		const bool room = FILTER_ADVERT_BUCKET_BYTES >= 512 || before < FILTER_ADVERT_BUCKET_BYTES / 2;
+		CHECK(f.advertCacheCount(0) == before + (relayed && room ? 1 : 0));
+		if (relayed && room) recorded.push_back(p);
+		if (relayed && !room) {   /* and once more: nothing holds it */
+			over++;
+			CHECK(forward(f, p, MIN) == FILTER_ACT_ALLOW);
+		}
+	}
+	if (FILTER_ADVERT_BUCKET_BYTES < 512) {
+		CHECK(f.advertCacheCount(0) == FILTER_ADVERT_BUCKET_BYTES / 2 && over > (int)offered / 2);
+	} else {
+		CHECK(f.advertCacheCount(0) > (int)offered * 9 / 10 && over == 0);
+	}
+	const int full = f.advertCacheCount(0);
+
+	/* the next slice has room, for an origin that does not look like a held one */
+	mesh::Packet late = origin(0x123456);
+	for (uint32_t i = 0x123457; f.checkPacket(&late, slice, NULL, 0) == FILTER_ACT_DROP; i++) late = origin(i);
+	CHECK(forward(f, late, slice) == FILTER_ACT_ALLOW && f.advertCacheCount(slice) == full + 1);
+	CHECK(forward(f, late, slice + MIN) == FILTER_ACT_DROP);
+	for (const mesh::Packet &p : recorded) CHECK(forward(f, p, 48 * HOUR) == FILTER_ACT_DROP);
+	CHECK(f.advertCacheCount(8 * slice) == 1);
+	CHECK(forward(f, recorded[0], 8 * slice) == FILTER_ACT_ALLOW && f.advertCacheCount(8 * slice) == 2);
+}
+
+/* 28 days of adverts, each of `nodes` nodes every period_h hours from a random minute, window 48 h. */
+struct Month {
+	int adverts;   /* heard */
+	int wrong;     /* held back although nothing was recorded for their origin */
+	int silent;    /* nodes with more than 7 days between two relayed adverts */
+};
+static Month month(int nodes, uint32_t period_h, uint32_t &rng)
+{
+	const uint32_t end = 28 * 24 * 60, week = 7 * 24 * 60, slice = 412;
+	struct Node {
+		Key key;
+		uint32_t relayed = 0;
+		uint32_t slice = 0;      /* recorded in; valid when recorded */
+		bool recorded = false, silent = false;
+	};
+	std::vector<Node> node(nodes);
+	std::vector<std::pair<uint32_t, int>> heard;   /* minute, node */
+	for (int i = 0; i < nodes; i++) {
+		node[i].key = randomKey(rng);
+		for (uint32_t t = (nextRandom(rng) >> 8) % (period_h * 60); t < end; t += period_h * 60) heard.push_back({ t, i });
+	}
+	std::sort(heard.begin(), heard.end());
+
+	AdvertLimiter lim;
+	lim.setHours(48);
+	Month m = { (int)heard.size(), 0, 0 };
+	for (const auto &h : heard) {
+		Node &n = node[h.second];
+		const mesh::Packet p = advertOf(n.key);
+		const uint64_t now = h.first * MIN;
+		const bool must_hold = n.recorded && h.first / slice - n.slice < BUCKETS;
+		if (lim.wouldDrop(&p, now)) {
+			if (!must_hold) m.wrong++;
+			continue;
+		}
+		CHECK(!must_hold);   /* a recorded origin is held for its window */
+		const int before = lim.cacheCount(now);
+		lim.recordForward(&p, now);
+		n.recorded = lim.cacheCount(now) > before;
+		n.slice = h.first / slice;
+		if (h.first - n.relayed > week) n.silent = true;
+		n.relayed = h.first;
+	}
+	for (const Node &n : node) m.silent += n.silent || end - n.relayed > week;
+	return m;
+}
+
+TEST(limiterMonth, "FILT-CORE-183",
+     "28 days of 200 to 2000 nodes: a small history holds back few adverts by mistake and silences no more nodes than 512 bytes")
+{
+	uint32_t rng = 0x183;
+	Month all = { 0, 0, 0 };
+	for (uint32_t period_h : { 47u, 12u }) {
+		for (int nodes : { 200, 400, 700, 1000, 2000 }) {
+			const Month m = month(nodes, period_h, rng);
+			fprintf(stderr, "every %u h, %d nodes: %d of %d adverts held by mistake, %d nodes silent over 7 days\n",
+				(unsigned)period_h, nodes, m.wrong, m.adverts, m.silent);
+			if (FILTER_ADVERT_BUCKET_BYTES < 512) CHECK(m.wrong * 1000.0 <= 6.0 * m.adverts);
+			all.adverts += m.adverts;
+			all.wrong += m.wrong;
+			all.silent += m.silent;
+		}
+	}
+	/* 512 bytes, with no limit, on the same traffic: the reference's history */
+	const Month at_512 = { 302298, 8901, 110 };
+	CHECK(all.adverts == at_512.adverts);
+	if (FILTER_ADVERT_BUCKET_BYTES == 512) CHECK(all.wrong == at_512.wrong && all.silent == at_512.silent);
+	if (FILTER_ADVERT_BUCKET_BYTES < 512) CHECK(all.wrong <= at_512.wrong && all.silent <= at_512.silent);
 }
 
 /* ---------------------------------------------------------------- dead pairs through PacketFilter */

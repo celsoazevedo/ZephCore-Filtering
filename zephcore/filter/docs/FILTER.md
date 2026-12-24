@@ -65,7 +65,7 @@ rules and only `Public` stored. One whose filter file cannot be read also starts
 - **Rules, channels, and settings** changed while off are saved, but do nothing until `filter on`.
 - **Dead pairs and the spam scorer have their own switches**, off by default. They need `filter on` as well.
 - **`filter on` is saved** and survives reboots. `filter off` keeps the rules; `erase` returns the filter to off.
-- **On with no rules**, everything is relayed.
+- **On with no rules**, and with the advert limit, dead pairs, and the scorer off, everything is relayed.
 
 The safe order: counting rules (`action=forward`), `filter on`, watch the counters, then drop rules. The
 [Quick start](#quick-start) does this.
@@ -301,10 +301,10 @@ forgets the history (`OK - advert cache cleared`); the third shows the window an
   after 48 h 4 min at the earliest and 54 h 56 min at the latest. MeshCore repeaters send a flood advert every 47
   hours by default: a window of 40 hours or less relays them all, and 48 relays every second one.
 - **It can hold back a node it has never relayed.** The repeater keeps a compact record instead of a list of nodes,
-  and now and then two nodes look the same in it. The chance grows with the number of nodes heard in a window: about 1
-  in 1,000 with 1,400 nodes, 1 in 500 with 1,600, and 1 in 11 with 3,100, and higher when many new nodes appear at
-  once. The node gets through once the record it was mistaken for expires, at most one window later. Small-RAM boards
-  keep a smaller record: <CHECK: size and odds on 64 KB boards>.
+  and now and then two nodes look the same in it. This is rare: in a simulation, at most 1 advert in 1,000 with up to
+  2,000 nodes.
+- **Boards with 64 KB of RAM or less** have a smaller record. They limit only about 220 nodes per window; the adverts of
+  any others are relayed as if there were no limit.
 - The window counts adverts this repeater actually **relayed**, not every advert it heard. An advert refused
   after the filter (by `set repeat off`, a hop limit, a region rule, or loop detection) does not use up the
   node's window; one queued for sending that never makes it onto the air does.
@@ -397,7 +397,8 @@ the threshold. It is off by default and needs `filter on` as well.
    `flagged` is what `drop` would have discarded, plus flagged messages from the bots you exempted. It does not say
    which messages they were. If you saw no spam in that time, they were genuine.
 5. **Decide.** If you can live with that number, send `filter spam drop`. If people then miss messages, go back with
-   `filter spam shadow`.
+   `filter spam shadow`. Expect a few more losses after a reboot before a quiet time, such as the night: see
+   [warm-up](#how-it-works).
 
 ### What `drop` gets wrong
 
@@ -434,9 +435,12 @@ counts as repeated, so the scorer does not catch repeated spam in it either.
 
 ### How it works
 
-- **Warm-up.** After a reboot the scorer knows nobody, so every name looks new. It drops nothing for the first 6 hours,
-  or until it has learned 128 names, and then shows `warmed up`. Switching it from `off` to `shadow` or `drop` starts
-  the same warm-up; going from `shadow` to `drop` does not. Messages can be flagged during the warm-up.
+- **Warm-up.** The scorer starts out knowing nobody, so every name looks new: after a reboot, when you switch the
+  filter on, and when you switch the scorer from `off` to `shadow` or `drop`. It drops nothing for the first 6 hours, or
+  until it has learned 128 names, and then shows `warmed up`. Going from `shadow` to `drop` starts no new warm-up.
+  Messages can be flagged during the warm-up.
+- **The 6 hours count even if hardly anybody was heard**, overnight for example. Regulars still look new then: when six
+  people behind the same first repeater write within 10 minutes, the sixth can lose a message.
 - **What it sees.** Group text on channels the repeater can decrypt: `Public` and any other channel in the store, a
   private one included if you added its key. Direct messages and channels without a key are never scored.
 - **Rules win.** When a rule decides a message, `drop` or `forward`, the scorer does not. The message is still scored
@@ -444,11 +448,11 @@ counts as repeated, so the scorer does not catch repeated spam in it either.
 - **Threshold.** `filter spam threshold <1-100>`, 80 by default. A higher one rarely saves the messages above: most of
   them score 100. The exact limits are in jhuebert's
   [SPAM.md](https://github.com/jhuebert/MeshCore/blob/06cfe8023bbf0e47cd45ae70303ea342d15d43ca/SPAM.md).
-- **What is kept.** The mode and the threshold are saved. What the scorer has learned is in RAM only, and `off` forgets
-  it. `filter spam reset` zeroes the three counts and keeps what was learned (`OK - spam counters reset`). Dropped
-  messages count in the airtime saved by `filter stats`.
-- **Not in small builds.** Boards with 64 KB of RAM or less do not have it: `filter spam` answers
-  `Err - no spam scorer in this build`.
+- **What is kept.** The mode and the threshold are saved. What the scorer has learned is in RAM only: `filter spam off`
+  forgets it, and so does switching the whole filter off and on. `filter spam reset` zeroes the three counts and keeps
+  what was learned (`OK - spam counters reset`). Dropped messages count in the airtime saved by `filter stats`.
+- **Not in every build.** Boards with 64 KB of RAM or less do not have it, nor do builds with ZephCore's MQTT uplink,
+  which we do not publish. There `filter spam` answers `Err - no spam scorer in this build`.
 
 ## Command reference
 
@@ -460,8 +464,8 @@ All commands begin with `filter` (or `jfilter`), are case-sensitive, and work th
 | `filter` | Status line: `on; rules 1/32; chans 2/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0`: on or off (`off` until you type `filter on`), rules and channels used out of the capacity, advert window, adverts remembered, advert-limit drops, pattern aborts |
 | `filter on` / `filter off` | Switch the whole filter; rules are kept. Saved like any other change; a new install starts off. `OK - filter on` / `OK - filter off` |
 | `filter add <cond>=<val> ...` | Add a rule at the end of the list (see [What you can match on](#what-you-can-match-on)). `OK - rule 0 added` |
-| `filter insert <idx> <cond>=<val> ...` | Add a rule **at** index `<idx>`, from 0 to the number of rules; the rules from there on shift up one index and keep their counters. `OK - rule 0 inserted` |
-| `filter replace <idx> <cond>=<val> ...` | Put a new rule in place of rule `<idx>`: the old conditions are gone, and the new rule is enabled, with its counters at zero. `OK - rule 0 replaced` |
+| `filter insert <idx> <cond>=<val> ...` | Add a rule **at** index `<idx>`, from 0 to the number of rules; the rules from there on shift up one index and keep their counters. **Without conditions it matches everything**: `filter insert 0 action=drop` drops all the repeater would relay. `OK - rule 0 inserted` |
+| `filter replace <idx> <cond>=<val> ...` | Put a new rule in place of rule `<idx>`, enabled, with its counters at zero. **Repeat every condition you want to keep**: `filter replace 0 action=drop` drops everything the repeater would relay. `OK - rule 0 replaced` |
 | `filter list [<start-idx>]` | One line per rule, e.g. `0: drop type=advert`, or `no rules` (see below) |
 | `filter get <idx>` | One rule plus its counters: `drop chan=#test sender=^Bob throttle=60 hits=5 pass=12 air=2s` |
 | `filter enable <idx>` / `filter disable <idx>` | Switch one rule. `OK - rule 2 enabled` / `OK - rule 2 disabled` |
@@ -483,7 +487,7 @@ All commands begin with `filter` (or `jfilter`), are case-sensitive, and work th
 | `filter spam off` / `filter spam shadow` / `filter spam drop` | Set the scorer's mode. Saved; off by default. `OK - spam shadow` |
 | `filter spam threshold <1-100>` | Set the score that flags a message. Saved; 80 by default. `OK - spam threshold 80` |
 | `filter spam reset` | Zero the three counts; what was learned is kept. `OK - spam counters reset` |
-| anything else | <CHECK: the new usage line, `Err - usage: on\|off\|add\|insert\|replace\|list\|...\|stats\|deadpair\|spam`> |
+| anything else | `Err - usage: on\|off\|add\|insert\|replace\|list\|get\|enable\|disable\|move\|del\|clear\|chan\|ratelimit\|stats\|deadpair\|spam` |
 
 Notes:
 
@@ -511,8 +515,9 @@ Notes:
   past the end answers `Err - no such rule`. Deleting a rule shifts the later ones down, and inserting one shifts them
   up. Adding the same rule twice gives you two rules.
 - **To change a rule**, write the whole new version with `filter replace <idx> ...`: conditions you leave out are gone.
-  A refused `add`, `insert`, or `replace` changes nothing. With the list full, `insert` is refused and `replace` still
-  works.
+  To make `0: forward chan=#memes sender=^Bob` drop, send `filter replace 0 chan=#memes sender=^Bob`, not `filter
+  replace 0 action=drop`, which has no condition left and drops everything. A refused `add`, `insert`, or `replace`
+  changes nothing. With the list full, `insert` is refused and `replace` still works.
 - Counters and throttle state are RAM only and start from zero after a reboot, so each
   [`throttle=`](#throttle) rule lets its first match through. The rules themselves are kept.
 
@@ -864,6 +869,8 @@ a mute.
 - **One budget per rule**, shared by everything the rule matches: scope the rule to scope the budget.
   **Careful:** `chan=#test throttle=60` without `sender=` allows the whole *channel* one message per minute, and
   one busy sender can starve everyone else.
+- A pass is spent even if the packet is then refused for another reason, such as a hop limit, a region rule, or the spam
+  scorer.
 - Excess packets **do not extend** the window: a stream gets exactly one pass per N seconds however hard it is
   pushed, the next one exactly N seconds after the last pass.
 - The state is RAM only: the first match after a reboot passes. `filter stats reset` does not reset it. With
@@ -950,9 +957,9 @@ gets one login attempt per hour through that repeater.
 |---|---|
 | Rules | 32 (8 on boards with 64 KB of RAM or less); `CONFIG_ZEPHCORE_FILTER_MAX_RULES`, 2 to 32 |
 | Channels in the store | 32 (8 on boards with 64 KB of RAM or less); `CONFIG_ZEPHCORE_FILTER_MAX_CHANNELS`, 2 to 32 |
-| Advert limit | Any number of nodes, with a [small chance of a mix-up](#cutting-advert-noise-rate-limiter); 4 KB of memory (<CHECK: size on boards with 64 KB of RAM or less>); <CHECK: Kconfig symbol and range> |
-| Dead pairs | 128 (<CHECK: on boards with 64 KB of RAM or less>); <CHECK: Kconfig symbol and range> |
-| Spam scorer | Not on boards with 64 KB of RAM or less; `CONFIG_ZEPHCORE_FILTER_SPAM` |
+| Advert limit | Any number of nodes, with a [small chance of a mix-up](#cutting-advert-noise-rate-limiter); 4 KB of memory (512 bytes, about 220 nodes per window, on boards with 64 KB of RAM or less), in 8 parts of `CONFIG_ZEPHCORE_FILTER_ADVERT_BUCKET_BYTES`, a power of two from 16 to 4096 |
+| Dead pairs | 128 on every board; `CONFIG_ZEPHCORE_FILTER_DEADPAIR_SLOTS`, 16 to 1024 |
+| Spam scorer | Not on boards with 64 KB of RAM or less, nor in builds with the MQTT uplink; `CONFIG_ZEPHCORE_FILTER_SPAM` |
 | Channel name | 15 characters (bytes) |
 | Sender / text pattern | 31 / 63 characters |
 | One alternative of a pattern | 29 symbols (see [Pattern limits](#pattern-limits)) |
@@ -971,9 +978,9 @@ gets one login attempt per hour through that repeater.
 off; rules 0/8; chans 1/8; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 ```
 
-Boards with 64 KB of RAM or less are detected from the devicetree when the firmware is built. To change a
-capacity, set it when building, for example `-DCONFIG_ZEPHCORE_FILTER_MAX_RULES=16`. Each rule costs about
-<CHECK: 220, or more now> bytes of RAM, each channel 50, and each dead pair 14.
+Boards with 64 KB of RAM or less are detected from the devicetree when the firmware is built. To change a capacity, set
+it when building, for example `-DCONFIG_ZEPHCORE_FILTER_MAX_RULES=16`. Each rule costs 240 bytes of RAM, each channel
+50, and each dead pair 14.
 
 Flashing a smaller build over a larger configuration loads the rules and channels that fit. The rest is lost at
 the next save, and a rule left with none of its channels matches nothing.
@@ -1002,13 +1009,14 @@ are not saved.
 - **Failed saves** (full or failing flash) are neither retried nor reported. The change stays in RAM until the next
   reboot. To retry without changing anything, set the advert window to its current value
   (`filter ratelimit advert <hours>`).
-- **Damaged file.** A bad header or unknown version gives an empty filter: off, no rules, no channels, window 0.
-  A damaged rule record keeps the rules before it, drops it and those after, and keeps the channels. A file cut
-  short keeps the whole rules before the cut, and no channels if the cut is among the rules. A file that loads
-  keeps its on/off state. When only the part for the newer settings is damaged, rules with `src=` or `rssi=` come back
-  switched off, without that condition, and dead pairs and the scorer are off. The file stays as it is until your next
-  change (an upgrade writes what loaded to `jfilter`); add the missing rules again. There is no backup copy. Damage to
-  the advert window or a channel can go unnoticed, so check `filter` and `filter chan list` as well.
+- **Damaged file.** A bad header or unknown version gives an empty filter: off, no rules, no channels, window 0. A
+  damaged rule record keeps the rules before it, drops it and those after, and keeps the channels. A file cut short
+  keeps the whole rules before the cut, and no channels if the cut is among the rules. A file that loads keeps its
+  on/off state. When only the part for the newer settings is damaged, rules with `src=` or `rssi=` come back switched
+  off, without that condition, and dead pairs and the scorer are off. A `forward` rule that comes back switched off no
+  longer protects its packets from a broader drop rule below it. The file stays as it is until your next change (an
+  upgrade writes what loaded to `jfilter`); add the missing rules again. There is no backup copy. Damage to the advert
+  window or a channel can go unnoticed, so check `filter` and `filter chan list` as well.
 - **Factory reset.** `erase` (USB only) wipes the file system and reboots. The repeater starts fresh: off, no
   rules, `Public` stored.
 
@@ -1017,23 +1025,31 @@ The format is in [DESIGN.md](../DESIGN.md) and `FilterCodec.h`.
 ## Upgrading and going back
 
 **Upgrading keeps everything**, from every earlier release: rules and their order, which ones are switched off, channels
-and keys, the advert window, and the on/off switch. There is nothing to do. <CHECK: confirmed by the upgrade runs from
+and keys, the advert window, and the on/off switch. There is nothing to do. <CHECK: the final upgrade runs from
 1.18.2-f1, 1.18.2-f2, 1.18.3-f1, 1.19.0-f1, and 1.19.1-f1, power cuts included.> If the flash fails while the settings
-are being moved, nothing is deleted, and the next boot tries again. <CHECK: also for 1.18.2-f1 and 1.18.2-f2, whose file
-ZephCore used to overwrite; then the "update to 1.19.0-f1 first" advice of 1.19.1-f1 is gone.>
+are being moved, nothing is deleted, and the next boot tries again.
 
-**Coming from ZephCore 1.19.1 or `1.19.1-zephcore-f1`**, note that the protection against unanswered requests, which
-ZephCore's own filter gave by default, now has to be switched on: `filter on`, then `filter deadpair on`.
+**Coming from ZephCore 1.19.1 or `1.19.1-zephcore-f1`**, two things change:
+
+- **`filter on`, `filter off`, and `filter clear` used to act on ZephCore's filter and now act on this one.** The
+  replies to `on` and `off` are the same as before, so check your scripts and notes: `filter on` switches your stored
+  rules on, and `filter clear` deletes them.
+- **The protection against unanswered requests**, which ZephCore's filter gave by default, now has to be switched on:
+  `filter on`, then `filter deadpair on`.
 
 **Going back** works like this:
 
 | To | What you find there |
 |---|---|
-| `1.19.1-zephcore-f1` | Your rules, channels, and settings. Rules with `src=` or `rssi=` are switched off and have lost that condition: **do not switch them on there**, or they match far more than you meant. The dead-pair and scorer settings are not used. The command there is `jfilter`; `filter` is ZephCore's own filter, as you left it |
-| `1.19.0-zephcore-f1` or `1.18.3-zephcore-f1` | A fresh filter: off, no rules, only `Public` |
-| `1.18.2-zephcore-f2` | <CHECK: your settings as they were when you left 1.18.2, if the node has not run ZephCore's own filter since (ZephCore 1.18.3 or later, or `1.19.1-zephcore-f1`); otherwise an empty filter, off> |
-| `1.18.2-zephcore-f1` | <CHECK: the same, but when empty, it is on> |
+| `1.19.1-zephcore-f1` | Your rules, channels, and settings. Rules with `src=` or `rssi=` are switched off and have lost that condition: **do not switch them on there**, or they match far more than you meant. A `forward` rule among them no longer protects its packets from a broader drop rule below it. The dead-pair and scorer settings are not used. The command there is `jfilter`; `filter` is ZephCore's own filter, as you left it |
+| `1.19.0-zephcore-f1` or `1.18.3-zephcore-f1` | A fresh filter: off, no rules, only `Public`. **Or old settings**, see below |
+| `1.18.2-zephcore-f2` | An empty filter: off, no rules, no channels. **Or old settings**, see below |
+| `1.18.2-zephcore-f1` | An empty filter that is **on**. **Or old settings**, see below |
 | ZephCore | No filter from this fork. ZephCore's own works as before, with the settings it had |
+
+**Old settings can come back** on a node that once ran a 1.18.2 release of this fork, and has run neither ZephCore
+1.19.1 nor `1.19.1-zephcore-f1`, which replaced the old file. They are the rules, channels, and on/off switch as they
+were when it left 1.18.2, so the filter may be on. Send `filter` and `filter list` after going back.
 
 Coming back to this release finds the settings as you left them; changes made on another release are lost.
 `1.19.1-zephcore-f1` is the exception, as it uses the same file: changes made there are kept, but the first one
@@ -1042,8 +1058,9 @@ settings. Those rules stay switched off: put the condition back with `filter rep
 
 ## What the filter costs
 
-- **Memory.** <CHECK: about N KB of RAM and N KB of flash in a default build, on or off; about N KB of RAM on small-RAM
-  boards.> About 4 KB of the RAM is the spam scorer's, used even while it is off.
+- **Memory.** Compared with ZephCore's repeater, on or off: about <CHECK: 17> KB of RAM and <CHECK: 24> KB of flash on
+  an nRF52, and <CHECK: 3> KB and <CHECK: 19> KB on a board with 64 KB of RAM. About 4 KB of the RAM is the spam
+  scorer's, used even while it is off.
 - **Decryption.** Group messages are decrypted only while the spam scorer is on, or an enabled rule can match them. A
   rule without `type=` can, so add one where it fits: `type=advert hops=[3,*]` needs no decryption, `hops=[3,*]` does.
   Every stored channel is then decrypted, `Public` included. Channels stay stored after their rules are deleted: delete
@@ -1252,15 +1269,15 @@ filter is ported, up to his `v1.19.0-dev.6`. Differences you could notice:
 
 - **The filter starts off**, where his starts on. A saved configuration keeps its state.
 - **Errors say what is wrong**, where his now answer `Err - value`, `Err - usage`, and the like.
-- **Inverted ranges are safe.** <CHECK: on his firmware, a rule with a range such as `hops=(3,2)`, and every rule after
-  it, is gone after a reboot. Here it is kept, and never matches.>
+- **Inverted ranges are safe.** On his firmware, a rule with a range such as `hops=(3,2)`, and every rule after it, is
+  gone after a reboot. Here it is kept, and never matches.
 - **Storage:** one file, `/lfs/repeater/jfilter`, replaced atomically, instead of his `/fork_cfg`. Failed saves are not
   retried, and there is no backup copy. His files are not read: add the rules again.
 - **Saving** counts 3 seconds from the latest change, where his counts from the first one.
 - **`rssi=` can act 1 dB apart:** a reading of -100.5 dBm counts as -100 here, and as -101 there.
 - **Airtime figures** (`air`) are lower for short packets on boards with an LR1110 or LR1121 radio, where his counts at
   least 200 ms per packet.
-- **Capacity depends on the build**, and boards with 64 KB of RAM or less have no spam scorer.
+- **Capacity depends on the build**, and [not every build](#how-it-works) has the spam scorer.
 - **The scorer's memory is always reserved**, where his is taken when it is switched on.
 
 The full list is in [PARITY.md](../PARITY.md).
