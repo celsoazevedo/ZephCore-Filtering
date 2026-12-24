@@ -50,7 +50,7 @@ inline void checkFullConsoleRefuses()
 	auto cli = [&](const std::string &cmd) {
 		char buf[FILTER_CLI_REPLY_MAX + 1];
 		memset(buf, 0xA5, sizeof(buf));
-		filterCli(f, regions, cmd.c_str(), buf);
+		filterCli(f, regions, cmd.c_str(), buf, 0);
 		CHECK((uint8_t)buf[FILTER_CLI_REPLY_MAX] == 0xA5);
 		CHECK(memchr(buf, 0, FILTER_CLI_REPLY_MAX) != NULL);
 		return std::string(buf);

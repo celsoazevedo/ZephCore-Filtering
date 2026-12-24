@@ -7,12 +7,11 @@
 Prints the path of the filter_oracle executable. The default build directory
 is build-filter-tests/oracle/ at the repository root (oracle-san/ with
 --sanitize, which adds AddressSanitizer and UndefinedBehaviorSanitizer).
---capacity builds the reference with other capacities (its PacketFilterConfig.h
-flags FILTER_MAX_RULES, FILTER_MAX_CHANNELS, FILTER_ADVERT_CACHE_SIZE): default
-(32,32,512), small (8,8,32) or RULES,CHANNELS,ORIGINS within the ranges of
-zephcore/filter/Kconfig (2..32, 2..32, 1..4096); a non-default build goes to a
-directory named with it (oracle-8x8x32/). --dest and --url are passed to
-fetch.py; FILTER_ORACLE_SRC is honoured the same way.
+--capacity (../capacity.py) builds the reference with other capacities: default,
+small or RULES,CHANNELS,BUCKET,PAIRS,SPAM. It always has its spam scorer, so SPAM
+changes nothing here. A non-default build goes to a directory named with the other
+four (oracle-8x8x64x128/). --dest and --url are passed to fetch.py;
+FILTER_ORACLE_SRC is honoured the same way.
 """
 
 import argparse
@@ -40,11 +39,11 @@ def parse_capacity(text):
 
 def build(build_dir=None, sanitize=False, dest=None, url=fetch.DEFAULT_URL, quiet=False, capacity="default"):
     """Build the oracle; returns the executable's path. quiet: the build's output is shown only if it fails."""
-    caps = parse_capacity(capacity)
+    caps = parse_capacity(capacity)[:4]
     src = fetch.ensure_checkout(dest, url)
     if build_dir is None:
         name = "oracle-san" if sanitize else "oracle"
-        if caps != DEFAULT_CAPACITY:
+        if caps != DEFAULT_CAPACITY[:4]:
             name += "-" + "x".join(map(str, caps))
         build_dir = fetch.REPO_ROOT / "build-filter-tests" / name
     build_dir = pathlib.Path(build_dir).resolve()
@@ -54,7 +53,7 @@ def build(build_dir=None, sanitize=False, dest=None, url=fetch.DEFAULT_URL, quie
     cfg = [cmake, "-S", str(HERE), "-B", str(build_dir),
            "-DFILTER_ORACLE_SRC=%s" % src,
            "-DFILTER_ORACLE_SANITIZE=%s" % ("ON" if sanitize else "OFF"),
-           "-DFILTER_ORACLE_CAPACITY=%s" % ("" if caps == DEFAULT_CAPACITY else ",".join(map(str, caps)))]
+           "-DFILTER_ORACLE_CAPACITY=%s" % ("" if caps == DEFAULT_CAPACITY[:4] else ",".join(map(str, caps)))]
     if not (build_dir / "CMakeCache.txt").exists() and shutil.which("ninja"):
         cfg += ["-G", "Ninja"]
     for cmd in (cfg, [cmake, "--build", str(build_dir)]):

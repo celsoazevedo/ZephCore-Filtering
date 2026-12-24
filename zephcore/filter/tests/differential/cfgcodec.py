@@ -4,6 +4,8 @@
 Layout as zephcore/filter/FilterCodec.cpp and the reference's PacketFilter.cpp write it: a 7-byte
 header (version, enabled, rule count, channel count, spare, advert window u16), 190-byte rule
 records (188 payload bytes closed by a CRC-16/CCITT-FALSE, little-endian), 50-byte channel records.
+Ours may be followed by the extension block of FilterCodec.h (PARITY #16), read and written below from
+that description alone.
 """
 
 import struct
@@ -114,3 +116,132 @@ def zero_padding(data):
             out[off + p] = 0
         struct.pack_into("<H", out, off + R_CRC, crc16(out[off:off + RULE_PAYLOAD]))
     return bytes(out)
+
+
+# ---------------------------------------------------------------- the extension block (PARITY #16)
+
+EXT_MAGIC, EXT_VERSION = b"JFX\x1a", 1
+EXT_DEADPAIR, EXT_SPAM, EXT_RULE = 1, 2, 3
+COND_SRC, COND_RSSI = 1, 2
+SPAM_DEFAULT = (0, 80)
+INTERVAL_FLAGS = 0x1F
+
+
+def ext_rule_field(idx, enabled, src=b"", rssi=None, extra=b""):
+    """The value of a rule's field. rssi: (lo, hi, flags), endpoints signed. extra: raw conditions."""
+    v = bytes([idx, enabled])
+    if src:
+        v += bytes([COND_SRC, len(src)]) + bytes(src)
+    if rssi:
+        v += bytes([COND_RSSI, 5]) + struct.pack("<HHB", rssi[0] & 0xFFFF, rssi[1] & 0xFFFF, rssi[2])
+    return v + extra
+
+
+def ext_block(fields, magic=EXT_MAGIC, version=EXT_VERSION):
+    """A whole block from (id, value) pairs."""
+    body = b"".join(bytes([i, len(v)]) + v for i, v in fields)
+    out = magic + bytes([version]) + struct.pack("<H", len(body)) + body
+    return out + struct.pack("<H", crc16(out))
+
+
+def ext_fields(block):
+    """The (id, value) pairs of a sound block, or None: magic, version, length, CRC and field bounds."""
+    if len(block) < 9 or block[:4] != EXT_MAGIC or block[4] != EXT_VERSION:
+        return None
+    if struct.unpack_from("<H", block, 5)[0] != len(block) - 9 or crc16(block[:-2]) != struct.unpack(
+            "<H", block[-2:])[0]:
+        return None
+    out, body = [], block[7:-2]
+    while body:
+        if len(body) < 2 or body[1] > len(body) - 2:
+            return None
+        out.append((body[0], body[2:2 + body[1]]))
+        body = body[2 + body[1]:]
+    return out
+
+
+def ext_rule(value):
+    """(enabled, src bytes, rssi or None) from a rule field's value after its index, or None when it has no
+    condition or one that is unknown or malformed."""
+    if not value or value[0] > 1:
+        return None
+    src, rssi, rest = b"", None, value[1:]
+    while rest:
+        if len(rest) < 2 or rest[1] > len(rest) - 2:
+            return None
+        cond, v = rest[0], rest[2:2 + rest[1]]
+        if cond == COND_SRC and 1 <= len(v) <= 4:
+            src = v
+        elif cond == COND_RSSI and len(v) == 5 and v[4] and not v[4] & ~INTERVAL_FLAGS:
+            rssi = struct.unpack("<hhB", v)
+        else:
+            return None
+        rest = rest[2 + rest[1]:]
+    return (value[0], src, rssi) if src or rssi else None
+
+
+def split(data):
+    """(the version 7 part, what follows it) of a whole file."""
+    end = HEADER_BYTES + data[2] * RULE_RECORD + data[3] * CHAN_RECORD
+    return data[:end], data[end:]
+
+
+def conditions_text(src, rssi):
+    """src= and rssi= of one rule as the drivers print them."""
+    return " src=%s rssi=%d:%d:%02x" % ((src.hex(),) + (rssi or (0, 0, 0)))
+
+
+def as_reference(data):
+    """The reference's `cfg get` answer, after its "ok hex=", for a file of ours; ValueError if the block is not
+    exactly what ours should have written: sound, without a default, in list order, each of its rules disabled in
+    its version 7 record."""
+    v7, block = split(data)
+    if not block:
+        return v7.hex()
+    fields = ext_fields(block)
+    if not fields:
+        raise ValueError("the extension block is empty or not sound")
+    out, more = bytearray(v7), ""
+    dp, spam, last = 0, SPAM_DEFAULT, (0, -1)
+    for fid, v in fields:
+        if (fid, v[0] if fid == EXT_RULE else -1) <= last:
+            raise ValueError("extension fields out of order")
+        last = (fid, v[0] if fid == EXT_RULE else -1)
+        if fid == EXT_DEADPAIR and v == b"\x01":
+            dp = 1
+        elif fid == EXT_SPAM and len(v) == 2 and v[0] <= 2 and 1 <= v[1] <= 100 and tuple(v) != SPAM_DEFAULT:
+            spam = tuple(v)
+        elif fid == EXT_RULE and v[0] < data[2]:
+            rule = ext_rule(v[1:])
+            if rule is None:
+                raise ValueError("rule field %s" % v.hex())
+            off = HEADER_BYTES + v[0] * RULE_RECORD
+            if out[off + R_ENABLED] != 0:
+                raise ValueError("rule %d is enabled in its version 7 record, without its conditions" % v[0])
+            out[off + R_ENABLED] = rule[0]
+            struct.pack_into("<H", out, off + R_CRC, crc16(out[off:off + RULE_PAYLOAD]))
+            more += " more=%d%s" % (v[0], conditions_text(*rule[1:]))
+        else:
+            raise ValueError("extension field %d value %s" % (fid, v.hex()))
+    head = " dp=%d spam=%d:%d" % ((dp,) + spam) if dp or spam != SPAM_DEFAULT else ""
+    return bytes(out).hex() + head + more
+
+
+def ext_loaded(block, nrules):
+    """What loading a file with this block must do beyond the version 7 part, when nrules rules load:
+    (dead pairs on, spam mode, threshold, {rule: (enabled, src, rssi)}). A block that is not sound changes
+    nothing. A rule is None, and must be disabled, when its field is not understood, holds no condition, or is
+    not the only one that names it."""
+    dp, spam, rules = 0, list(SPAM_DEFAULT), {}
+    for fid, v in ext_fields(block) or ():
+        if fid == EXT_DEADPAIR and len(v) == 1:
+            dp = int(v[0] == 1)
+        elif fid == EXT_SPAM and len(v) == 2:
+            if v[0] <= 2:
+                spam[0] = v[0]
+            if 1 <= v[1] <= 100:
+                spam[1] = v[1]
+        elif fid == EXT_RULE and v and v[0] < nrules:
+            rule = ext_rule(v[1:])
+            rules[v[0]] = rule if v[0] not in rules and rule and (rule[1] or rule[2]) else None
+    return dp, spam[0], spam[1], rules

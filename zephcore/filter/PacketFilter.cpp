@@ -7,6 +7,7 @@
 
 #include "PacketFilter.h"
 
+#include <math.h>
 #include <string.h>
 #include <mesh/Utils.h>
 
@@ -231,8 +232,10 @@ static bool regionListContains(const char *list, const char *name)
 	return false;
 }
 
-/* The packet-level predicates of one rule; `type` is the payload type to judge. */
-static bool ruleMatchesPacket(const FilterRule &r, const mesh::Packet *pkt, uint8_t type, const char *region)
+/* The packet-level predicates of one rule; `type` is the payload type to judge, `rssi` NULL when the packet's
+ * is not known. */
+static bool ruleMatchesPacket(const FilterRule &r, const mesh::Packet *pkt, uint8_t type, const char *region,
+			      const int16_t *rssi)
 {
 	if (r.type_mask != 0 && !(r.type_mask & (1u << type))) return false;
 
@@ -255,6 +258,13 @@ static bool ruleMatchesPacket(const FilterRule &r, const mesh::Packet *pkt, uint
 
 	/* _snr is quarter-dB: equal to the reference's lroundf(getSNR() * 4) for every value */
 	if (r.snr.flags != 0 && !intervalMatches(r.snr, pkt->_snr)) return false;
+
+	if (r.rssi.flags != 0 && (rssi == NULL || !intervalMatches(r.rssi, *rssi))) return false;
+
+	if (r.src_count > 0) {
+		if (!(FILTER_TYPE_SRC_MASK & (1u << type)) || pkt->payload_len < 2) return false;
+		if (memchr(r.src, pkt->payload[1], r.src_count) == NULL) return false;
+	}
 
 	if (r.hash_size_mask != 0 && !(r.hash_size_mask & (1u << (pkt->getPathHashSize() - 1)))) return false;
 
@@ -335,10 +345,18 @@ void PacketFilter::resetEmpty()
 	memset(_channels, 0, sizeof(_channels));
 	_num_channels = 0;
 	_limiter.reset();
+	_dead_pairs.reset();
+#if FILTER_SPAM
+	_spam.resetAll();
+#else
+	_spam_mode = SpamScorer::MODE_OFF;
+	_spam_threshold = SpamScorer::DEFAULT_THRESHOLD;
+#endif
 	_air_saved_ms = 0;
 	_air_evaluated_ms = 0;
 	_budget_aborts = 0;
 	memset(&_stash, 0, sizeof(_stash));
+	memset(&_rx_rssi, 0, sizeof(_rx_rssi));
 	_enabled = false;
 	_dirty = false;
 	_edited = false;
@@ -380,8 +398,7 @@ int PacketFilter::addRule()
 	if (_num_rules >= FILTER_MAX_RULES) return -1;
 	RuleSlot &s = _rules[_num_rules];
 	memset(&s, 0, sizeof(s));
-	s.rule.enabled = true;
-	s.rule.action = FILTER_ACT_DROP;
+	filterInitRule(s.rule);
 	s.digest = filterRuleDigest(s.rule);
 	markEdited();
 	return _num_rules++;
@@ -394,6 +411,13 @@ bool PacketFilter::updateRule(int idx, const FilterRule &r)
 	_rules[idx].digest = filterRuleDigest(r);
 	markEdited();
 	return true;
+}
+
+bool PacketFilter::replaceRule(int idx, const FilterRule &r)
+{
+	if (idx < 0 || idx >= _num_rules || !filterRuleValid(r)) return false;
+	memset(&_rules[idx], 0, sizeof(RuleSlot));
+	return updateRule(idx, r);
 }
 
 void PacketFilter::delRule(int idx)
@@ -492,6 +516,79 @@ int PacketFilter::searchChannelsByHash(const uint8_t *hash, mesh::GroupChannel d
 	return n;
 }
 
+/* ---------------------------------------------------------------- dead pairs and spam scorer */
+
+void PacketFilter::setDeadPairEnabled(bool on)
+{
+	if (_dead_pairs.isEnabled() == on) return;
+	_dead_pairs.setEnabled(on);
+	markEdited();
+}
+
+const DeadPairs &PacketFilter::deadPairs(uint64_t now_ms)
+{
+	if (deadPairActive()) _dead_pairs.advance(now_ms);
+	return _dead_pairs;
+}
+
+void PacketFilter::noteReply(const mesh::Packet *pkt, uint64_t now_ms)
+{
+	if (deadPairActive()) _dead_pairs.noteReply(pkt, now_ms);
+}
+
+bool PacketFilter::refusesRequest(const mesh::Packet *pkt, uint64_t now_ms, uint8_t self_hash, uint32_t est_air_ms)
+{
+	if (!deadPairActive() || !_dead_pairs.refusesRequest(pkt, now_ms, self_hash)) return false;
+	billSaved(est_air_ms);
+	return true;
+}
+
+#if FILTER_SPAM
+uint8_t PacketFilter::spamMode() const
+{
+	return _spam.mode();
+}
+
+uint8_t PacketFilter::spamThreshold() const
+{
+	return _spam.threshold();
+}
+
+void PacketFilter::setSpamMode(uint8_t mode, uint32_t now_s)
+{
+	_spam.setMode(mode, now_s);
+	markEdited();
+}
+
+void PacketFilter::setSpamThreshold(uint8_t threshold)
+{
+	_spam.setThreshold(threshold);
+	markEdited();
+}
+#else
+uint8_t PacketFilter::spamMode() const
+{
+	return _spam_mode;
+}
+
+uint8_t PacketFilter::spamThreshold() const
+{
+	return _spam_threshold;
+}
+
+void PacketFilter::setSpamMode(uint8_t mode, uint32_t)
+{
+	_spam_mode = mode;
+	markEdited();
+}
+
+void PacketFilter::setSpamThreshold(uint8_t threshold)
+{
+	_spam_threshold = threshold;
+	markEdited();
+}
+#endif
+
 /* ---------------------------------------------------------------- limiter and counters */
 
 void PacketFilter::setAdvertRatelimit(uint16_t hours)
@@ -509,6 +606,7 @@ unsigned PacketFilter::airSavedPercent() const
 void PacketFilter::resetStats()
 {
 	_limiter.resetDrops();
+	_dead_pairs.resetCounters();
 	_budget_aborts = 0;
 	_air_saved_ms = 0;
 	_air_evaluated_ms = 0;
@@ -521,7 +619,14 @@ void PacketFilter::resetStats()
 
 /* ---------------------------------------------------------------- evaluation */
 
-/* Work per call: at most FILTER_MAX_RULES rule matches, one SHA-256, and one advert-cache scan. */
+void PacketFilter::noteRxRssi(const mesh::Packet *pkt, float rssi_dbm)
+{
+	const long dbm = lroundf(rssi_dbm);
+	_rx_rssi.pkt = pkt;
+	_rx_rssi.dbm = (int16_t)(dbm < INT16_MIN ? INT16_MIN : dbm > INT16_MAX ? INT16_MAX : dbm);
+}
+
+/* Work per call: at most FILTER_MAX_RULES rule matches, one SHA-256, and one advert-history test. */
 uint8_t PacketFilter::checkPacket(const mesh::Packet *pkt, uint64_t now_ms, const char *region, uint32_t est_air_ms)
 {
 	if (!_enabled) return FILTER_ACT_ALLOW;
@@ -543,7 +648,7 @@ uint8_t PacketFilter::checkPacket(const mesh::Packet *pkt, uint64_t now_ms, cons
 	for (int i = 0; i < _num_rules; i++) {
 		RuleSlot &s = _rules[i];
 		if (!s.rule.enabled || filterRuleIsDeferred(s.rule)) continue;
-		if (!ruleMatchesPacket(s.rule, pkt, type, region)) continue;
+		if (!ruleMatchesPacket(s.rule, pkt, type, region, rssiOf(pkt))) continue;
 		if (decideMatch(s, hash, now_ms, est_air_ms, action)) break;
 	}
 	if (action == FILTER_ACT_DROP) return FILTER_ACT_DROP;
@@ -565,7 +670,7 @@ void PacketFilter::onForwardAllowed(const mesh::Packet *pkt, uint64_t now_ms)
 
 /* Work per call: at most FILTER_MAX_RULES rule matches, each with a channel scan of at most
  * FILTER_MAX_CHANNELS and two pattern evaluations (bounded by FilterPattern's step budget), plus one
- * SHA-256. */
+ * SHA-256 and one message for the spam scorer. */
 uint8_t PacketFilter::checkContent(const mesh::Packet *pkt, uint8_t type, const mesh::GroupChannel &channel,
 				   const uint8_t *data, size_t len, uint64_t now_ms, const char *region,
 				   uint32_t est_air_ms)
@@ -573,7 +678,8 @@ uint8_t PacketFilter::checkContent(const mesh::Packet *pkt, uint8_t type, const 
 	clearContentVerdict();
 	if (!_enabled) return FILTER_ACT_ALLOW;
 	if (type != PAYLOAD_TYPE_GRP_TXT && type != PAYLOAD_TYPE_GRP_DATA) return FILTER_ACT_ALLOW;
-	if (_num_rules == 0) return FILTER_ACT_ALLOW;
+	const bool scoring = FILTER_SPAM && spamMode() != SpamScorer::MODE_OFF;
+	if (_num_rules == 0 && !scoring) return FILTER_ACT_ALLOW;
 
 	char sender[MAX_PACKET_PAYLOAD + 1];
 	char text[MAX_PACKET_PAYLOAD + 1];
@@ -583,17 +689,33 @@ uint8_t PacketFilter::checkContent(const mesh::Packet *pkt, uint8_t type, const 
 	if (parsed) parseGroupText(data, len, sender, sizeof(sender), text, sizeof(text), &has_text, &has_sender);
 
 	uint8_t verdict = FILTER_ACT_ALLOW;
+	bool decided = false;
 	HashCache hash(pkt);
-	for (int i = 0; i < _num_rules; i++) {
+	for (int i = 0; i < _num_rules && !decided; i++) {
 		RuleSlot &s = _rules[i];
 		const FilterRule &r = s.rule;
 		if (!r.enabled) continue;
-		if (!ruleMatchesPacket(r, pkt, type, region)) continue;
+		if (!ruleMatchesPacket(r, pkt, type, region, rssiOf(pkt))) continue;
 		if ((r.chan_flags & FILTER_CHANFLG_MASK_SET) && !channelInMask(r.chan_mask, channel)) continue;
 		if (r.sender[0] && (!parsed || !has_sender || !patternMatches(r.sender, sender))) continue;
 		if (r.text[0] && (!parsed || !has_text || !patternMatches(r.text, text))) continue;
-		if (decideMatch(s, hash, now_ms, est_air_ms, verdict)) break;
+		decided = decideMatch(s, hash, now_ms, est_air_ms, verdict);
 	}
+
+#if FILTER_SPAM
+	/* every text feeds the scorer's history, and it decides the ones no rule did */
+	if (parsed && scoring) {
+		const uint8_t first_hop = pkt->isRouteFlood() && pkt->getPathHashCount() > 0 ? pkt->path[0] : 0;
+		const uint8_t chash = pkt->payload_len > 0 ? pkt->payload[0] : 0;
+		const uint8_t score = _spam.evaluate((uint32_t)(now_ms / 1000u), first_hop, chash, sender,
+						     strlen(sender), text, strlen(text));
+		if (!decided && _spam.shouldDrop(score)) {
+			verdict = FILTER_ACT_DROP;
+			_spam.noteDropped();
+			billSaved(est_air_ms);
+		}
+	}
+#endif
 
 	/* a content drop never reaches checkPacket(), so it is counted as evaluated here */
 	if (verdict == FILTER_ACT_DROP) billEvaluated(est_air_ms);
@@ -605,6 +727,138 @@ uint8_t PacketFilter::checkContent(const mesh::Packet *pkt, uint8_t type, const 
 }
 
 /* ---------------------------------------------------------------- persistence */
+
+namespace {
+
+/* The extension block's body: at most `left` bytes, all of them in the CRC. */
+struct ExtReader {
+	FilterReader &in;
+	uint16_t crc;
+	size_t left;
+
+	bool read(uint8_t *buf, size_t len)
+	{
+		if (len > left || in.read(buf, len) != len) return false;
+		crc = filterCrc16(buf, len, crc);
+		left -= len;
+		return true;
+	}
+};
+
+struct ExtWriter {
+	FilterWriter &out;
+	uint16_t crc;
+
+	bool write(const uint8_t *buf, size_t len)
+	{
+		crc = filterCrc16(buf, len, crc);
+		return out.write(buf, len);
+	}
+};
+
+}
+
+/* The extension block, if the file has one. Nothing it says takes effect before its CRC has matched and the
+ * file has ended: until then the conditions are put on rules that their records keep disabled, and they are
+ * taken off again if it does not. False when there are bytes that are not a sound block, or a rule stays
+ * disabled for a condition this build does not know. */
+bool PacketFilter::loadExtension(FilterReader &in)
+{
+	uint8_t hdr[FILTER_EXT_HEADER_BYTES];
+	const size_t got = in.read(hdr, sizeof(hdr));
+	if (got == 0) return true;
+	const int body = got == sizeof(hdr) ? filterDecodeExtHeader(hdr) : -1;
+	if (body < 0) return false;
+
+	ExtReader block = { in, filterCrc16(hdr, sizeof(hdr)), (size_t)body };
+	bool dead_pairs = false;
+	uint8_t spam_mode = SpamScorer::MODE_OFF;
+	uint8_t spam_threshold = SpamScorer::DEFAULT_THRESHOLD;
+	uint32_t named = 0;    /* bit n: a field named rule n */
+	uint32_t enable = 0;   /* bit n: rule n is enabled: named once, every condition understood */
+	bool known = true;
+	bool sound = true;
+	while (block.left > 0) {   /* at least 2 bytes a pass */
+		uint8_t head[2];
+		uint8_t value[FILTER_EXT_VALUE_MAX];
+		if (!block.read(head, sizeof(head)) || !block.read(value, head[1])) {
+			sound = false;
+			break;
+		}
+		const uint8_t len = head[1];
+		if (head[0] == FILTER_EXT_DEADPAIR && len == 1) {
+			dead_pairs = value[0] == 1;
+		} else if (head[0] == FILTER_EXT_SPAM && len == 2) {
+			if (value[0] <= SpamScorer::MODE_DROP) spam_mode = value[0];
+			if (value[1] >= 1 && value[1] <= 100) spam_threshold = value[1];
+		} else if (head[0] == FILTER_EXT_RULE && len >= 1 && value[0] < _num_rules) {
+			const uint32_t bit = 1u << value[0];
+			bool on = false;
+			if (!filterDecodeRuleExt(&value[1], len - 1u, &_rules[value[0]].rule, &on) || (named & bit)) {
+				known = false;
+				enable &= ~bit;
+			} else if (on) {
+				enable |= bit;
+			}
+			named |= bit;
+		}
+	}
+
+	uint8_t end[3];   /* the CRC, and nothing after it */
+	if (!sound || in.read(end, sizeof(end)) != 2 || (end[0] | (end[1] << 8)) != block.crc) {
+		for (int i = 0; i < _num_rules; i++) {
+			FilterRule &r = _rules[i].rule;
+			r.src_count = 0;
+			memset(r.src, 0, sizeof(r.src));
+			memset(&r.rssi, 0, sizeof(r.rssi));
+		}
+		return false;
+	}
+
+	for (int i = 0; i < _num_rules; i++) {
+		if (named & (1u << i)) _rules[i].rule.enabled = (enable & (1u << i)) != 0;
+	}
+	_dead_pairs.setEnabled(dead_pairs);
+#if FILTER_SPAM
+	_spam.setThreshold(spam_threshold);
+	_spam.setMode(spam_mode, 0);
+#else
+	_spam_mode = spam_mode;
+	_spam_threshold = spam_threshold;
+#endif
+	return known;
+}
+
+/* The extension block, when something in it is not at its default. */
+bool PacketFilter::saveExtension(FilterWriter &out) const
+{
+	const bool spam = spamMode() != SpamScorer::MODE_OFF || spamThreshold() != SpamScorer::DEFAULT_THRESHOLD;
+	uint8_t buf[FILTER_EXT_RULE_BYTES];
+	size_t body = (deadPairEnabled() ? 3 : 0) + (spam ? 4 : 0);
+	for (int i = 0; i < _num_rules; i++) {
+		if (filterRuleIsExtended(_rules[i].rule)) body += filterEncodeRuleExt((uint8_t)i, _rules[i].rule, buf);
+	}
+	if (body == 0) return true;
+
+	uint8_t hdr[FILTER_EXT_HEADER_BYTES];
+	filterEncodeExtHeader((uint16_t)body, hdr);
+	ExtWriter block = { out, 0xFFFF };
+	if (!block.write(hdr, sizeof(hdr))) return false;
+	if (deadPairEnabled()) {
+		const uint8_t field[] = { FILTER_EXT_DEADPAIR, 1, 1 };
+		if (!block.write(field, sizeof(field))) return false;
+	}
+	if (spam) {
+		const uint8_t field[] = { FILTER_EXT_SPAM, 2, spamMode(), spamThreshold() };
+		if (!block.write(field, sizeof(field))) return false;
+	}
+	for (int i = 0; i < _num_rules; i++) {
+		if (!filterRuleIsExtended(_rules[i].rule)) continue;
+		if (!block.write(buf, filterEncodeRuleExt((uint8_t)i, _rules[i].rule, buf))) return false;
+	}
+	const uint8_t end[2] = { (uint8_t)block.crc, (uint8_t)(block.crc >> 8) };
+	return out.write(end, sizeof(end));
+}
 
 FilterLoadResult PacketFilter::load(FilterReader &in)
 {
@@ -642,22 +896,27 @@ FilterLoadResult PacketFilter::load(FilterReader &in)
 		_rules[_num_rules++].rule = r;
 	}
 
-	if (truncated) {
-		salvaged = true;
-	} else {
-		uint8_t crec[FILTER_CHANNEL_RECORD_BYTES];
-		for (int i = 0; i < h.num_channels; i++) {   /* at most FILE_MAX_CHANNELS records */
-			FilterChannel c;
-			if (in.read(crec, sizeof(crec)) != sizeof(crec) || i >= FILTER_MAX_CHANNELS ||
-			    !filterDecodeChannel(crec, &c)) {
-				salvaged = true;
-				break;
-			}
-			_channels[_num_channels++] = c;
+	/* likewise for the channels, so that the extension block is found */
+	bool bad_channel = false;
+	uint8_t crec[FILTER_CHANNEL_RECORD_BYTES];
+	for (int i = 0; i < h.num_channels && !truncated; i++) {   /* at most FILE_MAX_CHANNELS records */
+		if (in.read(crec, sizeof(crec)) != sizeof(crec)) {
+			truncated = true;
+			break;
 		}
+		if (bad_channel) continue;
+		FilterChannel c;
+		if (i >= FILTER_MAX_CHANNELS || !filterDecodeChannel(crec, &c)) {
+			bad_channel = true;
+			continue;
+		}
+		_channels[_num_channels++] = c;
 	}
 
+	if (truncated || !loadExtension(in) || bad_channel) salvaged = true;
+
 	_enabled = h.enabled != 0;
+	deadPairs(0);   /* starts their hours at boot */
 	_limiter.setHours(h.ratelimit_hours);
 
 	/* a mask bit naming a channel that was not adopted is dropped; MASK_SET with no bits matches nothing */
@@ -691,5 +950,5 @@ bool PacketFilter::save(FilterWriter &out) const
 		filterEncodeChannel(_channels[i], crec);
 		if (!out.write(crec, sizeof(crec))) return false;
 	}
-	return true;
+	return saveExtension(out);
 }

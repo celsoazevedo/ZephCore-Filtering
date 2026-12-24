@@ -4,8 +4,8 @@
  * (tests/fuzz/README.md).
  *
  * Every expected reply is the oracle's (tests/oracle: the reference, jhuebert/MeshCore repeater-filter
- * @ 602d3f4b) for the same commands on a first boot, at 32/32/512 and at 8/8/64. None depends on the
- * advert-cache size, so they hold at the small preset, 8/8/32.
+ * @ 602d3f4b) for the same commands on a first boot, with 32 rules and channels and with 8 of each. None depends on the
+ * size of the advert history, so they hold at the small preset.
  */
 
 #include "test.h"
@@ -51,7 +51,7 @@ struct Node {
 	{
 		char buf[FILTER_CLI_REPLY_MAX + 1];
 		memset(buf, 0xA5, sizeof(buf));
-		filterCli(f, regions, cmd.c_str(), buf);
+		filterCli(f, regions, cmd.c_str(), buf, 0);
 		CHECK((uint8_t)buf[FILTER_CLI_REPLY_MAX] == 0xA5);
 		CHECK(memchr(buf, 0, FILTER_CLI_REPLY_MAX) != NULL);
 		return std::string(buf);

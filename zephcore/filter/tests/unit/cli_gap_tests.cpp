@@ -60,7 +60,7 @@ struct Node {
 	{
 		char buf[FILTER_CLI_REPLY_MAX + 1];
 		memset(buf, 0xA5, sizeof(buf));
-		filterCli(f, regions, cmd.c_str(), buf);
+		filterCli(f, regions, cmd.c_str(), buf, 0);
 		CHECK((uint8_t)buf[FILTER_CLI_REPLY_MAX] == 0xA5);
 		CHECK(memchr(buf, 0, FILTER_CLI_REPLY_MAX) != NULL);
 		return std::string(buf);
@@ -619,20 +619,19 @@ TEST(ChanListPageRoom, "FILT-CLI-117", "chan list keeps an entry that leaves exa
 			      "4:#eeeeeeeeeeeeee:2D 5:#ffffffffffffff:54 6:#gggggggggggggg:62; next=7");
 }
 
-TEST(StatusCacheWindowOff, "FILT-CLI-118", "The status line shows cache 0 while the advert window is 0, ratelimit the real count")
+TEST(StatusCacheWindowOff, "FILT-CLI-118", "Status and ratelimit show the origins held, and 0 while the advert window is 0")
 {
 	Node n;
 	const std::string caps = "rules 0/" + std::to_string(FILTER_MAX_RULES) + "; chans 1/" +
 				 std::to_string(FILTER_MAX_CHANNELS) + "; ratelimit advert ";
-	const std::string size = std::to_string(FILTER_ADVERT_CACHE_SIZE);
 	n.expect("ratelimit advert 1", "OK - advert ratelimit 1h");
 	uint8_t key[PUB_KEY_SIZE];
 	memset(key, 0x11, sizeof(key));
 	const mesh::Packet a = makeAdvert(key);
 	CHECK(n.f.checkPacket(&a, 1000, NULL, 0) == FILTER_ACT_ALLOW);
 	n.f.onForwardAllowed(&a, 1000);
-	n.expect("", "on; " + caps + "1h; cache 1/" + size + "; limiter 0; aborted 0");
+	n.expect("", "on; " + caps + "1h; cache 1; limiter 0; aborted 0");
 	n.expect("ratelimit advert 0", "OK - advert ratelimit 0h");
-	n.expect("", "on; " + caps + "0h; cache 0/" + size + "; limiter 0; aborted 0");
-	n.expect("ratelimit", "ratelimit advert 0h; cache 1/" + size);
+	n.expect("", "on; " + caps + "0h; cache 0; limiter 0; aborted 0");
+	n.expect("ratelimit", "ratelimit advert 0h; cache 0");
 }

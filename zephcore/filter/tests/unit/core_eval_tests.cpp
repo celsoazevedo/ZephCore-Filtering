@@ -1879,7 +1879,7 @@ TEST(evalAirtime, "FILT-CORE-034", "Airtime: drops bill saved, every scanned pac
 		CHECK(f.airSavedMs() == EST_AIR);
 		CHECK(f.airEvaluatedMs() == 4 * EST_AIR);
 		CHECK(f.airSavedPercent() == 25);
-		CHECK(f.checkPacket(&adv, 3600000, NULL, EST_AIR) == FILTER_ACT_ALLOW);
+		CHECK(f.checkPacket(&adv, 72 * 60000, NULL, EST_AIR) == FILTER_ACT_ALLOW);   /* the window is over */
 		CHECK(f.airSavedMs() == EST_AIR);
 	}
 	/* AirSavedPercentageWeightsAirtimeAndRounds */

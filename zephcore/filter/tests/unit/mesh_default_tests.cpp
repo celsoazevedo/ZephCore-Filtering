@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: MIT
  * A node with no saved filter configuration, through ZephCore's real receive path and the repeater's load and
- * save decisions (support/filter_mesh.h): the filter is off until `jfilter on` (PARITY.md #13).
+ * save decisions (support/filter_mesh.h): the filter is off until `filter on` (PARITY.md #13).
  *
  * Pins a deliberate difference from the reference, whose fresh node is on and decrypts Public. The saved files
  * are the reference's recorded first-boot file (tests/differential/sessions/10-persistence.session) and the
@@ -44,7 +44,7 @@ struct Boot : BasicMeshFixture<FilterMesh> {
 	std::string cli(const char *args)
 	{
 		char reply[CLI_REPLY_SIZE] = { 0 };
-		const std::string command = std::string("jfilter") + (args[0] ? " " : "") + args;
+		const std::string command = std::string("filter") + (args[0] ? " " : "") + args;
 		CHECK(mesh.handlePacketFilterCommand(command.c_str(), reply));
 		return reply;
 	}
@@ -60,8 +60,8 @@ struct Boot : BasicMeshFixture<FilterMesh> {
 std::string status(const char *state)
 {
 	char want[FILTER_CLI_REPLY_MAX];
-	snprintf(want, sizeof(want), "%s; rules 0/%d; chans 1/%d; ratelimit advert 0h; cache 0/%d; limiter 0; aborted 0",
-		 state, FILTER_MAX_RULES, FILTER_MAX_CHANNELS, FILTER_ADVERT_CACHE_SIZE);
+	snprintf(want, sizeof(want), "%s; rules 0/%d; chans 1/%d; ratelimit advert 0h; cache 0; limiter 0; aborted 0",
+		 state, FILTER_MAX_RULES, FILTER_MAX_CHANNELS);
 	return want;
 }
 
@@ -199,13 +199,13 @@ TEST(mesh_file_unreadable, "FILT-MESH-015", "A config file that exists but canno
 	CHECK(store.save_attempts == 0 && toHex(store.bytes) == FRESH_ON_HEX);
 }
 
-TEST(mesh_command_word, "FILT-MESH-025", "The hook takes jfilter, alone or before a space; filter, upstream's dead-pair filter command, and other words pass on untouched")
+TEST(mesh_command_word, "FILT-MESH-025", "The hook takes filter, and jfilter as the same command, alone or before a space; other words pass on untouched")
 {
 	FilterFileStore store;
 	Boot n(store);
-	const char *const not_ours[] = { "filter", "filter on", "filter off", "filter status", "filter clear",
-					 "filter list", "filters", "jfilterx", "jfilters list", "jfilter\tlist",
-					 "JFILTER", "Jfilter on", "xjfilter", "jfilte", "" };
+	const char *const not_ours[] = { "filters", "filterx on", "filter\ton", "FILTER", "Filter on", "filte", "xfilter",
+					 "jfilters list", "jfilterx", "jfilter\tlist", "JFILTER", "jjfilter", "jfilte", "j",
+					 " filter", "" };
 	for (const char *c : not_ours) {
 		char reply[CLI_REPLY_SIZE];
 		memset(reply, 0x5a, sizeof(reply));
@@ -217,8 +217,16 @@ TEST(mesh_command_word, "FILT-MESH-025", "The hook takes jfilter, alone or befor
 	CHECK(n.cli("") == status("off"));
 	CHECK(n.cli("on") == "OK - filter on");
 	char reply[CLI_REPLY_SIZE] = { 0 };
-	CHECK(n.mesh.handlePacketFilterCommand("jfilter   ", reply) && reply == status("on"));
-	CHECK(n.mesh.handlePacketFilterCommand("jfilter   off", reply) && std::string(reply) == "OK - filter off");
-	CHECK(n.cli("chan add") == "Err - usage: jfilter chan add <name> [<psk-hex>]");
-	CHECK(n.cli("chan del") == "Err - usage: jfilter chan del <name>");
+	for (const char *word : { "filter", "jfilter" }) {
+		const std::string w = word;
+		CHECK(n.mesh.handlePacketFilterCommand((w + " on").c_str(), reply) && std::string(reply) == "OK - filter on");
+		CHECK(n.mesh.handlePacketFilterCommand(w.c_str(), reply) && reply == status("on"));
+		CHECK(n.mesh.handlePacketFilterCommand((w + "   ").c_str(), reply) && reply == status("on"));
+		CHECK(n.mesh.handlePacketFilterCommand((w + "   off").c_str(), reply) &&
+		      std::string(reply) == "OK - filter off");
+		CHECK(n.mesh.handlePacketFilterCommand((w + " chan add").c_str(), reply) &&
+		      std::string(reply) == "Err - usage: filter chan add <name> [<psk-hex>]");
+	}
+	CHECK(n.cli("chan add") == "Err - usage: filter chan add <name> [<psk-hex>]");
+	CHECK(n.cli("chan del") == "Err - usage: filter chan del <name>");
 }

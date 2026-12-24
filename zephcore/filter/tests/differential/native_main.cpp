@@ -125,8 +125,8 @@ private:
 int main()
 {
 	/* The build's capacities (FilterConfig.h), for a harness comparing two drivers. */
-	fprintf(stderr, "capacity rules=%d channels=%d origins=%d\n", FILTER_MAX_RULES, FILTER_MAX_CHANNELS,
-		FILTER_ADVERT_CACHE_SIZE);
+	fprintf(stderr, "capacity rules=%d channels=%d bucket=%d pairs=%d spam=%d\n", FILTER_MAX_RULES,
+		FILTER_MAX_CHANNELS, FILTER_ADVERT_BUCKET_BYTES, FILTER_DEADPAIR_SLOTS, FILTER_SPAM);
 	static CheckedRegionTable regions;
 	static native::NativeDriver driver(regions);
 	const std::string bad = driver.handle("selftest");
