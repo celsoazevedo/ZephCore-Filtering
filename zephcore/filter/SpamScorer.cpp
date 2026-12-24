@@ -497,7 +497,7 @@ uint8_t SpamScorer::evaluate(uint32_t now_s, uint8_t first_hop, uint8_t chash, c
 
 	const bool flood = sentence && (dense >= FLOOR_DENSE || copies >= FLOOR_COPIES);
 	const bool repeats_convicted = sentence && (is_new || copies >= 2) && isConvicted(line, now_s);
-	const bool resends = sentence && copies >= 2 && fast >= FLOOR_FAST;
+	const bool resends = sentence && fast >= FLOOR_FAST;
 	const bool campaign = sentence && l->distinct >= FLOOR_LINE_NAMES && l->new_posts >= FLOOR_LINE_NEW;
 
 	uint8_t score = 0;
