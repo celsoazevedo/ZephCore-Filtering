@@ -3,8 +3,8 @@
 """Power cuts against the packet filter's saved settings, on the native_sim repeater.
 
     powercut.py torture --kind save|others|migrate|erase --cuts N [--workers W] [--seed S] COMMON
-    powercut.py precise --target save|compact|reloc|migrate|erase [--base IMG | --base-cut DIR [--cut-at K]]
-                        [--live-only] [--workers W] [--seed S] COMMON
+    powercut.py precise --target save|compact|reloc|migrate|erase|upgrade [--base IMG | --base-cut DIR [--cut-at K]]
+                        [--live-only | --replayed] [--faults] [--workers W] [--seed S] COMMON
     powercut.py replay VIOLATION_DIR [--repeat N] --exe EXE --fn FN --lfsimg TOOL --workdir DIR
 
 COMMON: --exe (repeater with lora_inject, build.sh), --fn (filter_native at the same capacity), --lfsimg,
@@ -32,6 +32,9 @@ bits half programmed, an erase half done) are built offline from the record and 
   reloc    the first save that relocates it (use the rep-cycles build)
   migrate  the boot that moves <base>/filter to jfilter
   erase    `erase`: the format of the whole volume
+  upgrade  the whole boot, from power-on, of an image an older release left (--base, made by ../upgrade.py)
+With --faults, each write and erase in turn also returns -EIO, once and with every later one: the boot still shows
+the settings, and the next one has them.
 """
 
 import argparse
@@ -628,8 +631,9 @@ class Precise:
 		self.local = threading.local()
 		self.results = []
 		self.lock = threading.Lock()
-		self.arm = {"migrate": "filterFileSave", "erase": "RepeaterDataStore::formatFileSystem"}.get(target,
-													     "filterFileSave")
+		self.arm = {"upgrade": "", "erase": "RepeaterDataStore::formatFileSystem"}.get(target, "filterFileSave")
+		self.source = pl.OLD if target == "migrate" else pl.CFG       # where the settings are before the ops
+		self.others = {}           # files that must stay as they are
 
 	def model(self):
 		if not hasattr(self.local, "m"):
@@ -657,9 +661,15 @@ class Precise:
 		elif self.a.base:
 			shutil.copyfile(self.a.base, self.base)
 		if self.a.base or self.a.base_cut:
-			self.s_old = pl.Image(self.a.lfsimg, self.base).get(pl.CFG)
+			img = pl.Image(self.a.lfsimg, self.base)
+			if self.target == "upgrade":
+				self.source = next((p for p in (pl.CFG, pl.PREV, pl.OLD) if img.get(p) is not None), pl.CFG)
+				self.others = {p: img.get(p) for p in img.ls() if p not in (pl.CFG, pl.PREV) and not p.endswith("/")}
+			self.s_old = img.get(self.source)
 			if self.s_old is None:
-				raise HarnessError("the base image has no %s" % pl.CFG)
+				raise HarnessError("the base image has no %s" % self.source)
+		elif self.target == "upgrade":
+			raise HarnessError("--target upgrade needs --base")
 		else:
 			w = Worker(argparse.Namespace(**dict(vars(self.a), kind="save", workdir=str(self.dir / "setup"))), 0)
 			w.setup(fresh=True)
@@ -674,7 +684,7 @@ class Precise:
 			img.rm(pl.CFG)
 		elif self.target == "erase":
 			self.trigger_line = "erase"
-		else:
+		elif self.target != "upgrade":
 			self.new_trigger()
 
 	def new_trigger(self):
@@ -686,15 +696,16 @@ class Precise:
 		self.s_new = m.saved()
 
 	def allowed(self):
-		if self.target == "migrate":
+		if self.source != pl.CFG:
 			return {"old": None, "new": self.s_old}
-		if self.target == "erase":
+		if self.target in ("erase", "upgrade"):
 			return {"old": self.s_old}
 		return {"old": self.s_old, "new": self.s_new}
 
-	def gdb_run(self, src, kill_at, jobdir):
-		"""Boot `src` under gdbcut.py, trigger the armed call, wait until the cut or the end of the call.
-		Returns (ops, pre image path, flash path, cut)."""
+	def gdb_run(self, src, kill_at, jobdir, fail_at=-1, fail_all=False):
+		"""Boot `src` under gdbcut.py, trigger the armed call, wait until the cut or the end of the call. With
+		fail_at, the boot goes on to its deferred save, and check_boot() is applied to it.
+		Returns (ops, pre image path, flash path, cut, ended, what the boot with the failure got wrong)."""
 		jobdir = pathlib.Path(jobdir)
 		shutil.rmtree(jobdir, ignore_errors=True)
 		jobdir.mkdir(parents=True)
@@ -704,7 +715,9 @@ class Precise:
 		t = pl.Target(self.a.exe, jobdir, log, self.a.lfsimg, inject=True)
 		opslog = jobdir / "ops.jsonl"
 		env = {"PCUT_ARM": self.arm, "PCUT_KILL_AT": str(kill_at), "PCUT_FLASH": str(flash),
-		       "PCUT_PRE": str(jobdir / "pre.bin"), "PCUT_LOG": str(opslog)}
+		       "PCUT_PRE": str(jobdir / "pre.bin"), "PCUT_LOG": str(opslog), "PCUT_FAIL_AT": str(fail_at),
+		       "PCUT_FAIL_ALL": str(int(fail_all)), "PCUT_UNTIL": "RepeaterMesh::loop" if self.target == "upgrade" else ""}
+		fail = None
 		prefix = ["gdb", "-q", "-batch", "-x", str(GDBCUT)]
 		try:
 			if self.trigger_line:
@@ -714,7 +727,7 @@ class Precise:
 				except (devlib.LinkClosed, devlib.CheckError, OSError):
 					pass
 			else:
-				t.boot(prefix=prefix, env=env, wait_uart=False)
+				con = t.boot(prefix=prefix, env=env, wait_uart=fail_at >= 0)
 			end = time.monotonic() + 40
 			while time.monotonic() < end:
 				txt = opslog.read_text() if opslog.exists() else ""
@@ -724,6 +737,14 @@ class Precise:
 					time.sleep(0.2)
 					break
 				time.sleep(0.05)
+			if fail_at >= 0:
+				m = self.model()
+				m.load(self.s_old)
+				if self.trigger_line:
+					m.cmd(self.trigger_line)
+				got, want = devlib.filter_snapshot(con), pl.snapshot(m.cmd)
+				fail = "; ".join("%s: got %r, want %r" % (k, got[k], want[k]) for k in want if got[k] != want[k])
+				time.sleep(devlib.SAVE_DELAY_S + 0.5)
 		finally:
 			t.kill()
 			log.close()
@@ -731,13 +752,13 @@ class Precise:
 		ops = [r for r in recs if "op" in r]
 		cut = next((r["cut"] for r in recs if "cut" in r), None)
 		ended = any("end" in r for r in recs)
-		return ops, jobdir / "pre.bin", flash, cut, ended
+		return ops, jobdir / "pre.bin", flash, cut, ended, fail
 
 	def record(self):
 		"""The reference run: every op of the armed call, and the image it started from. For compact and reloc,
 		saves are repeated (each starting where the last left off) until one does what the target needs."""
 		for i in range(400):
-			ops, pre, flash, _, ended = self.gdb_run(self.base, -1, self.dir / ("rec%03d" % i))
+			ops, pre, flash, _, ended, _ = self.gdb_run(self.base, -1, self.dir / ("rec%03d" % i))
 			if not ended:
 				raise HarnessError("reference run did not finish the armed call")
 			kinds = classify_blocks(ops)
@@ -788,9 +809,14 @@ class Precise:
 				if outcome is None:
 					return dict(res, outcome="VIOLATION", what="jfilter is %s" % (
 						cfg if cfg == "unmountable" else pl.hexs(cfg)))
-				state = self.s_old if self.target in ("migrate", "erase") else cfg
-			if self.target == "migrate" and img.get(pl.OLD) != self.s_old:
-				return dict(res, outcome="VIOLATION", what="old file changed")
+				state = self.s_old if self.target in ("migrate", "erase", "upgrade") else cfg
+			if self.source != pl.CFG and img.get(self.source) != self.s_old:
+				# filter_cfg is deleted, once jfilter is in place; the older file never
+				if self.source == pl.OLD or cfg is None or img.get(self.source) is not None:
+					return dict(res, outcome="VIOLATION", what="%s changed" % self.source)
+			changed = [p for p, d in self.others.items() if img.get(p) != d]
+			if changed:
+				return dict(res, outcome="VIOLATION", what="changed: %s" % " ".join(changed))
 			res["outcome"] = outcome
 			m.load(state)
 			con = t.boot()
@@ -800,7 +826,7 @@ class Precise:
 			if not follow:
 				return res
 			# the next edit is saved and survives a boot: the cut left a volume that still works
-			first_boot = state is None or (self.target == "migrate" and cfg is None)
+			first_boot = state is None or cfg is None
 			mark = t.out_mark()
 			line = "filter ratelimit advert %d" % (m.status()["hours"] % 720 + 3)
 			send(con, line, m.cmd(line))
@@ -829,7 +855,7 @@ class Precise:
 
 	def live_job(self, k):
 		jobdir = self.dir / "live" / ("k%03d" % k)
-		ops, _pre, flash, cut, ended = self.gdb_run(self.base, k, jobdir)
+		ops, _pre, flash, cut, ended, _ = self.gdb_run(self.base, k, jobdir)
 		res = {"name": "live-k%03d" % k, "k": k, "cut": cut, "phase": phase(self.ops[k]) if k < len(self.ops) else "after"}
 		if cut != k:
 			return dict(res, outcome="harness", what="no cut at op %d (cut %r, ended %r)" % (k, cut, ended))
@@ -839,6 +865,36 @@ class Precise:
 		res["replay_exact"] = same and bytes(expect) == flash.read_bytes()
 		v = self.verify(flash, "live-k%03d" % k)
 		res.update({x: v[x] for x in v if x != "name"})
+		if res["outcome"] not in ("VIOLATION", "harness"):
+			shutil.rmtree(jobdir, ignore_errors=True)
+		return res
+
+	def replayed_job(self, k):
+		"""A cut before op k, its image built from the record (which the live cuts show to be exact)."""
+		path = self.dir / "img" / ("cut%03d.bin" % k)
+		path.parent.mkdir(parents=True, exist_ok=True)
+		img = bytearray(self.pre.read_bytes())
+		pl.apply_ops(img, self.ops[:k])
+		path.write_bytes(bytes(img))
+		v = self.verify(path, "cut-k%03d" % k, follow=k % 8 == 0 or k > len(self.ops) - 16)
+		if v.get("outcome") not in ("VIOLATION", "harness"):
+			path.unlink()
+		return dict(v, k=k, phase=phase(self.ops[k]) if k < len(self.ops) else "after")
+
+	def fault_job(self, k, all_later):
+		"""The boot or save goes on after op k returned -EIO; then the power is cut."""
+		name = "fault-k%03d-%s" % (k, "on" if all_later else "once")
+		jobdir = self.dir / "live" / name
+		_ops, _pre, flash, _cut, ended, fail = self.gdb_run(self.base, -1, jobdir, k, all_later)
+		res = {"name": name, "k": k, "phase": phase(self.ops[k])}
+		if '"failed"' not in (jobdir / "ops.jsonl").read_text() or not ended:
+			return dict(res, outcome="harness", what="op %d did not fail (ended %r)" % (k, ended))
+		if fail:
+			return dict(res, outcome="VIOLATION", what="the boot with the failure: " + fail)
+		v = self.verify(flash, name)
+		res.update({x: v[x] for x in v if x != "name"})
+		if self.target == "upgrade" and not all_later and res["outcome"] != "new" and self.source != pl.CFG:
+			return dict(res, outcome="VIOLATION", what="not moved by the end of the boot (%s)" % res["outcome"])
 		if res["outcome"] not in ("VIOLATION", "harness"):
 			shutil.rmtree(jobdir, ignore_errors=True)
 		return res
@@ -911,14 +967,20 @@ class Precise:
 			self.target, n, ", ".join("%s %d" % (kd, sum(1 for o in self.ops if o["kind"] == kd))
 						  for kd in ("write", "erase")),
 			"matches" if self.post_matches else "DIFFERS", self.searched), flush=True)
-		jobs = [("live", k) for k in range(n + 1)]
-		if not self.a.live_only:
+		jobs = [("cut" if self.a.replayed else "live", k) for k in range(n + 1)]
+		if not self.a.live_only and not self.a.replayed:
 			jobs += [("off",) + j for j in self.offline_jobs()]
+		if self.a.faults:
+			jobs += [("fault", k, later) for k in range(n) for later in (False, True)]
 		with concurrent.futures.ThreadPoolExecutor(self.a.workers) as ex:
 			futs = []
 			for j in jobs:
 				if j[0] == "live":
 					futs.append(ex.submit(self.live_job, j[1]))
+				elif j[0] == "cut":
+					futs.append(ex.submit(self.replayed_job, j[1]))
+				elif j[0] == "fault":
+					futs.append(ex.submit(self.fault_job, j[1], j[2]))
 				else:
 					futs.append(ex.submit(self.offline_job, j[1], j[2], j[3]))
 			done = 0
@@ -941,7 +1003,7 @@ class Precise:
 		for o in self.ops:
 			p = phase(o)
 			out["ops_by_phase"][p] = out["ops_by_phase"].get(p, 0) + 1
-		for group in ("live", "off"):
+		for group in ("live", "cut", "off", "fault"):
 			sub = [r for r in self.results if r["name"].startswith(group)]
 			d = {}
 			for r in sub:
@@ -966,16 +1028,17 @@ def precise(a):
 		out = p.run()
 		outs.append(out)
 		print(json.dumps({k: v for k, v in out.items() if k not in ("violations", "harness", "results")}, indent=1))
-		print("%s: precise %s, %d cut points (%d live, %d torn offline), %d violations, %d harness errors" % (
-			"FAIL" if out["violations"] or out["harness"] else "PASS", target,
-			sum(out["live"].values()) + sum(out["off"].values()), sum(out["live"].values()),
-			sum(out["off"].values()), len(out["violations"]), len(out["harness"])), flush=True)
+		n = {g: sum(out[g].values()) for g in ("live", "cut", "off", "fault")}
+		print("%s: precise %s, %d cut points (%d live, %d replayed, %d torn), %d write errors, %d violations, "
+		      "%d harness errors" % ("FAIL" if out["violations"] or out["harness"] else "PASS", target,
+					     n["live"] + n["cut"] + n["off"], n["live"], n["cut"], n["off"], n["fault"],
+					     len(out["violations"]), len(out["harness"])), flush=True)
 	if a.json:
 		pathlib.Path(a.json).write_text(json.dumps(outs, indent=1, default=str))
 	bad = any(o["violations"] or o["harness"] for o in outs)
-	print("%s: precise %s: %d cut points, %d violations, %d harness errors" % (
+	print("%s: precise %s: %d cut points, %d write errors, %d violations, %d harness errors" % (
 		"FAIL" if bad else "PASS", " ".join(a.target),
-		sum(sum(o["live"].values()) + sum(o["off"].values()) for o in outs),
+		sum(sum(o[g].values()) for o in outs for g in ("live", "cut", "off")), sum(sum(o["fault"].values()) for o in outs),
 		sum(len(o["violations"]) for o in outs), sum(len(o["harness"]) for o in outs)))
 	return 1 if bad else 0
 
@@ -1068,9 +1131,13 @@ def main():
 	w.add_argument("--full-every", type=int, default=10)
 	p = sub.add_parser("precise")
 	common(p)
-	p.add_argument("--target", nargs="+", choices=["save", "compact", "reloc", "migrate", "erase"], default=["save"])
+	p.add_argument("--target", nargs="+", choices=["save", "compact", "reloc", "migrate", "erase", "upgrade"],
+		       default=["save"])
 	p.add_argument("--live-only", action="store_true", help="skip the torn-op images built offline")
-	p.add_argument("--base", help="start from this flash image (one a torture run aged) instead of a fresh fill")
+	p.add_argument("--replayed", action="store_true", help="cut points only, their images built from the record")
+	p.add_argument("--faults", action="store_true", help="also let each write and erase fail")
+	p.add_argument("--base", help="start from this flash image (one a torture run aged, or one an older release left) "
+		       "instead of a fresh fill")
 	p.add_argument("--base-cut", help="start from the image a cut left inside the record in this precise directory "
 		       "(its pre.bin and ops.jsonl): a second cut, during the save that repairs the first")
 	p.add_argument("--cut-at", default="orphan", help="with --base-cut: orphan (just after the first commit to the "

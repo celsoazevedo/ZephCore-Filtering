@@ -1,94 +1,190 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Upgrades and downgrades on the real firmware: the filter's settings survive the move of its file to
-<base>/jfilter from <base>/filter (versions f1 and f2) and from <base>/filter_cfg (1.18.3-f1 to 1.19.0-f1),
-and ZephCore's own filter, which since 1.19.1 keeps its table at <base>/filter and replaces any other file
-there at boot, never touches them; nor does this filter touch ZephCore's files.
+"""Upgrades and downgrades on the real firmware: every earlier release of this fork, then this version, on one
+flash image, as when a board is flashed; back to an older firmware; and again to this version.
 
-    upgrade.py --new EXE --f1 EXE --f2 EXE --f183 EXE --f190 EXE --upstream EXE --lfsimg TOOL [--workdir DIR]
-               [--log FILE] [--json FILE] [--only NAME ...]
+    upgrade.py --new EXE --small EXE --f1 EXE --f2 EXE --f183 EXE --f190 EXE --f191 EXE --upstream EXE
+               --lfsimg TOOL [--workdir DIR] [--log FILE] [--json FILE] [--jobs N] [--only NAME ...]
 
-Every EXE is a native_sim repeater with the lora_inject radio (build.sh rep-inject, old-f1, old-f2,
-old-f183, old-f190, up-inject); --f183 and --f190 are 1.18.3-zephcore-f1 and 1.19.0-zephcore-f1, which
-keep filter_cfg; --upstream is ZephCore 1.19.1 without the filter. One flash image goes from one firmware
-to the next, as when a board is flashed. Each step compares the console's view of the filter (status,
-every rule in full, every channel) and the saved bytes, read from the image with lfsimg while the firmware
-is stopped. The filter's command word is `jfilter` on the new firmware and `filter` on the older ones.
+Every EXE is a native_sim repeater with the lora_inject radio (build.sh rep-inject, rep-inject-small, old-f1,
+old-f2, old-f183, old-f190, old-f191, up-inject); --upstream is ZephCore 1.19.1 without the filter. Each step
+compares the console's view of the filter (status, every rule in full, every channel, dead pairs, scorer), the
+repeater's other settings, and the saved files, read from the image with lfsimg while the firmware is stopped.
+
+Scenarios (--only takes the start of a name):
+  upgrade-REL-on, -off  32 rules with every kind of condition, 32 channels, advert window, and node settings, all
+                        typed on REL; the first boot of this version, a reboot, edits and their saves
+  first-REL             REL booted once and never configured
+  chain                 configured on 1.18.2-f1, then every release in turn
+  small-REL             8 rules and 8 channels, then this version as built for a board with 64 KB of RAM
+  own-*                 ZephCore's own filter used before: its table and switch stay as they are
+  full-REL, faults-REL  a full volume, and file system calls that fail, in the boot that moves the file and in the
+                        first save (cuts at every flash write are powercut/powercut.py precise --target upgrade)
+  back-ORIGIN           from this version to every older firmware and back, for each way a node came here
+  settings              the settings only this version has, over reboots
+  no-scorer             and through a build without the spam scorer
 """
 
 import argparse
+import concurrent.futures
+import hashlib
 import json
-import os
 import pathlib
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import devlib  # noqa: E402
-import fuzzcmp  # noqa: E402  (differential/, on devlib's path)
 import oracle_client as oc  # noqa: E402
 
 CFG = devlib.FILTER_FILE
 PREV = devlib.PREV_FILE
 OLD = devlib.LEGACY_FILE
 PREFS = "/repeater/prefs.json"
+PUBLIC_ONLY = ["0:Public:11"]
 
-# The filter's command word on each firmware; plain upstream has no such filter.
-WORDS = {"new": devlib.WORD, "f1": "filter", "f2": "filter", "f183": "filter", "f190": "filter", "upstream": None}
+# Of each firmware: its name, the filter's command word, the filter's file, and whether it starts on.
+FW = {
+	"f1": ("1.18.2-zephcore-f1", "filter", OLD, True),
+	"f2": ("1.18.2-zephcore-f2", "filter", OLD, False),
+	"f183": ("1.18.3-zephcore-f1", "filter", PREV, False),
+	"f190": ("1.19.0-zephcore-f1", "filter", PREV, False),
+	"f191": ("1.19.1-zephcore-f1", "jfilter", CFG, False),
+	"new": ("this version", devlib.WORD, CFG, False),
+	"small": ("this version for 64 KB of RAM", devlib.WORD, CFG, False),
+	"upstream": ("ZephCore 1.19.1", None, None, False),
+}
+RELEASES = ("f1", "f2", "f183", "f190", "f191")
 
-# Settings typed on every firmware, after its command word: channels, rules of several kinds, a disabled
-# rule, a window.
-CONFIG = [
-	"chan add #upgrade",
-	"chan add k32 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+KEY16 = "00112233445566778899aabbccddeeff"
+KEY32 = "f0e1d2c3b4a5968778695a4b3c2d1e0f102132435465768798a9bacbdcedfe0f"
+
+
+def _chans():
+	"""31 channels beside Public: names that give the key, and keys of 16 and 32 bytes."""
+	out = ["chan add #up%02d" % i for i in range(1, 16)]
+	out += ["chan add K16n%02d %s%02x" % (i, KEY16[:30], i) for i in range(8)]
+	out += ["chan add K32n%02d %s%02x" % (i, KEY32[:62], i) for i in range(7)]
+	return out + ["chan add LastOf32chans15 " + KEY32]
+
+
+# 32 rules, which every release takes: each kind of condition alone or with others, both actions, and the longest
+# values. Which of them are switched off is in DISABLED.
+RULES = [
 	"add type=advert throttle=600",
-	"add chan=#upgrade sender=^bob text=spam|scam",
-	"add route=flood hops=[3,*] action=forward",
+	"add type=advert hops=[3,*]",
+	"add chan=#up01 sender=^bob text=spam|scam",
+	"add chan=#up02,K32n00",
+	"add chanhash=A7",
+	"add route=flood hops=(20,40] action=forward",
+	"add route=direct type=trace,path",
 	"add path=^A1>B2 hsize=1 prob=50",
+	"add path=C3D4>E5F6$ hsize=2",
+	"add path=AA>BB>CC>DD",
 	"add snr=[*,-8.5] len=(10,120)",
-	"disable 3",
-	"ratelimit advert 48",
+	"add snr=[-3,7.25] type=ack",
+	"add len=164",
+	"add region=unscoped type=multipart",
+	"add region=* type=control",
+	'add text="^RX in place" sender="^Test Bot$"',
+	'add text="%s"' % ("[^a-z ]? " * 7),
+	"add sender=[0123456789ABCDEFabcdefghijkl]+",
+	"add type=req,response,anonreq hops=[5,9)",
+	"add type=any prob=1 len=[250,255]",
+	"add type=raw,control,multipart throttle=65535",
+	"add type=data chan=#up03",
+	"add type=msg hops=7",
+	"add hsize=1,2,3 hops=63",
+	"add type=txt chan=Public action=forward",
+	"add chan=LastOf32chans15",
+	"add chan=K16n07 text=\\d\\d\\d$",
+	"add type=ack prob=100 hops=2 action=forward",
+	"add type=response path=77$",
+	"add route=flood type=req hops=4",
+	"add chan=#up15 sender=^x$|^y$ prob=99 throttle=1 action=forward",
+	"add type=txt",
+]
+DISABLED = (3, 9, 24, 31)
+CONFIG = _chans() + RULES + ["disable %d" % i for i in DISABLED] + ["ratelimit advert 48"]
+# the same kinds within 8 rules and 8 channels
+SMALL_CONFIG = _chans()[:4] + _chans()[15:18] + [
+	"add type=advert throttle=600", "add chan=#up01 sender=^bob text=spam|scam", "add chan=K16n02",
+	"add route=flood hops=[20,*] action=forward", "add path=^A1>B2 hsize=1 prob=50", "add snr=[*,-8.5] len=(10,120)",
+	'add text="%s"' % ("[^a-z ]? " * 7), "add type=txt chan=Public", "disable 3", "disable 7", "ratelimit advert 48"]
+
+# Conditions and switches that only this version has, typed over CONFIG.
+NEW_CONFIG = [
+	"replace 1 type=req src=A7,11 throttle=3600",
+	"replace 4 type=advert rssi=[*,-110]",
+	"replace 6 type=msg src=3C action=forward",
+	"replace 13 src=01,02,03,FF rssi=(-90,-20] hops=[1,*]",
+	"disable 13",
+	"deadpair on",
+	"spam threshold 65",
+	"spam drop",
 ]
 
-FRESH_STATUS = "off; rules 0/{r}; chans 1/{c}; ratelimit advert 0h; cache 0/{n}; limiter 0; aborted 0"
-EMPTY_STATUS = "{s}; rules 0/{r}; chans 0/{c}; ratelimit advert 0h; cache 0/{n}; limiter 0; aborted 0"
+# The repeater's other settings: what is typed on the old release, and what is then compared.
+NODE_SET = [
+	"set name Upgrade Test", "set radio 869.525,250,10,5", "set tx 14", "password hunter22",
+	"set guest.password guesty", "set advert.interval 120", "set flood.advert.interval 24", "set lat 40.125",
+	"set lon -8.5", "set flood.max 40", "set owner.info hello|there", "set repeat on",
+	"region put alpha", "region put beta alpha", "region put gamma", "region denyf beta", "region home alpha",
+	"region save",
+	"setperm %s 3" % ("ab" * 32), "setperm %s 1" % ("cd" * 32), "setperm %s 2" % ("5e" * 32),
+]
+NODE_GET = ["get public.key", "get name", "get radio", "get freq", "get tx", "get guest.password", "get repeat",
+	    "get advert.interval", "get flood.advert.interval", "get lat", "get lon", "get flood.max", "get owner.info",
+	    "get af", "get rxdelay", "get path.hash.mode", "get loop.detect", "region", "region home",
+	    "region get alpha", "region get beta", "region get gamma", "get acl"]
+NODE_FILES = ("/repeater/_main.id", "/repeater/acl", "/repeater/regions2")
 
-# ZephCore 1.19.1's FwdFilter table (helpers/FwdFilter.cpp save(), version 2): with no pairs, as its boot load
-# writes over a file it cannot read; ZephCore 1.18.3 and 1.19.0 wrote version 1.
+# ZephCore's table of request pairs (helpers/FwdFilter.cpp save(), version 2), empty, and the reply that shows it
 UP_EMPTY = bytes([0x46, 2, 0, 0])
 UP_STATUS_RE = re.compile(r"> (on|off), pairs \d+/\d+, dead \d+, refused req:\d+ anon:\d+, probes \d+, timed out \d+")
-# ZephCore's own log line at its boot load, and ours at a move and at the deletion of filter_cfg
-UP_REPLACED_LOG = "filter: stored table not usable, cleared"
 MOVED_LOG = "Moved filter config from /lfs/repeater/filter"
 MOVED_PREV_LOG = "Moved filter config from /lfs/repeater/filter_cfg"
 REMOVED_PREV_LOG = "Removed /lfs/repeater/filter_cfg"
 
 
-def up_table(src, dst):
-	"""That table with one dead request pair src > dst: 8 unanswered requests begun 200 min ago, 3 refused,
+def up_table(pairs):
+	"""That table with one dead request pair per (src, dst): 8 unanswered requests begun 200 min ago, 3 refused,
 	last forwarded and heard now."""
-	return bytes([0x46, 2, 1, 0, src, 0, 0, 0, dst, 8 << 3 | 6, 5, 3, 0, 200, 0, 0, 0, 0, 0])
+	out = bytes([0x46, 2, len(pairs), 0])
+	for src, dst in pairs:
+		out += bytes([src, 0, 0, 0, dst, 8 << 3 | 6, 5, 3, 0, 200, 0, 0, 0, 0, 0])
+	return out
 
 
-def up_status(on, pairs, dead, refused):
-	return "> %s, pairs %d/128, dead %d, refused req:%d anon:0, probes 0, timed out 0" % (
-		"on" if on else "off", pairs, dead, refused)
+def up_status(on, pairs):
+	return "> %s, pairs %d/128, dead %d, refused req:0 anon:0, probes 0, timed out 0" % (
+		"on" if on else "off", pairs, pairs)
 
+
+def hexs(b):
+	return "absent" if b is None else "%d bytes %s" % (len(b), hashlib.sha256(b).hexdigest()[:12]) \
+		if len(b) > 40 else b.hex()
+
+
+# ---------------------------------------------------------------- results
 
 class Results:
-	def __init__(self, log):
+	"""One scenario's checks."""
+
+	def __init__(self, log, name):
 		self.log = log
+		self.name = name
+		self.at = ""
 		self.items = []
-		self.group = "-"
 
 	def _add(self, status, name, detail):
-		self.items.append({"group": self.group, "name": name, "status": status, "detail": detail})
-		print("%-4s %-11s %s%s" % (status, self.group, name, (" -- " + detail) if detail else ""), flush=True)
-		self.log.write(status.lower(), "%s %s %s" % (self.group, name, detail))
+		name = (self.at + ": " if self.at else "") + name
+		self.items.append({"group": self.name, "name": name, "status": status, "detail": detail})
+		print("%-4s %-15s %s%s" % (status, self.name, name, (" -- " + detail) if detail else ""), flush=True)
+		self.log.write(status.lower(), "%s %s %s" % (self.name, name, detail))
 
 	def check(self, name, ok, detail=""):
 		self._add("PASS" if ok else "FAIL", name, "" if ok else detail)
@@ -101,61 +197,88 @@ class Results:
 		self._add("INFO", name, text)
 
 
+def view_errors(got, want):
+	"""How two views (Bench.view()) differ, one text per field."""
+	out = []
+	for k in want:
+		if got.get(k) == want[k]:
+			continue
+		if isinstance(want[k], list) and len(got.get(k) or []) == len(want[k]):
+			i = next(i for i in range(len(want[k])) if got[k][i] != want[k][i])
+			out.append("%s %d: got %r, want %r" % (k, i, got[k][i], want[k][i]))
+		else:
+			out.append("%s: got %r, want %r" % (k, got.get(k), want[k]))
+	return out
+
+
+def prefs(data):
+	"""prefs.json as {"radio.freq": value, ...}; ZephCore writes its keys without quotes."""
+	text = re.sub(r'"(?:\\.|[^"\\])*"|([A-Za-z_]\w*)(?=:)', lambda m: '"%s"' % m.group(1) if m.group(1) else m.group(0),
+		      (data or b"{}").decode("latin-1"))
+	out = {}
+
+	def walk(prefix, obj):
+		for k, v in obj.items():
+			if isinstance(v, dict):
+				walk(prefix + k + ".", v)
+			else:
+				out[prefix + k] = v
+	walk("", json.loads(text, strict=False))
+	return out
+
+
+# ---------------------------------------------------------------- the node
+
 class Bench:
 	"""One flash image in workdir/<name>, booted with whichever firmware a step names."""
 
-	def __init__(self, args, log, res, name):
+	def __init__(self, args, log, res):
 		self.args = args
 		self.log = log
 		self.res = res
-		self.dir = pathlib.Path(args.workdir) / name
+		self.dir = pathlib.Path(args.workdir) / res.name
 		shutil.rmtree(self.dir, ignore_errors=True)
 		self.dir.mkdir(parents=True)
 		self.t = None
-		self.word = None
+		self.fw = None
+		self.flash = self.dir / "flash.bin"
 
-	def boot(self, which):
+	def boot(self, fw):
 		self.stop()
-		self.t = devlib.NativeTarget(getattr(self.args, which), self.dir, self.log, self.args.lfsimg, inject=True)
-		self.word = WORDS[which]
-		self.mark = 0
-		con = self.t.boot()
-		self.log.note("booted %s" % which)
-		return con
+		self.t = devlib.NativeTarget(getattr(self.args, fw), self.dir, self.log, self.args.lfsimg, inject=True)
+		self.fw = fw
+		self.word = FW[fw][1]
+		return self.t.boot()
 
 	def stop(self):
+		"""Power off, without a warning."""
 		if self.t:
 			self.t.stop()
 
 	def cmd(self, line):
 		return self.t.console.cmd(line).s
 
-	def fcmd(self, args=""):
+	def fcmd(self, text=""):
 		"""A command to the filter, in this firmware's word."""
-		return self.cmd(self.word + (" " + args if args else ""))
+		return self.cmd(self.word + (" " + text if text else ""))
 
-	def log_has(self, needle):
-		"""A log line ends with `needle` (log lines end at the path they name)."""
-		return any(l.rstrip().endswith(needle) for _, l in self.t.out_since(0))
+	def logged(self, needle, end=False):
+		"""A log line of this boot holds `needle`, or ends with it."""
+		return any(l.rstrip().endswith(needle) if end else needle in l for _, l in self.t.out_since(0))
 
-	def log_contains(self, needle):
-		return any(needle in l for _, l in self.t.out_since(0))
+	def moved(self):
+		"""Which file this boot moved to jfilter, from the log."""
+		return PREV if self.logged(MOVED_PREV_LOG, True) else OLD if self.logged(MOVED_LOG, True) else None
 
-	def log_order(self, first, then):
-		"""Both lines were logged, `first` before `then`."""
-		lines = [l.rstrip() for _, l in self.t.out_since(0)]
-		a = next((i for i, l in enumerate(lines) if l.endswith(first)), None)
-		b = next((i for i, l in enumerate(lines) if l.endswith(then)), None)
-		return a is not None and b is not None and a < b
+	def type(self, lines, what="settings typed", saved=True):
+		"""Filter commands that must all answer OK, then their save."""
+		mark = self.t.out_mark()
+		bad = [(c, r) for c, r in ((c, self.fcmd(c)) for c in lines) if not (r or "").startswith("OK")]
+		self.res.check(what, not bad, "refused: %r" % bad[:4])
+		if saved:
+			self.res.check(what + ": saved", self.saved(mark), "no 'Saved filter' line within 8 s")
 
-	def self_hash(self):
-		for _, line in self.t.out_since(0):
-			m = re.search(r"Repeater ID: ([0-9a-f]{2})", line)
-			if m:
-				return int(m.group(1), 16)
-		return None
-
-	def wait_saved(self, mark, timeout=6.0):
+	def saved(self, mark=0, timeout=8.0):
 		end = time.monotonic() + timeout
 		while time.monotonic() < end:
 			if self.t.saves_since(mark):
@@ -163,662 +286,710 @@ class Bench:
 			time.sleep(0.05)
 		return False
 
+	def type_node(self):
+		"""The other settings of the repeater, typed; the contacts are saved 5 s later."""
+		bad = [(c, r) for c, r in ((c, self.cmd(c)) for c in NODE_SET)
+		       if not re.match(r"OK|password now| home is", r or "")]
+		self.res.check("the repeater's other settings typed", not bad, "refused: %r" % bad[:4])
+
+	# -- what the console shows
+
+	def view(self):
+		"""The whole state of the filter as the console shows it, without the size of the advert cache, which only
+		older releases show."""
+		snap = devlib.filter_snapshot(self.t.console, self.word)
+		n = 0 if snap["rules"] == ["no rules"] else len(snap["rules"])
+		status = re.sub(r"(cache \d+)/\d+", r"\1", snap["status"] or "")
+		return {"status": status, "rules": snap["rules"], "gets": [self.fcmd("get %d" % i) for i in range(n)],
+			"chans": snap["chans"], "deadpair": snap["deadpair"], "spam": snap["spam"]}
+
+	def node(self):
+		"""The repeater's other settings as the console shows them, without those this firmware does not have."""
+		out = {}
+		for c in NODE_GET:
+			r = self.t.console.cmd(c, expect_reply=c != "get acl")
+			text = r.s if r.s is not None else r.stray.decode("latin-1")
+			if not text.startswith("??"):
+				out[c] = text
+		return out
+
+	def same(self, what, want, node=None):
+		"""The filter's view is `want`, and the other settings are `node`."""
+		bad = view_errors(self.view(), want)
+		self.res.check(what, not bad, "; ".join(bad))
+		if node:
+			got = self.node()
+			bad = ["%s: got %r, want %r" % (k, got.get(k), node[k]) for k in node if got.get(k) != node[k]]
+			self.res.check(what + ": the repeater's other settings", not bad, "; ".join(bad))
+
+	# -- the image, with the firmware stopped
+
 	def file(self, path):
 		return self.t.file_get(path)
 
 	def files(self):
 		"""Every file on the volume: path -> bytes."""
-		out = {}
-		for line in self.t.ls().splitlines():
-			parts = line.split()
-			if len(parts) == 2 and parts[1] != "dir":
-				out[parts[0]] = self.file(parts[0])
-		return out
+		names = [l.split() for l in self.t.ls().splitlines()]
+		return {n[0]: self.file(n[0]) for n in names if len(n) == 2 and n[1] != "dir"}
 
-	def snapshot(self):
-		con = self.t.console
-		snap = devlib.filter_snapshot(con, self.word)
-		p = devlib.parse_status(snap["status"])
-		snap["gets"] = [con.cmd("%s get %d" % (self.word, i)).s for i in range(p["rules"] if p else 0)]
-		return snap
+	def same_files(self, what, before):
+		"""Identity, contacts, and regions byte for byte; every value of prefs.json that was there."""
+		now = self.files()
+		bad = [p for p in NODE_FILES if now.get(p) != before.get(p)]
+		was, got = prefs(before.get(PREFS)), prefs(now.get(PREFS))
+		bad += ["%s %r, was %r" % (k, got.get(k), v) for k, v in was.items() if got.get(k) != v]
+		self.res.check(what, not bad, "; ".join(bad))
 
-	def configure(self, on):
-		"""CONFIG and on or off, then the save. Returns the replies."""
-		mark = self.t.out_mark()
-		replies = [self.fcmd(c) for c in CONFIG + ["on" if on else "off"]]
-		bad = [(c, r) for c, r in zip(CONFIG, replies) if not (r or "").startswith("OK")]
-		self.res.check("settings typed", not bad, "refused: %r" % bad)
-		self.res.check("settings saved", self.wait_saved(mark), "no 'Saved filter' line within 6 s")
-		return replies
+	def keep(self, name):
+		p = self.dir / (name + ".bin")
+		shutil.copyfile(self.flash, p)
+		return p
+
+	def restore(self, image):
+		self.stop()
+		shutil.copyfile(image, self.flash)
 
 
-def fresh_status(snap):
-	p = devlib.parse_status(snap["status"])
-	if not p:
-		return None
-	return FRESH_STATUS.format(r=p["max_rules"], c=p["max_chans"], n=p["max_cache"])
-
-
-def empty_status(snap, on):
-	p = devlib.parse_status(snap["status"])
-	if not p:
-		return None
-	return EMPTY_STATUS.format(s="on" if on else "off", r=p["max_rules"], c=p["max_chans"], n=p["max_cache"])
-
-
-def same_view(res, what, got, want):
-	"""A snapshot against an earlier one: every field, named on failure."""
-	diff = [k for k in ("status", "rules", "chans", "gets") if got.get(k) != want.get(k)]
-	res.check(what, not diff, "; ".join("%s: got %r, want %r" % (k, got.get(k), want.get(k)) for k in diff))
-
-
-def hexs(b):
-	return "absent" if b is None else b.hex()
+def source_ok(files, data):
+	"""After a boot that could not finish the move: jfilter whole, or one of the older files as it was."""
+	return data in (files.get(CFG), files.get(PREV), files.get(OLD))
 
 
 # ---------------------------------------------------------------- traffic
 
-class Traffic:
-	"""Injected flood packets and whether the repeater relays them."""
+def packets():
+	"""Flood and direct packets that meet a share of CONFIG's conditions, the same bytes in every run."""
+	tag = oc.hashtag_secret
+	key = bytes.fromhex
+	P, F, D = oc.packet, oc.ROUTE_FLOOD, oc.ROUTE_DIRECT
 
-	def __init__(self, bench):
-		self.b = bench
-		self.n = 0
-
-	def flood(self, ptype, payload, path=b""):
-		return oc.packet(1, ptype, payload, path=path)
-
-	def req(self, dst, src):
-		self.n += 1
-		return self.flood(0, bytes([dst, src]) + os.urandom(2 + 16))
-
-	def relayed(self, wire, wait=4.0):
-		n0 = self.b.t.inject_armed(wire)
-		payload = fuzzcmp.parse_wire(wire)[3]
-		end = time.monotonic() + wait
-		while time.monotonic() < end:
-			for ev in self.b.t.radio_events()[n0:]:
-				if ev[0] == "tx":
-					p = fuzzcmp.parse_wire(ev[2])
-					if p and p[3] == payload:
-						return True
-			time.sleep(0.05)
-		return False
+	def text(psk, who, body, n):
+		return P(F, oc.T_GRP_TXT, oc.group_payload(psk, oc.group_text(who, body, ts=1700000000 + n)), path=b"\x21\x22")
+	return [
+		text(tag("#up01"), "bobby", "cheap spam", 1), text(tag("#up01"), "bobby", "good morning", 2),
+		text(tag("#up02"), "anna", "hello", 3), text(key(KEY32[:62] + "00"), "anna", "hello", 4),
+		text(key(KEY32), "anna", "last channel", 5), text(key(KEY16[:30] + "07"), "cleo", "code 123", 6),
+		text(oc.PUBLIC_PSK, "Test Bot", "RX in place", 7), text(oc.PUBLIC_PSK, "dora", "x" + "a" * 70, 8),
+		text(tag("#nobody"), "eve", "a channel this node does not hold", 9),
+		P(F, oc.T_ACK, bytes(range(4)), path=b"\x31\x32"), P(F, oc.T_REQ, bytes(range(20)), path=b"\x41\x42\x43\x44"),
+		P(F, oc.T_TXT_MSG, bytes(range(1, 40)), path=bytes(range(0x51, 0x58))),
+		P(F, oc.T_REQ, bytes(range(2, 24)), path=b"\xAA\xBB\xCC\xDD"),
+		P(F, oc.T_RESPONSE, bytes(range(3, 25)), path=b"\x61\x77"),
+		P(F, oc.T_TXT_MSG, bytes(range(4, 26)), path=b"\xC3\xD4\xE5\xF6", hash_size=2),
+		P(F, oc.T_REQ, bytes(range(5, 27)), path=bytes(range(0x81, 0x87))),
+	]
 
 
-# ---------------------------------------------------------------- scenarios
+def hits(b):
+	"""How many of packets() each rule took, from a boot whose counters are at zero."""
+	for wire in packets():
+		b.t.inject_armed(wire)
+		time.sleep(0.05)
+	time.sleep(0.3)
+	out = []
+	for i in range(devlib.parse_status(b.fcmd())["rules"]):
+		m = re.search(r" hits=(\d+)", b.fcmd("get %d" % i) or "")
+		out.append(int(m.group(1)) if m else None)
+	return out
 
-def old_to_new(args, log, res, old, on):
-	"""f1 or f2 (the file at the old name) with the settings, then the new firmware on the same image; then
-	back and forth."""
-	b = Bench(args, log, res, "%s-%s" % (old, "on" if on else "off"))
-	b.boot(old)
-	b.configure(on)
-	before = b.snapshot()
+
+# ---------------------------------------------------------------- upgrades
+
+def configured(b, rel, on, config=CONFIG, node=True):
+	"""Boot `rel` on an empty flash and type everything. Returns the views and the files."""
+	r = b.res
+	b.boot(rel)
+	if node:
+		b.type_node()
+		t_node = time.monotonic()
+	b.type(config + ["on" if on else "off"])
+	view, other = b.view(), b.node()
+	st = devlib.parse_status(b.fcmd())
+	r.check("it holds all of it", st and st["rules"] == sum(c.startswith("add") for c in config) and
+		st["chans"] == 1 + sum(c.startswith("chan add") for c in config) and st["on"] == on and st["hours"] == 48, repr(st))
+	if node:
+		time.sleep(max(0.0, t_node + 5.5 - time.monotonic()))        # the contacts' save
 	b.stop()
-	old_bytes = b.file(OLD)
-	res.check("%s saved its file at the old name only" % old, old_bytes is not None and b.file(CFG) is None,
-		  "old %s, new %s" % (hexs(old_bytes), hexs(b.file(CFG))))
+	return view, other, b.files()
 
+
+def upgraded_files(r, rel, files, before):
+	"""The files after the first boot of this version."""
+	src = FW[rel][2]
+	r.expect("jfilter holds the bytes %s saved" % FW[rel][0], hexs(files.get(CFG)), hexs(before[src]))
+	r.check("no filter_cfg, no temp file", PREV not in files and not any(p.endswith(".tmp") for p in files),
+		" ".join(files))
+	r.expect("<base>/filter as it was", hexs(files.get(OLD)), hexs(before.get(OLD)))
+
+
+def scenario_upgrade(b, rel, on):
+	r = b.res
+	r.at = rel
+	view, node, before = configured(b, rel, on)
+	seed = b.keep("seed")
+	r.info("files", " ".join("%s=%d" % (p, len(d)) for p, d in sorted(before.items())))
+	if on:
+		b.boot(rel)
+		took = hits(b)
+		r.check("the packets meet several rules", sum(1 for h in took if h) >= 5 and None not in took, repr(took))
+		b.restore(seed)
+
+	r.at = "first boot"
 	b.boot("new")
-	res.check("new firmware logs the move", b.log_has(MOVED_LOG))
-	# our load must come first in RepeaterMesh::begin(): ZephCore's then replaces the old file
-	res.check("the move ran before ZephCore's own filter replaced the old file", b.log_order(MOVED_LOG, UP_REPLACED_LOG),
-		  "no %r line before a %r line" % (MOVED_LOG, UP_REPLACED_LOG))
-	same_view(res, "same status, rules and channels after the upgrade", b.snapshot(), before)
+	r.expect("the file it moved", b.moved(), {OLD: OLD, PREV: PREV, CFG: None}[FW[rel][2]])
+	b.same("same filter", view, node)
 	b.stop()
-	res.expect("jfilter holds the old file's bytes", hexs(b.file(CFG)), hexs(old_bytes))
-	res.expect("ZephCore's own filter wrote its empty table over the old file", hexs(b.file(OLD)), hexs(UP_EMPTY))
-	res.check("no filter_cfg", b.file(PREV) is None)
+	upgraded_files(r, rel, b.files(), before)
+	b.same_files("other files", before)
 
+	r.at = "second boot"
 	b.boot("new")
-	res.check("next boot reads jfilter (no second move)", not b.log_contains("Moved filter config"))
-	res.check("next boot: ZephCore's own filter keeps its table", not b.log_has(UP_REPLACED_LOG))
-	same_view(res, "same view on the next boot", b.snapshot(), before)
-	b.stop()
+	r.check("nothing to move", b.moved() is None and not b.logged(REMOVED_PREV_LOG))
+	b.same("same filter", view, node)
+	if on:
+		r.expect("the same packets meet the same rules", hits(b), took)
 
-	# downgrade: the old firmware finds ZephCore's table at its file name, an unknown version to it
-	b.boot(old)
-	snap = b.snapshot()
-	res.expect("downgrade to %s: it starts empty (%s)" % (old, "on, as f1 does" if old == "f1" else "off"),
-		   (snap["status"], snap["rules"], snap["chans"]), (empty_status(snap, old == "f1"), ["no rules"], []))
-	time.sleep(devlib.SAVE_DELAY_S + 0.8)
+	r.at = "after an edit"
+	b.type(["ratelimit advert 49"], "one setting changed")
+	edited = dict(view, status=view["status"].replace("advert 48h", "advert 49h"))
+	b.fcmd("stats reset")
+	now = b.view()
+	now["status"] = re.sub(r"aborted \d+$", "aborted 0", now["status"])
+	r.check("only that setting differs", not view_errors(now, edited), "; ".join(view_errors(now, edited)))
 	b.stop()
-	res.expect("downgrade wrote nothing", (hexs(b.file(OLD)), hexs(b.file(CFG))), (hexs(UP_EMPTY), hexs(old_bytes)))
+	data = b.file(CFG)
+	want = before[FW[rel][2]]
+	r.check("the file differs only in the window", data == want[:5] + bytes([49, 0]) + want[7:],
+		"%s, was %s" % (hexs(data), hexs(want)))
 
+	r.at = "after a reboot"
 	b.boot("new")
-	same_view(res, "back on the new firmware: the settings from jfilter", b.snapshot(), before)
-	# an edit made after the upgrade lives in jfilter only
-	mark = b.t.out_mark()
-	res.expect("edit after the upgrade", b.fcmd("ratelimit advert 2"), "OK - advert ratelimit 2h")
-	b.wait_saved(mark)
-	edited = b.snapshot()
-	b.stop()
-	cfg_edited = b.file(CFG)
-	res.check("the edit is saved to jfilter only", cfg_edited is not None and cfg_edited != old_bytes and
-		  b.file(OLD) == UP_EMPTY, "cfg %s, old %s" % (hexs(cfg_edited), hexs(b.file(OLD))))
-
-	# an edit on the old firmware writes the old name; the new one keeps jfilter, and ZephCore's filter
-	# replaces that file again
-	b.boot(old)
-	mark = b.t.out_mark()
-	b.fcmd("ratelimit advert 5")
-	res.check("an edit on %s is saved" % old, b.wait_saved(mark))
-	b.stop()
-	res.check("%s wrote its own file at the old name" % old, (b.file(OLD) or b"")[:1] == b"\x07", hexs(b.file(OLD)))
+	b.same("same filter", edited, node)
+	b.type(["del 12", "move 0 5", "enable 3", "chan del #up14", "chan add #afterwards", "add len=77",
+		"off" if on else "on", "ratelimit advert 48"], "larger edits")
+	r.expect("a node setting changed", b.cmd("set name Upgraded Node"), "OK")
+	last, node2 = b.view(), b.node()
+	r.expect("`reboot`", b.cmd("reboot"), "OK - rebooting")
+	r.check("the firmware restarted", b.t.wait_exit(8))
 	b.boot("new")
-	same_view(res, "back on the new firmware: jfilter wins over an edit made on %s" % old, b.snapshot(), edited)
+	b.same("the edits, after `reboot`", last, node2)
 	b.stop()
-	res.expect("the old name holds ZephCore's table again", hexs(b.file(OLD)), hexs(UP_EMPTY))
-
-
-def scenario_f2(args, log, res, on):
-	res.group = "f2-%s" % ("on" if on else "off")
-	old_to_new(args, log, res, "f2", on)
-
-
-def scenario_f1(args, log, res):
-	res.group = "f1-first"
-	b = Bench(args, log, res, "f1-first")
-	b.boot("f1")
-	res.check("f1 first-boot save", b.wait_saved(0))
-	before = b.snapshot()
-	res.check("f1 starts on, Public only", before["on"] is True and before["chans"] == ["0:Public:11"] and
-		  before["rules"] == ["no rules"], "snapshot %r" % before)
-	b.stop()
-	old_bytes = b.file(OLD)
 	b.boot("new")
-	same_view(res, "f1 first-boot board: same view (on, Public)", b.snapshot(), before)
-	b.stop()
-	res.expect("jfilter holds f1's bytes", hexs(b.file(CFG)), hexs(old_bytes))
-	res.expect("ZephCore's empty table at the old name", hexs(b.file(OLD)), hexs(UP_EMPTY))
-
-	res.group = "f1-config"
-	old_to_new(args, log, res, "f1", True)
-
-
-def fwd_filter_pref(prefs):
-	"""prefs.json's fwd_filter (its keys are not quoted), or None."""
-	m = re.search(rb"[{,]fwd_filter:(\d+)[,}]", prefs or b"")
-	return int(m.group(1)) if m else None
-
-
-def scenario_upstream(args, log, res):
-	"""Plain upstream 1.19.1 with its own filter used (a table with a dead pair, requests refused, switched
-	off), then this firmware, then plain upstream again: no file ZephCore uses is changed or deleted, and both
-	filters keep their settings. The table is written with lfsimg as FwdFilter::save() writes it: upstream
-	saves a changed table only when a pair dies or revives (8 unanswered requests over at least 2 h) or hourly."""
-	res.group = "upstream"
-	b = Bench(args, log, res, "upstream")
-	b.boot("upstream")
-	me = b.self_hash()
-	res.check("upstream: repeater id in the log", me is not None)
-	if me is None:
-		return
-	src, dst = (me + 0x40) & 0xFF, (me + 0x41) & 0xFF
-	b.stop()
-	b.t.file_put(up_table(src, dst), OLD)
-	b.boot("upstream")
-	tr = Traffic(b)
-	time.sleep(12)    # the boot advert first: the radio is deaf while it transmits
-	res.expect("upstream: its table loaded", b.cmd("filter"), up_status(True, 1, 1, 0))
-	res.check("upstream: the dead pair's requests are refused",
-		  not tr.relayed(tr.req(dst, src)) and not tr.relayed(tr.req(dst, src)))
-	res.check("upstream: another pair's request is relayed", tr.relayed(tr.req((dst + 1) & 0xFF, src)))
-	res.expect("upstream: `filter off`", b.cmd("filter off"), "OK - filter off")
-	res.expect("upstream: no `jfilter` there", b.cmd("jfilter"), "Unknown command")
+	b.same("the edits, after a power cycle", last, node2)
 	b.stop()
 	files = b.files()
-	table = files.get(OLD)
-	res.expect("upstream kept its table", hexs(table), hexs(up_table(src, dst)))
-	res.expect("upstream saved fwd_filter off", fwd_filter_pref(files.get(PREFS)), 0)
-	res.info("files on plain upstream", " ".join("%s=%d" % (k, len(v or b"")) for k, v in sorted(files.items())))
+	r.check("the contacts, regions, and identity as they were", all(files.get(p) == before[p] for p in NODE_FILES))
+	was, got = prefs(before[PREFS]), prefs(files.get(PREFS))
+	r.expect("prefs.json: only the name differs", {k: got.get(k) for k in was if got.get(k) != was[k]},
+		 {"name": "Upgraded Node"})
+	r.expect("<base>/filter still as it was", hexs(files.get(OLD)), hexs(before.get(OLD)))
 
+
+def scenario_first(b, rel):
+	"""A node that was never configured."""
+	r = b.res
+	b.boot(rel)
+	r.check("first-boot save", b.saved())
+	view = b.view()
+	r.check("it starts %s, with only Public" % ("on" if FW[rel][3] else "off"), view["chans"] == PUBLIC_ONLY and
+		view["rules"] == ["no rules"] and view["status"].startswith("on;" if FW[rel][3] else "off;"), repr(view))
+	node = b.node()
+	b.stop()
+	before = b.files()
 	b.boot("new")
-	snap = b.snapshot()
-	res.expect("this filter starts fresh (off, Public)", snap["status"], fresh_status(snap))
-	res.check("no move from ZephCore's table", not b.log_contains("Moved filter config"))
-	res.expect("ZephCore's own filter: still off, its pair kept", b.cmd("filter"), up_status(False, 1, 1, 0))
-	time.sleep(devlib.SAVE_DELAY_S + 0.8)
+	b.same("same filter", view, node)
 	b.stop()
-	after = b.files()
-	res.expect("files after the upgrade: only jfilter added", sorted(after), sorted(set(files) | {CFG}))
-	res.expect("ZephCore's table byte for byte", hexs(after.get(OLD)), hexs(table))
-	res.expect("prefs.json's fwd_filter kept", fwd_filter_pref(after.get(PREFS)), 0)
-	changed = sorted(k for k in files if k != OLD and after.get(k) != files[k])
-	res.info("files the upgrade boot rewrote (ZephCore's own)", " ".join(changed) or "none")
-	cfg = after.get(CFG)
-	res.check("jfilter is a fresh node's file (off, Public)", cfg is not None and cfg[:4] == bytes([7, 0, 0, 1]),
-		  hexs(cfg))
-
+	upgraded_files(r, rel, b.files(), before)
+	b.same_files("other files", before)
 	b.boot("new")
-	tr = Traffic(b)
-	time.sleep(12)
-	res.check("ZephCore's filter off: the dead pair's request is relayed", tr.relayed(tr.req(dst, src)))
-	res.expect("this filter still fresh", b.fcmd(), fresh_status(snap))
-	b.stop()
-	files2 = b.files()
-
-	# back to plain upstream: it ignores jfilter, and finds its table and switch as it left them
-	b.boot("upstream")
-	res.expect("back on plain upstream: its table and its off state", b.cmd("filter"), up_status(False, 1, 1, 0))
-	time.sleep(devlib.SAVE_DELAY_S + 0.8)
-	b.stop()
-	back = b.files()
-	res.expect("back on plain upstream: no file created or deleted", sorted(back), sorted(files2))
-	res.expect("back on plain upstream: its table byte for byte", hexs(back.get(OLD)), hexs(table))
-	res.expect("back on plain upstream: fwd_filter kept", fwd_filter_pref(back.get(PREFS)), 0)
-	res.expect("back on plain upstream: jfilter left alone", hexs(back.get(CFG)), hexs(cfg))
+	b.same("same filter on the next boot", view, node)
 
 
-def scenario_fwd_saves(args, log, res):
-	"""This firmware with settings, then ZephCore's own filter saves its table and its switch: the settings
-	survive."""
-	res.group = "fwd-saves"
-	b = Bench(args, log, res, "fwd-saves")
-	b.boot("new")
-	b.configure(True)
-	before = b.snapshot()
-	b.stop()
-	cfg = b.file(CFG)
-	res.check("no file at the old name on a node that never had one", b.file(OLD) is None, hexs(b.file(OLD)))
-
-	b.boot("new")
-	for c, want in (("filter clear", "OK"), ("filter off", "OK - filter off"), ("filter on", "OK - filter on"),
-			("filter off", "OK - filter off")):
-		res.expect("ZephCore's filter: %r" % c, b.cmd(c), want)
-	same_view(res, "this filter unchanged by them", b.snapshot(), before)
-	time.sleep(devlib.SAVE_DELAY_S + 0.8)
-	b.stop()
-	res.expect("`filter clear` saved ZephCore's empty table at the old name", hexs(b.file(OLD)), hexs(UP_EMPTY))
-	res.expect("jfilter untouched", hexs(b.file(CFG)), hexs(cfg))
-	b.boot("new")
-	same_view(res, "settings intact after a reboot", b.snapshot(), before)
-	res.check("ZephCore's filter: off survived the reboot", (b.cmd("filter") or "").startswith("> off,"))
-	b.cmd("filter on")
-	b.stop()
-
-
-def scenario_power_cut(args, log, res):
-	"""Power cuts during the boot that moves the file, in which ZephCore's own filter then writes its table
-	over the old one."""
-	res.group = "power-cut"
-	b = Bench(args, log, res, "power-cut")
-	b.boot("f2")
-	b.configure(True)
-	before = b.snapshot()
-	b.stop()
-	old_bytes = b.file(OLD)
-	seed = b.dir / "f2.bin"
-	shutil.copy(b.t.flash, seed)
-	UP_TMP = OLD + ".tmp"
-
-	def cut(delay):
-		"""Power on with the new firmware, power off `delay` s later; the files it left."""
-		shutil.copy(seed, b.t.flash)
-		p = subprocess.Popen([args.new, "--flash=%s" % b.t.flash], cwd=str(b.dir), stdout=subprocess.DEVNULL,
-				     stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
-		time.sleep(delay)
-		p.send_signal(signal.SIGKILL)
-		p.wait()
-		return b.file(CFG), b.file(CFG + ".tmp"), b.file(OLD)
-
-	def bisect(moved):
-		lo, hi = 0.0, 0.2
-		for _ in range(14):
-			mid = (lo + hi) / 2
-			if moved(cut(mid)):
-				hi = mid
-			else:
-				lo = mid
-		return lo, hi
-
-	# the moments of the move and of ZephCore's table write, by bisection on the wall clock
-	lo, hi = bisect(lambda f: f[0] is not None)
-	res.info("move", "jfilter appears %.1f to %.1f ms after power-on" % (lo * 1000, hi * 1000))
-	ulo, uhi = bisect(lambda f: f[2] != old_bytes)
-	res.info("ZephCore's table", "replaces the old file %.1f to %.1f ms after power-on" % (ulo * 1000, uhi * 1000))
-
-	# cuts around those moments: jfilter whole, or absent with the old file whole; the next boot completes
-	outcomes = {"before": 0, "during": 0, "moved": 0, "moved+replaced": 0}
-	bad = []
-	booted = 0
-	span = max(0.008, uhi - lo + 0.008)
-	for i in range(60):
-		delay = max(0.0, lo - 0.004 + i * span / 59)
-		cfg, tmp, old = cut(delay)
-		if old not in (old_bytes, UP_EMPTY) or (cfg is None and old != old_bytes) or cfg not in (None, old_bytes):
-			bad.append((delay, hexs(cfg)[:40], hexs(old)[:40]))
-		kind = ("moved+replaced" if old == UP_EMPTY else "moved") if cfg is not None else (
-			"during" if tmp is not None else "before")
-		outcomes[kind] += 1
-		if cfg is None and booted < 6:
-			booted += 1
-			b.boot("new")
-			same_view(res, "cut %s the move at %.2f ms: the next boot completes it" % (kind, delay * 1000),
-				  b.snapshot(), before)
-			b.stop()
-			res.expect("cut at %.2f ms: then jfilter holds the old bytes" % (delay * 1000), hexs(b.file(CFG)),
-				   hexs(old_bytes))
-	res.check("every cut left jfilter whole, or absent with the old file whole", not bad, "bad: %r" % bad[:5])
-	res.info("cuts", "%d before the move, %d during it (temp file left), %d after it, %d after ZephCore's table too" %
-		 (outcomes["before"], outcomes["during"], outcomes["moved"], outcomes["moved+replaced"]))
-	res.check("the sweep caught both sides of the move", outcomes["before"] + outcomes["during"] > 0 and
-		  outcomes["moved"] + outcomes["moved+replaced"] > 0, repr(outcomes))
-
-	# cuts at chosen points inside the move's atomic write, under gdb: once filterFileLoad() runs, stop at a
-	# point and kill the process there
-	gdb = shutil.which("gdb")
-	stops = [("temp file created, nothing written", ["break writeFilter"]),
-		 ("two records written", ["break fs_write", "ignore $bpnum 2"]),
-		 ("temp written, before its sync", ["break fs_sync"]),
-		 ("temp synced, before the rename", ["break fs_rename"])]
-	for what, cmds in stops if gdb else []:
-		shutil.copy(seed, b.t.flash)
-		argv = [gdb, "-q", "-batch", "-ex", "set pagination off", "-ex", "break filterFileLoad", "-ex", "run"]
-		for c in cmds:
-			argv += ["-ex", c]
-		argv += ["-ex", "continue", "-ex", "bt 3", "-ex", "kill", "--args", args.new, "--flash=%s" % b.t.flash]
-		try:
-			r = subprocess.run(argv, cwd=str(b.dir), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-			out = r.stdout.decode("latin-1")
-		except subprocess.TimeoutExpired as e:
-			out = "timeout: %s" % ((e.stdout or b"").decode("latin-1")[-300:])
-		stopped = "Breakpoint 2, " in out or "Breakpoint 3, " in out
-		log.write("gdb", out)
-		cfg, tmp, old = b.file(CFG), b.file(CFG + ".tmp"), b.file(OLD)
-		res.check("cut with %s: stopped there" % what, stopped, out[-300:])
-		res.check("cut with %s: old file whole, no jfilter, the temp file left" % what,
-			  old == old_bytes and cfg is None and tmp is not None,
-			  "old %s, cfg %s, tmp %s" % (hexs(old)[:16], hexs(cfg)[:16], hexs(tmp)[:16]))
-		b.boot("new")
-		same_view(res, "cut with %s: the next boot completes the move" % what, b.snapshot(), before)
-		b.stop()
-		res.check("cut with %s: then jfilter holds the old bytes, the temp file gone" % what,
-			  b.file(CFG) == old_bytes and b.file(CFG + ".tmp") is None, hexs(b.file(CFG))[:40])
-	if not gdb:
-		res.info("gdb cuts", "gdb not found: cuts inside the write not run")
-
-	def gdb_run(cmds, first="filterFileLoad"):
-		"""The new firmware under gdb, from `first` on: cmds, then kill."""
-		argv = [gdb, "-q", "-batch", "-ex", "set pagination off", "-ex", "set confirm off", "-ex", "break " + first,
-			"-ex", "run"]
-		for c in cmds:
-			argv += ["-ex", c]
-		argv += ["-ex", "kill", "--args", args.new, "--flash=%s" % b.t.flash]
-		try:
-			r = subprocess.run(argv, cwd=str(b.dir), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-			out = r.stdout.decode("latin-1")
-		except subprocess.TimeoutExpired as e:
-			out = "timeout: %s" % ((e.stdout or b"").decode("latin-1")[-300:])
-		log.write("gdb", out)
-		return out
-
-	if gdb:
-		# a cut inside ZephCore's table write, after the move (its second atomic write, at the rename)
-		shutil.copy(seed, b.t.flash)
-		out = gdb_run(["break zephcore_fs_atomic_write", "ignore $bpnum 1", "continue", "bt 3", "break fs_rename",
-			       "continue", "bt 3"])
-		res.check("cut in ZephCore's table write: stopped at its rename", "saveFilter" in out and "fs_rename" in out,
-			  out[-400:])
-		cfg, old, utmp = b.file(CFG), b.file(OLD), b.file(UP_TMP)
-		res.check("cut in ZephCore's table write: jfilter whole, the old file whole",
-			  cfg == old_bytes and old == old_bytes, "cfg %s, old %s, its temp %s" % (hexs(cfg)[:16],
-			  hexs(old)[:16], hexs(utmp)[:16]))
-		b.boot("new")
-		res.check("cut in ZephCore's table write: no second move", not b.log_contains("Moved filter config"))
-		same_view(res, "cut in ZephCore's table write: the next boot loads jfilter", b.snapshot(), before)
-		b.stop()
-		res.expect("cut in ZephCore's table write: then its table at the old name", hexs(b.file(OLD)), hexs(UP_EMPTY))
-
-		# fs_stat() of jfilter fails with -EIO: not taken for an absent file, so nothing moves or is
-		# written by this filter; ZephCore's boot load then replaces the old file, and the settings are lost
-		shutil.copy(seed, b.t.flash)
-		out = gdb_run(["break fs_stat", "continue", "bt 3", "return -5", "delete", "break RepeaterMesh::loop",
-			       "continue"], first="filterFileLoad")
-		res.check("stat error: fs_stat of jfilter failed", "jfilter" in out and "RepeaterMesh::loop" in out,
-			  out[-400:])
-		cfg, old = b.file(CFG), b.file(OLD)
-		res.check("stat error: this filter wrote nothing; ZephCore's table replaced the old file (settings lost)",
-			  cfg is None and old == UP_EMPTY, "cfg %s, old %s" % (hexs(cfg)[:16], hexs(old)[:16]))
-		b.boot("new")
-		snap = b.snapshot()
-		res.expect("stat error: the next boot is a fresh node", snap["status"], fresh_status(snap))
-		b.stop()
-
-		# an fs_read() of the old file fails part-way (rule 1's record): not taken for a short file; the same
-		# loss follows
-		shutil.copy(seed, b.t.flash)
-		out = gdb_run(["break fs_read", "ignore $bpnum 4", "continue", "bt 3", "return (ssize_t)-5", "delete",
-			       "break RepeaterMesh::loop", "continue"])
-		res.check("read error: fs_read failed inside the load", "PacketFilter::load" in out and "RepeaterMesh::loop" in out,
-			  out[-400:])
-		cfg, tmp, old = b.file(CFG), b.file(CFG + ".tmp"), b.file(OLD)
-		res.check("read error: this filter wrote nothing; ZephCore's table replaced the old file (settings lost)",
-			  cfg is None and tmp is None and old == UP_EMPTY,
-			  "cfg %s, tmp %s, old %s" % (hexs(cfg)[:16], hexs(tmp)[:16], hexs(old)[:16]))
-
-		# the write of jfilter fails at boot (its rename): ZephCore's table replaces the old file at once,
-		# and the deferred save writes jfilter 3 s later
-		shutil.copy(seed, b.t.flash)
-		out = gdb_run(["break fs_rename", "continue", "return -5", "delete", "break filterFileSave", "continue",
-			       "bt 2", "finish"])
-		res.check("failed write: the deferred save ran", "runPacketFilterSave" in out, out[-400:])
-		res.expect("failed write: then jfilter holds the old bytes", hexs(b.file(CFG)), hexs(old_bytes))
-		res.expect("failed write: ZephCore's table at the old name", hexs(b.file(OLD)), hexs(UP_EMPTY))
-
-	# a temp file half written by a cut, beside the old file
-	shutil.copy(seed, b.t.flash)
-	b.t.file_put(old_bytes[:100], CFG + ".tmp")
-	b.boot("new")
-	same_view(res, "a half-written jfilter.tmp: the move completes", b.snapshot(), before)
-	b.stop()
-	res.expect("jfilter holds the old bytes", hexs(b.file(CFG)), hexs(old_bytes))
-	res.check("the temp file is gone", b.file(CFG + ".tmp") is None)
-
-
-def scenario_new_to_upstream(args, log, res):
-	"""The new firmware with settings, then plain upstream 1.19.1, then back."""
-	for start in ("new", "f2"):
-		res.group = "to-upstream-%s" % start
-		b = Bench(args, log, res, "to-upstream-%s" % start)
-		b.boot(start)
-		b.configure(True)
-		if start == "f2":
-			b.boot("new")   # the move: jfilter written, ZephCore's table at the old name
-		before = b.snapshot()
-		b.stop()
-		cfg, old = b.file(CFG), b.file(OLD)
-		res.info("files before upstream", " ".join(b.t.ls().split()))
-
-		b.boot("upstream")
-		res.expect("upstream: no `jfilter` there", b.cmd("jfilter"), "Unknown command")
-		st = b.cmd("filter")
-		res.check("upstream: its own filter answers `filter`", UP_STATUS_RE.fullmatch(st or "") is not None, repr(st))
+def scenario_chain(b):
+	"""Every release in turn, as a node that took each upgrade."""
+	r = b.res
+	r.at = "f1"
+	view, node, before = configured(b, "f1", True)
+	for rel in ("f2", "f183", "f190", "f191", "new", "new"):
+		r.at = rel
+		b.boot(rel)
+		b.same("same filter", view, node)
 		time.sleep(devlib.SAVE_DELAY_S + 0.8)
 		b.stop()
-		res.expect("upstream left jfilter alone", hexs(b.file(CFG)), hexs(cfg))
-		res.expect("upstream left the old name as it was", hexs(b.file(OLD)), hexs(old))
+		b.same_files("other files", before)
+	r.expect("jfilter holds the bytes 1.18.2-f1 saved", hexs(b.file(CFG)), hexs(before[OLD]))
 
-		b.boot("upstream")
-		res.expect("upstream `filter clear`", b.cmd("filter clear"), "OK")
+
+def scenario_small(b, rel):
+	"""8 rules and 8 channels, the most a board with 64 KB of RAM holds. (The old build holds more.)"""
+	r = b.res
+	r.at = rel
+	view, node, before = configured(b, rel, True, SMALL_CONFIG)
+	status = re.sub(r"(rules|chans) (\d+)/32", r"\1 \2/8", view["status"])
+	r.at = "small"
+	b.boot("small")
+	r.check("no spam scorer in this build", "no spam scorer" in (b.fcmd("spam") or ""), repr(b.fcmd("spam")))
+	b.same("same filter", dict(view, status=status), node)
+	b.stop()
+	upgraded_files(r, rel, b.files(), before)
+	b.boot("small")
+	b.same("same filter on the next boot", dict(view, status=status), node)
+	b.type(["ratelimit advert 47", "ratelimit advert 48"], "an edit and back")
+	b.stop()
+	r.expect("the file is as before", hexs(b.file(CFG)), hexs(before[FW[rel][2]]))
+	b.boot("small")
+	b.same("same filter after the edit", dict(view, status=status), node)
+
+
+# ---------------------------------------------------------------- ZephCore's own filter
+
+def scenario_own(b, rel, ours, theirs):
+	"""ZephCore's own filter used on 1.19.1 (theirs: its switch) beside this one (ours), or alone on plain
+	ZephCore. Its table is written with lfsimg as FwdFilter::save() writes it: ZephCore saves a changed table only
+	when a pair dies or revives (8 unanswered requests over at least 2 h) or hourly."""
+	r = b.res
+	r.at = rel
+	pairs = [(0x70 + i, 0x90 + i) for i in range(5)]
+	if ours is None:
+		b.boot(rel)
+		b.type_node()
 		b.stop()
-		res.expect("upstream saved its table at the old name", hexs(b.file(OLD)), hexs(UP_EMPTY))
-		res.expect("jfilter still the same bytes", hexs(b.file(CFG)), hexs(cfg))
+	else:
+		view = configured(b, rel, ours)[0]
+	b.t.file_put(up_table(pairs), OLD)
+	b.boot(rel)
+	r.expect("ZephCore's own filter holds the pairs", b.cmd("filter"), up_status(True, 5))
+	r.expect("its switch", b.cmd("filter " + ("on" if theirs else "off")), "OK - filter " + ("on" if theirs else "off"))
+	node = b.node()
+	if ours is not None:
+		b.same("this filter is its own", view)
+	time.sleep(1.0)
+	b.stop()
+	before = b.files()
+	r.expect("fwd_filter saved", prefs(before[PREFS]).get("zc.fwd_filter"), int(theirs))
+	r.expect("the table kept", hexs(before.get(OLD)), hexs(up_table(pairs)))
 
-		b.boot("new")
-		same_view(res, "back on the new firmware: settings intact", b.snapshot(), before)
+	def untouched(what):
 		b.stop()
+		files = b.files()
+		r.expect(what + ": the table byte for byte", hexs(files.get(OLD)), hexs(before[OLD]))
+		r.expect(what + ": fwd_filter", prefs(files[PREFS]).get("zc.fwd_filter"), int(theirs))
+		return files
 
-
-def scenario_released(args, log, res, old):
-	"""1.18.3-zephcore-f1 or 1.19.0-zephcore-f1, which keep filter_cfg, to the new firmware and back."""
-	name = {"f183": "1.18.3-f1", "f190": "1.19.0-f1"}[old]
-	res.group = old
-	b = Bench(args, log, res, old)
-	b.boot(old)
-	b.configure(True)
-	# `idkfa` unlocks that version's FwdFilter, which then saves its version-1 file at the old name
-	res.expect("`idkfa` on %s" % name, b.cmd("idkfa"), "OK - filter on")
-	before = b.snapshot()
-	b.stop()
-	prev, blob = b.file(PREV), b.file(OLD)
-	res.check("%s saved filter_cfg, and its FwdFilter file at the old name" % name,
-		  prev is not None and b.file(CFG) is None and (blob or b"")[:3] == b"F\x01\x01",
-		  "filter_cfg %s, old %s" % (hexs(prev)[:16], hexs(blob)))
-	seed = b.dir / "seed.bin"
-	shutil.copy(b.t.flash, seed)
-
+	r.at = "new"
 	b.boot("new")
-	res.check("the new firmware moves filter_cfg", b.log_has(MOVED_PREV_LOG))
-	res.check("then deletes it", b.log_order(MOVED_PREV_LOG, REMOVED_PREV_LOG))
-	same_view(res, "same status, rules and channels after the upgrade", b.snapshot(), before)
-	b.stop()
-	res.expect("jfilter holds filter_cfg's bytes; filter_cfg gone", (hexs(b.file(CFG)), hexs(b.file(PREV))),
-		   (hexs(prev), "absent"))
-	res.expect("ZephCore's table replaced the version-1 file", hexs(b.file(OLD)), hexs(UP_EMPTY))
-
-	b.boot("new")
-	res.check("next boot: no move, nothing deleted", not b.log_contains("Moved filter config") and
-		  not b.log_contains(REMOVED_PREV_LOG))
-	same_view(res, "same view on the next boot", b.snapshot(), before)
-	b.stop()
-
-	# downgrade: no filter_cfg, and ZephCore's table at the old name is not this filter's: a fresh node, saved
-	b.boot(old)
-	snap = b.snapshot()
-	res.expect("downgrade to %s: a fresh node (off, no rules, Public only)" % name,
-		   (snap["status"], snap["rules"], snap["chans"]), (fresh_status(snap), ["no rules"], ["0:Public:11"]))
-	mark = b.t.out_mark()
-	res.check("%s saves the fresh node to filter_cfg" % name, b.wait_saved(mark))
-	res.expect("an edit on %s" % name, b.fcmd("ratelimit advert 3"), "OK - advert ratelimit 3h")
+	if ours is None:
+		view = b.view()
+		r.check("this filter starts fresh", not devlib.fresh_diff(devlib.filter_snapshot(b.t.console, b.word)),
+			repr(view))
+		r.check("the first-boot save", b.saved())
+	b.same("the filter is on or off as this filter was", view, node)
+	r.check("no move from ZephCore's table", b.moved() is None)
 	time.sleep(devlib.SAVE_DELAY_S + 0.8)
-	b.stop()
-	res.check("%s wrote filter_cfg only" % name, b.file(PREV) is not None and b.file(CFG) == prev and
-		  b.file(OLD) == UP_EMPTY, "filter_cfg %s, jfilter %s, old %s" % (hexs(b.file(PREV))[:16],
-		  hexs(b.file(CFG))[:16], hexs(b.file(OLD))))
-
-	# back: jfilter loads, and the filter_cfg left by the downgrade (with its edit) is deleted
+	files = untouched("first boot")
+	r.expect("prefs.json as it was", hexs(files[PREFS]), hexs(before[PREFS]))
 	b.boot("new")
-	res.check("back on the new firmware: no move", not b.log_contains("Moved filter config"))
-	res.check("back on the new firmware: the stale filter_cfg deleted", b.log_has(REMOVED_PREV_LOG))
-	same_view(res, "back on the new firmware: the settings from jfilter, not the downgrade's", b.snapshot(), before)
+	b.same("same filter on the next boot", view, node)
+	b.type(["on", "off", "clear", "deadpair on", "deadpair clear"], "`filter on`, `off`, `clear`, and `deadpair`")
+	r.expect("a node setting changed", b.cmd("set name Another Name"), "OK")
+	time.sleep(1.0)
+	untouched("after edits")
+	b.boot("new")
+	r.check("the edits are there", b.view()["status"].startswith("off; rules 0/32") and b.view()["deadpair"])
+	untouched("after another boot")
+
+	r.at = "back on " + rel
+	b.boot(rel)
+	r.expect("its own filter as it was left", b.cmd("filter"), up_status(theirs, 5))
+	untouched("then")
+
+
+def scenario_own_v1(b, rel):
+	"""1.18.3 and 1.19.0 kept a first version of ZephCore's filter, unlocked by `idkfa`, with its file."""
+	r = b.res
+	r.at = rel
+	view = configured(b, rel, True)[0]
+	b.boot(rel)
+	r.expect("`idkfa`", b.cmd("idkfa"), "OK - filter on")
+	time.sleep(1.0)
 	b.stop()
-	res.expect("then jfilter unchanged, filter_cfg gone", (hexs(b.file(CFG)), hexs(b.file(PREV))), (hexs(prev), "absent"))
-
-	# power cuts during the move: jfilter whole or absent; filter_cfg deleted only once jfilter is in place
-	def cut(delay):
-		shutil.copy(seed, b.t.flash)
-		p = subprocess.Popen([args.new, "--flash=%s" % b.t.flash], cwd=str(b.dir), stdout=subprocess.DEVNULL,
-				     stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
-		time.sleep(delay)
-		p.send_signal(signal.SIGKILL)
-		p.wait()
-		return b.file(CFG), b.file(PREV)
-
-	lo, hi = 0.0, 0.2
-	for _ in range(14):
-		mid = (lo + hi) / 2
-		if cut(mid)[0] is None:
-			lo = mid
-		else:
-			hi = mid
-	res.info("move", "jfilter appears %.1f to %.1f ms after power-on" % (lo * 1000, hi * 1000))
-	kinds = {"not moved": 0, "moved, filter_cfg kept": 0, "moved, filter_cfg deleted": 0}
-	bad = []
-	for i in range(40):
-		delay = max(0.0, lo - 0.004 + i * 0.012 / 39)
-		cfg, pv = cut(delay)
-		if cfg not in (None, prev) or pv not in (None, prev) or (cfg is None and pv is None):
-			bad.append((delay, hexs(cfg)[:16], hexs(pv)[:16]))
-		kinds["not moved" if cfg is None else "moved, filter_cfg kept" if pv else "moved, filter_cfg deleted"] += 1
-	res.check("every cut left jfilter whole, or absent with filter_cfg whole", not bad, "bad: %r" % bad[:5])
-	res.info("cuts", ", ".join("%d %s" % (n, k) for k, n in kinds.items()))
-	gdb = shutil.which("gdb")
-	if gdb:
-		# a cut after jfilter is written, before filter_cfg is deleted
-		shutil.copy(seed, b.t.flash)
-		argv = [gdb, "-q", "-batch", "-ex", "set pagination off", "-ex", "set confirm off", "-ex", "break removePrev",
-			"-ex", "run", "-ex", "break fs_unlink", "-ex", "continue", "-ex", "bt 3", "-ex", "kill", "--args", args.new,
-			"--flash=%s" % b.t.flash]
-		r = subprocess.run(argv, cwd=str(b.dir), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-		out = r.stdout.decode("latin-1")
-		log.write("gdb", out)
-		res.check("cut before the delete: stopped in removePrev", "fs_unlink" in out and "removePrev" in out,
-			  out[-300:])
-		res.expect("cut before the delete: jfilter whole, filter_cfg whole", (hexs(b.file(CFG)), hexs(b.file(PREV))),
-			   (hexs(prev), hexs(prev)))
+	before = b.files()
+	r.check("its version-1 file is there", (before.get(OLD) or b"")[:3] == b"F\x01\x01", hexs(before.get(OLD)))
+	r.at = "new"
+	for boot in ("first", "second"):
 		b.boot("new")
-		res.check("cut before the delete: the next boot loads jfilter, deletes filter_cfg",
-			  not b.log_contains("Moved filter config") and b.log_has(REMOVED_PREV_LOG))
-		same_view(res, "cut before the delete: same settings", b.snapshot(), before)
+		b.same("%s boot: same filter" % boot, view)
 		b.stop()
-		res.check("cut before the delete: then filter_cfg gone", b.file(PREV) is None)
-
-	# a node that moved from f2 under this version (filter_cfg, the f2 file still at the old name)
-	res.group = "f2-" + old
-	m = Bench(args, log, res, "f2-" + old)
-	m.boot("f2")
-	m.configure(True)
-	before = m.snapshot()
-	m.stop()
-	old_bytes = m.file(OLD)
-	m.boot(old)
-	res.check("%s moves the f2 file" % name, m.log_has(MOVED_LOG))
-	m.stop()
-	res.expect("filter_cfg holds the f2 bytes, the old file kept", (hexs(m.file(PREV)), hexs(m.file(OLD))),
-		   (hexs(old_bytes), hexs(old_bytes)))
-	m.boot("new")
-	res.check("the new firmware moves filter_cfg, not the old file", m.log_has(MOVED_PREV_LOG) and
-		  not m.log_has(MOVED_LOG))
-	same_view(res, "f2 settings intact on the new firmware", m.snapshot(), before)
-	m.stop()
-	res.expect("jfilter holds them; filter_cfg gone; ZephCore's table replaced the f2 file",
-		   (hexs(m.file(CFG)), hexs(m.file(PREV)), hexs(m.file(OLD))), (hexs(old_bytes), "absent", hexs(UP_EMPTY)))
+		r.expect("%s boot: that file as it was" % boot, hexs(b.file(OLD)), hexs(before[OLD]))
+	upgraded_files(r, rel, b.files(), before)
 
 
-SCENARIOS = {
-	"f2-on": lambda a, l, r: scenario_f2(a, l, r, True),
-	"f2-off": lambda a, l, r: scenario_f2(a, l, r, False),
-	"f1": scenario_f1,
-	"upstream": scenario_upstream,
-	"fwd-saves": scenario_fwd_saves,
-	"power-cut": scenario_power_cut,
-	"to-upstream": scenario_new_to_upstream,
-	"f183": lambda a, l, r: scenario_released(a, l, r, "f183"),
-	"f190": lambda a, l, r: scenario_released(a, l, r, "f190"),
+# ---------------------------------------------------------------- flash trouble
+
+def fill(b, free):
+	"""Files that leave `free` blocks of the volume. Returns their paths."""
+	df = b.t.df()
+	left = int(df["total"]) - int(df["used"])
+	block = int(df["block"])
+	made = []
+	while left > free:
+		n = min(left - free, 32)
+		# one block per 4 KB, less for longer files: littlefs keeps pointers in them
+		path = "/fill%03d" % len(made)
+		try:
+			b.t.file_put(b"\x5a" * (n * block - 512 if n > 1 else block - 64), path)
+		except devlib.CheckError:
+			if n == 1:
+				break
+			left = free + 1
+			continue
+		made.append(path)
+		df = b.t.df()
+		left = int(df["total"]) - int(df["used"])
+	return made
+
+
+def scenario_full(b, rel):
+	"""The first boot and the first save on a volume that is full or nearly so."""
+	r = b.res
+	r.at = rel
+	view, _, before = configured(b, rel, True)
+	data = before[FW[rel][2]]
+	seed = b.keep("seed")
+	for free in (0, 1, 2, 3, 6):
+		r.at = "%d blocks free" % free
+		b.restore(seed)
+		made = fill(b, free)
+		df = b.t.df()
+		left = int(df["total"]) - int(df["used"])
+		b.boot("new")
+		b.same("first boot shows the settings", view)
+		time.sleep(devlib.SAVE_DELAY_S + 0.8)
+		b.stop()
+		files = b.files()
+		r.check("jfilter whole, or the older file as it was (%d free: %s)" % (left, "moved" if CFG in files else "not moved"),
+			source_ok(files, data) and files.get(CFG) in (None, data), " ".join(files))
+		b.boot("new")
+		b.same("next boot shows them", view)
+		mark = b.t.out_mark()
+		b.fcmd("ratelimit advert 5")
+		ok = b.saved(mark, 5.0)
+		edited = dict(view, status=view["status"].replace("advert 48h", "advert 5h"))
+		b.stop()
+		files = b.files()
+		want = data[:5] + bytes([5, 0]) + data[7:]
+		r.check("a save (%s): the new settings, or the ones before" % ("done" if ok else "refused"),
+			files.get(CFG) == want if ok else source_ok(files, data) and files.get(CFG) in (None, data), " ".join(files))
+		b.boot("new")
+		b.same("and the boot after it", edited if ok else view)
+		b.stop()
+		for p in made:
+			b.t.file_rm(p)
+		b.boot("new")
+		b.same("with room again", edited if ok else view)
+		b.type(["ratelimit advert 6"], "and an edit")
+		b.stop()
+		files = b.files()
+		r.expect("then jfilter holds everything", hexs(files.get(CFG)), hexs(data[:5] + bytes([6, 0]) + data[7:]))
+		r.check("and filter_cfg is gone", PREV not in files)
+
+
+def gdb(b, first, cmds):
+	"""This version under gdb from the first call of `first`: cmds, then a kill. Returns gdb's output."""
+	argv = ["gdb", "-q", "-batch", "-ex", "set pagination off", "-ex", "set confirm off", "-ex", "break " + first,
+		"-ex", "run"]
+	for c in cmds:
+		argv += ["-ex", c]
+	argv += ["-ex", "kill", "--args", b.args.new, "--flash=%s" % b.flash]
+	try:
+		out = subprocess.run(argv, cwd=str(b.dir), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+				     stdin=subprocess.DEVNULL, timeout=90).stdout.decode("latin-1")
+	except subprocess.TimeoutExpired as e:
+		out = "timeout: " + (e.stdout or b"").decode("latin-1")[-400:]
+	b.log.write("gdb", out)
+	return out
+
+
+# A file system call that fails once in the first boot: (name, the function it is in, gdb commands). Each stops
+# at the call, returns the error from it, and lets the boot finish.
+LOOP = ["delete", "break RepeaterMesh::loop", "continue"]
+FAULTS = [
+	("stat of jfilter", "filterFileLoad", ["break fs_stat", "continue", "return (int)-5"]),
+	("open of the settings", "filterFileLoad", ["break fs_open", "continue", "return (int)-5"]),
+	("first read", "filterFileLoad", ["break fs_read", "continue", "return (ssize_t)-5"]),
+	("read in the middle", "filterFileLoad", ["break fs_read", "ignore $bpnum 9", "continue", "return (ssize_t)-5"]),
+]
+MOVE_FAULTS = [
+	("stat of the older file", "filterFileLoad", ["break fs_stat", "ignore $bpnum 1", "continue", "return (int)-5"]),
+	("open of the temp file", "filterFileSave", ["break fs_open", "continue", "return (int)-5"]),
+	("first write", "filterFileSave", ["break fs_write", "continue", "return (ssize_t)-28"]),
+	("write in the middle", "filterFileSave", ["break fs_write", "ignore $bpnum 20", "continue", "return (ssize_t)-5"]),
+	("sync", "filterFileSave", ["break fs_sync", "continue", "return (int)-5"]),
+	("rename", "filterFileSave", ["break fs_rename", "continue", "return (int)-5"]),
+]
+
+
+def scenario_faults(b, rel):
+	r = b.res
+	r.at = rel
+	view, _, before = configured(b, rel, True)
+	src = FW[rel][2]
+	data = before[src]
+	seed = b.keep("seed")
+	faults = FAULTS + (MOVE_FAULTS if src != CFG else [])
+	if src == PREV:
+		faults = faults + [("delete of filter_cfg", "removePrev", ["break fs_unlink", "continue", "return (int)-5"])]
+	for name, first, cmds in faults:
+		r.at = name + " fails"
+		b.restore(seed)
+		out = gdb(b, first, cmds + LOOP)
+		r.check("the call failed, and the boot went on", "Make " not in out and "#0" in out and
+			"RepeaterMesh::loop" in out, out[-500:])
+		files = b.files()
+		r.check("jfilter whole, or the older file as it was (%s)" % ("moved" if CFG in files else "not moved"),
+			source_ok(files, data) and files.get(CFG) in (None, data), " ".join(files))
+		b.boot("new")
+		b.same("the next boot has the settings", view)
+		time.sleep(0.2)
+		b.stop()
+		files = b.files()
+		r.expect("then jfilter holds them", hexs(files.get(CFG)), hexs(data))
+		r.check("and filter_cfg is gone", PREV not in files and CFG + ".tmp" not in files, " ".join(files))
+	if src != CFG:
+		r.at = "rename fails, power stays on"
+		b.restore(seed)
+		out = gdb(b, "filterFileSave", ["break fs_rename", "continue", "return (int)-5", "delete",
+						"break filterFileSave", "continue", "bt 3", "finish"])
+		r.check("the deferred save ran", "runPacketFilterSave" in out, out[-500:])
+		r.expect("then jfilter holds the settings", hexs(b.file(CFG)), hexs(data))
+		r.at = "a temp file cut short"
+		b.restore(seed)
+		b.t.file_put(data[:100], CFG + ".tmp")
+		b.boot("new")
+		b.same("the move completes", view)
+		b.stop()
+		r.check("jfilter whole, the temp file gone", b.file(CFG) == data and b.file(CFG + ".tmp") is None)
+
+
+# ---------------------------------------------------------------- going back
+
+def for_f191(view):
+	"""What 1.19.1-f1 shows of this version's settings: rules with src= or rssi= switched off and without them."""
+	def rule(line, listed):
+		cut = re.sub(r" (?:src|rssi)=\S+", "", line)
+		if cut == line:
+			return line
+		head, body = line.split(": ", 1) if listed else ("", line)
+		body = re.sub(r" (?:src|rssi)=\S+", "", body)
+		if not body.startswith("disabled "):
+			body = "disabled " + body
+		return (head + ": " if listed else "") + body
+	return dict(view, rules=[rule(l, True) for l in view["rules"]], gets=[rule(l, False) for l in view["gets"]],
+		    deadpair=False, spam=devlib.SPAM_DEFAULT)
+
+
+def empty_view(on, chans):
+	return {"status": "%s; rules 0/32; chans %d/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0" % (
+		"on" if on else "off", len(chans)), "rules": ["no rules"], "gets": [], "chans": chans}
+
+
+ORIGINS = {   # how the node came to this version
+	"new": [], "f1": ["f1"], "f2": ["f2"], "f183": ["f183"], "f190": ["f190"], "f191": ["f191"],
+	"upstream": ["upstream"], "f2-f190": ["f2", "f190"], "f2-f191": ["f2", "f191"],
+	"f2-upstream": ["f2", "upstream"],
 }
+
+
+def scenario_back(b, origin):
+	r = b.res
+	path = ORIGINS[origin]
+	old_view = None
+	r.at = "setup"
+	if path and path[0] != "upstream":
+		old_view = configured(b, path[0], True)[0]
+	for fw in path[1:] if old_view else path:
+		b.boot(fw)
+		time.sleep(devlib.SAVE_DELAY_S + 0.8)
+	b.boot("new")
+	if not old_view or path[-1] == "upstream":
+		# also a node of 1.18.2 that ZephCore 1.19.1 ran on, which replaced the old file
+		fresh = devlib.fresh_diff(devlib.filter_snapshot(b.t.console))
+		r.check("the filter is fresh", not fresh, "; ".join(fresh))
+		b.saved()
+		b.type(CONFIG)
+	b.type(["replace 20 len=99", "off"] + NEW_CONFIG, "settings of this version")
+	mine, node = b.view(), b.node()
+	r.check("they show", mine["deadpair"] and mine["spam"] == ("drop", 65) and
+		sum(" src=" in l or " rssi=" in l for l in mine["rules"]) == 4, repr(mine))
+	b.stop()
+	seed = b.keep("seed")
+	files = b.files()
+	legacy = (files.get(OLD) or b"")[:1] == b"\x07"
+	r.info("files", " ".join("%s=%d" % (p, len(d)) for p, d in sorted(files.items())))
+
+	def returned(what, want):
+		b.boot("new")
+		b.same("back on this version " + what, want, node)
+		b.stop()
+		now = b.files()
+		r.check("back on this version %s: no filter_cfg left" % what, PREV not in now)
+		return now
+
+	for fw in ("f191", "f190", "f183", "f2", "f1", "upstream"):
+		r.at = "to " + fw
+		b.restore(seed)
+		b.boot(fw)
+		if fw == "upstream":
+			r.expect("no filter from this fork", b.cmd("jfilter"), "Unknown command")
+		if fw in ("upstream", "f191"):
+			st = b.cmd("filter") or ""
+			r.check("ZephCore's own filter answers, on as it was", UP_STATUS_RE.fullmatch(st) and st.startswith("> on"), st)
+		if fw == "f191":
+			want = for_f191(mine)
+		elif legacy and fw != "upstream":
+			want = old_view
+		elif fw in ("f190", "f183"):
+			want = empty_view(False, PUBLIC_ONLY)
+		else:
+			want = empty_view(fw == "f1", [] if OLD in files else PUBLIC_ONLY)
+		if fw != "upstream":
+			b.same("what FILTER.md says is there", dict(want, deadpair=False, spam=devlib.SPAM_DEFAULT))
+		now = b.node()
+		bad = ["%s: got %r, want %r" % (k, now[k], node[k]) for k in now if k in node and now[k] != node[k]]
+		r.check("the repeater's other settings", not bad, "; ".join(bad))
+		time.sleep(devlib.SAVE_DELAY_S + 0.8)
+		b.stop()
+		r.expect("it left jfilter alone", hexs(b.file(CFG)), hexs(files[CFG]))
+		now = returned("", mine)
+		r.expect("jfilter unchanged", hexs(now.get(CFG)), hexs(files[CFG]))
+		if fw == "upstream":
+			continue
+		b.restore(seed)
+		b.boot(fw)
+		full = len(want["rules"]) == 32
+		b.type(["ratelimit advert 7", "del 31" if full else "add len=33"], "edits there")
+		there = b.view()
+		b.stop()
+		if fw == "f191":
+			r.check("they are what it had, and the edits", there["rules"] == for_f191(mine)["rules"][:31], repr(there["rules"]))
+		returned("after edits there", there if fw == "f191" else mine)
+
+
+def scenario_settings(b):
+	"""Dead pairs, the scorer's mode and threshold, src=, and rssi= over reboots, together and one at a time."""
+	r = b.res
+	b.boot("new")
+	b.saved()
+
+	def over_reboots(what):
+		b.stop()
+		want = b.want
+		snap_file = b.file(CFG)
+		b.boot("new")
+		b.same(what + ": after a power cycle", want)
+		snap = devlib.filter_snapshot(b.t.console, b.word)
+		r.expect(what + ": `reboot`", b.cmd("reboot"), "OK - rebooting")
+		b.t.wait_exit(8)
+		b.boot("new")
+		b.same(what + ": after `reboot`", want)
+		b.stop()
+		bad = devlib.file_errors(b.file(CFG), snap)
+		r.check(what + ": the file holds what the console shows", not bad and b.file(CFG) == snap_file, "; ".join(bad))
+		b.boot("new")
+
+	steps = [("everything", CONFIG + NEW_CONFIG + ["on"]), ("everything, switched off", ["off"]),
+		 ("scorer in shadow", ["spam shadow", "spam threshold 1"]), ("dead pairs off", ["deadpair off"]),
+		 ("threshold alone", ["spam off", "spam threshold 100"]), ("defaults", ["spam threshold 80"]),
+		 ("rules with both, enabled and disabled", ["replace 0 src=00 rssi=0", "replace 31 src=FF,FE rssi=(-120,*]",
+							    "disable 31", "enable 13"]),
+		 ("dead pairs alone", ["clear", "deadpair on"]), ("scorer alone", ["deadpair off", "spam drop"])]
+	for what, cmds in steps:
+		b.type(cmds, what)
+		b.want = b.view()
+		over_reboots(what)
+
+
+def scenario_no_scorer(b):
+	"""A build without the spam scorer, such as one with the MQTT uplink, and back: the scorer's settings stay."""
+	r = b.res
+	b.boot("new")
+	b.saved()
+	b.type(SMALL_CONFIG + ["replace 2 type=req src=A7,11 rssi=[*,-90]", "deadpair on", "spam threshold 65", "spam drop",
+			       "on"])
+	view, node = b.view(), b.node()
+	r.expect("the scorer is set", view["spam"], ("drop", 65))
+	b.boot("small")
+	b.same("without the scorer", dict(view, status=view["status"].replace("/32", "/8"), spam=devlib.SPAM_DEFAULT), node)
+	b.type(["ratelimit advert 47"], "an edit")
+	b.boot("new")
+	b.same("with it again", dict(view, status=view["status"].replace("advert 48h", "advert 47h")), node)
+
+
+# ---------------------------------------------------------------- main
+
+SCENARIOS = {"chain": (scenario_chain,), "settings": (scenario_settings,), "no-scorer": (scenario_no_scorer,)}
+for _rel in RELEASES:
+	SCENARIOS["upgrade-%s-on" % _rel] = (scenario_upgrade, _rel, True)
+	SCENARIOS["upgrade-%s-off" % _rel] = (scenario_upgrade, _rel, False)
+	SCENARIOS["first-" + _rel] = (scenario_first, _rel)
+	SCENARIOS["full-" + _rel] = (scenario_full, _rel)
+	SCENARIOS["faults-" + _rel] = (scenario_faults, _rel)
+for _rel in ("f1", "f190", "f191"):
+	SCENARIOS["small-" + _rel] = (scenario_small, _rel)
+for _ours in (True, False):
+	for _theirs in (True, False):
+		SCENARIOS["own-f191-%s-%s" % ("on" if _ours else "off", "on" if _theirs else "off")] = (
+			scenario_own, "f191", _ours, _theirs)
+SCENARIOS["own-upstream-on"] = (scenario_own, "upstream", None, True)
+SCENARIOS["own-upstream-off"] = (scenario_own, "upstream", None, False)
+SCENARIOS["own-f183"] = (scenario_own_v1, "f183")
+SCENARIOS["own-f190"] = (scenario_own_v1, "f190")
+for _origin in ORIGINS:
+	SCENARIOS["back-" + _origin] = (scenario_back, _origin)
+
+
+def run(args, log, name):
+	fn, *rest = SCENARIOS[name]
+	res = Results(log, name)
+	b = Bench(args, log, res)
+	try:
+		fn(b, *rest)
+	except Exception as e:   # noqa: BLE001  a scenario that stops early is a failure, not the end of the others
+		res.check("ran to the end", False, "%s: %s" % (type(e).__name__, e))
+	finally:
+		b.stop()
+	return res.items
 
 
 def main():
 	ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-	for name in ("new", "f1", "f2", "f183", "f190", "upstream"):
+	for name in FW:
 		ap.add_argument("--" + name, required=True, help="native_sim repeater with lora_inject")
 	ap.add_argument("--lfsimg", required=True)
 	ap.add_argument("--workdir", default="/tmp/filter-upgrade")
 	ap.add_argument("--log")
 	ap.add_argument("--json")
-	ap.add_argument("--only", nargs="*", choices=sorted(SCENARIOS))
+	ap.add_argument("--jobs", type=int, default=4)
+	ap.add_argument("--only", nargs="*", metavar="NAME", help="scenarios whose names start so")
 	args = ap.parse_args()
+	names = [n for n in SCENARIOS if not args.only or any(n.startswith(o) for o in args.only)]
+	if not names:
+		ap.error("no such scenario; there are: " + " ".join(SCENARIOS))
 
 	log = devlib.RunLog(args.log)
-	res = Results(log)
 	t0 = time.monotonic()
-	for name, fn in SCENARIOS.items():
-		if args.only and name not in args.only:
-			continue
-		try:
-			fn(args, log, res)
-		except (devlib.CheckError, devlib.LinkClosed) as e:
-			res.check("%s ran to the end" % name, False, "%s: %s" % (type(e).__name__, e))
-	counts = {}
-	for i in res.items:
-		counts[i["status"]] = counts.get(i["status"], 0) + 1
-	failed = counts.get("FAIL", 0)
-	summary = "%s: %d passed, %d failed in %.0f s" % ("FAIL" if failed else "PASS", counts.get("PASS", 0), failed,
-							  time.monotonic() - t0)
+	with concurrent.futures.ThreadPoolExecutor(args.jobs) as ex:
+		items = [i for got in ex.map(lambda n: run(args, log, n), names) for i in got]
+	print()
+	failed = 0
+	for name in names:
+		n = {s: sum(1 for i in items if i["group"] == name and i["status"] == s) for s in ("PASS", "FAIL")}
+		failed += n["FAIL"]
+		print("%-20s %3d passed, %d failed" % (name, n["PASS"], n["FAIL"]))
+	passed = sum(1 for i in items if i["status"] == "PASS")
+	summary = "%s: %d passed, %d failed in %.0f s" % ("FAIL" if failed else "PASS", passed, failed, time.monotonic() - t0)
 	if args.json:
-		pathlib.Path(args.json).write_text(json.dumps({"summary": summary, "items": res.items}, indent=1))
+		pathlib.Path(args.json).write_text(json.dumps({"summary": summary, "items": items}, indent=1))
 	log.close()
 	print()
 	print(summary)

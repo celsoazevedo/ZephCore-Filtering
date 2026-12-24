@@ -215,21 +215,30 @@ bash zephcore/filter/tests/device/nativesim/run.sh           # SKIP_BUILD=1 to r
 bash zephcore/filter/tests/device/nativesim/run.sh upgrade   # only the upgrade and downgrade step
 ```
 
-The upgrade step (`nativesim/upgrade.py`) boots one flash image with f1, f2, 1.18.3-zephcore-f1,
-1.19.0-zephcore-f1, or plain upstream 1.19.1, then with this firmware, and back. It compares the console's view
-of the filter (status, every rule in full, and every channel) and the saved bytes at each step: the move to
-`<base>/jfilter` from `<base>/filter` (f1 and f2), done before ZephCore's own filter writes its table over that
-file at the same boot (the order of the two loads in `RepeaterMesh::begin()`, checked in the log and in the
-files), and from `<base>/filter_cfg` (1.18.3-f1 and 1.19.0-f1), deleted once `jfilter` is written; downgrades
-(f1 and f2 start empty, 1.18.3-f1 and 1.19.0-f1 start fresh and save a new `filter_cfg`, which the next
-upgrade deletes unread); ZephCore's own filter used on plain upstream (its table, its switch in `prefs.json`,
-and the list of files, unchanged by this firmware and back); its saves beside this filter's; and power cuts
-during both moves (on the wall clock, and under gdb at four points inside the atomic write, one inside
-ZephCore's table write, and one between the write of `jfilter` and the deletion of `filter_cfg`). It needs
-five more builds: `up-inject` (from the unmodified tree below), `old-f1`, `old-f2`, `old-f183`, and `old-f190`.
-Each old pair needs a west workspace at its own Zephyr pin, outside the main one, with its trees exported from
-the host: f1 and f2 (`OLD_WS`, default `/work/ws182`), and 1.18.3-f1 and 1.19.0-f1 (`OLD19_WS`, default
-`/work/ws190`):
+The upgrade step (`nativesim/upgrade.py`, about <MIN> min with 4 jobs) takes one flash image from firmware to
+firmware, as when a board is flashed: 1.18.2-f1, 1.18.2-f2, 1.18.3-f1, 1.19.0-f1, 1.19.1-f1, or plain ZephCore
+1.19.1, then this version, and back. The settings are typed on the old release. Each step compares the console's
+view of the filter (status, every rule in full, every channel, dead pairs, and scorer), the repeater's other
+settings (name, radio, passwords, regions, contacts, ...), and the saved files. It covers:
+
+- **upgrades** with 32 rules, 32 channels, and the filter on or off, then a reboot, edits, and a power cycle:
+  `<base>/filter` (1.18.2) is copied to `<base>/jfilter` and stays, `<base>/filter_cfg` (1.18.3-f1 and
+  1.19.0-f1) is deleted once `jfilter` holds its bytes, and `jfilter` (1.19.1-f1) is used as it is; also a node
+  never configured, every release in turn, and a build with the capacities of a board with 64 KB of RAM;
+- **ZephCore's own filter** used before: its table and its switch in `prefs.json` stay as they are;
+- **trouble in the first boot and save**: a full volume, and file system calls that fail (under gdb);
+- **going back** to every older firmware, with and without edits there, and returning, for each way a node can
+  have come here: what FILTER.md says is found there, and this version's settings afterwards;
+- **this version's own settings** (dead pairs, scorer, `src=`, `rssi=`) over reboots.
+
+`--only NAME` runs the scenarios whose names start so. Power cuts at every flash write of the first boot are
+`nativesim/powercut/run.sh upgrade`, on the images this step leaves.
+
+It needs seven more builds: `rep-inject-small`, `up-inject` (from the unmodified tree below), `old-f1`,
+`old-f2`, `old-f183`, `old-f190`, and `old-f191`. 1.19.1-f1 has this tree's Zephyr pin, so its tree goes beside
+`zephyr/` (`F191_TREE`, default `/work/ws/zephcore-f191`). The older pairs each need a west workspace at their
+own pin, outside the main one, with their trees exported from the host: 1.18.2-f1 and -f2 (`OLD_WS`, default
+`/work/ws182`), and 1.18.3-f1 and 1.19.0-f1 (`OLD19_WS`, default `/work/ws190`):
 
 ```sh
 git archive 1.18.2-zephcore-f2 zephcore | docker exec -i <container> sh -c 'mkdir -p /work/ws182 && tar x -C /work/ws182'
@@ -238,6 +247,8 @@ git archive 1.18.2-zephcore-f1 zephcore | docker exec -i <container> sh -c 'mkdi
 git archive 1.19.0-zephcore-f1 zephcore | docker exec -i <container> sh -c 'mkdir -p /work/ws190 && tar x -C /work/ws190'
 git archive 1.18.3-zephcore-f1 zephcore | docker exec -i <container> sh -c 'mkdir -p /tmp/f183 && tar x -C /tmp/f183 &&
   mv /tmp/f183/zephcore /work/ws190/zephcore-f183'
+git archive 1.19.1-zephcore-f1 zephcore | docker exec -i <container> sh -c 'mkdir -p /tmp/f191 && tar x -C /tmp/f191 &&
+  mv /tmp/f191/zephcore /work/ws/zephcore-f191'
 docker exec <container> sh -c 'cd /work/ws182 && west init -l zephcore && west update --narrow -o=--depth=1'
 docker exec <container> sh -c 'cd /work/ws190 && west init -l zephcore && west update --narrow -o=--depth=1'
 ```

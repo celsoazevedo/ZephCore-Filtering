@@ -41,6 +41,7 @@ changes every random choice. `SKIP_BUILD=1` reuses the builds. Results: `$OUT/re
 | precise | rep, rep-small, rep-cycles | one save recorded under gdb (`gdbcut.py`); the firmware is then cut at every flash write and erase of it in turn, and images with each op torn are built from the record and booted. Targets: a save near capacity, the first save that compacts the metadata pair, the first that relocates it, the migration, and `erase` |
 | precise-aged | rep, rep-cycles | the same for a save and for `erase`, on the images the save and cycles steps left after hundreds of saves (`--base`) |
 | precise-double | rep-cycles | a second cut, at every op of the save that follows a cut inside the relocating save: once just after its first commit to the root pair (an orphan, so that save runs `lfs_fs_deorphan`), once just before its rename (a stale temp file to remove) (`--base-cut`) |
+| upgrade | rep | the whole first boot, from power-on, of an image each earlier release left (32 rules, 32 channels, and the repeater's other settings, kept by `../upgrade.py`), and the first save after 1.19.1-f1. Each write and erase in turn is cut, torn, and made to fail with -EIO, once and with every later one (`--faults`). The older file stays until `jfilter` holds the settings, and no other file changes |
 
 In the precise step a live cut is a SIGKILL sent while the firmware is stopped at a breakpoint on
 `flash_sim_write` or `flash_sim_erase`, and every live image is compared with the record replayed up to that
