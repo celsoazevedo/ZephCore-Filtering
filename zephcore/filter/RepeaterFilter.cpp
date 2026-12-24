@@ -22,7 +22,7 @@ static_assert(CLI_REMOTE_REPLY_SIZE - 3 >= FILTER_CLI_REPLY_MAX, "a filter reply
 
 namespace {
 
-/* `jfilter ... region=` names, resolved as RegionMap::findByNamePrefix() does. */
+/* `filter ... region=` names, resolved as RegionMap::findByNamePrefix() does. */
 class PacketFilterRegionResolver final : public FilterRegionResolver {
 public:
 	explicit PacketFilterRegionResolver(RegionMap &map) : _map(map) {}
@@ -53,6 +53,25 @@ bool RepeaterMesh::packetFilterDrops(const mesh::Packet *packet)
 	       FILTER_ACT_DROP;
 }
 
+/* Once per reception, before the seen table: the packet's RSSI is still the radio's last (received packets are
+ * processed at once), a reply revives its pairs, and the content verdict covers one packet. */
+void RepeaterMesh::packetFilterReceives(const mesh::Packet *packet)
+{
+	_packet_filter.noteRxRssi(packet, _radio->getLastRSSI());
+	_packet_filter.noteReply(packet, k_uptime_get());
+	_packet_filter.clearContentVerdict();
+}
+
+/* Asked when every other check has passed. False refuses a request to a dead pair; otherwise the packet is relayed. */
+bool RepeaterMesh::packetFilterCommits(const mesh::Packet *packet)
+{
+	const uint64_t now = k_uptime_get();
+	const uint32_t air_ms = _packet_filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
+	if (_packet_filter.refusesRequest(packet, now, self_id.pub_key[0], air_ms)) return false;
+	_packet_filter.onForwardAllowed(packet, now);
+	return true;
+}
+
 int RepeaterMesh::searchChannelsByHash(const uint8_t *hash, mesh::GroupChannel channels[], int max_matches)
 {
 	return _packet_filter.searchChannelsByHash(hash, channels, max_matches);
@@ -71,6 +90,7 @@ void RepeaterMesh::onGroupDataRecv(mesh::Packet *packet, uint8_t type, const mes
 bool RepeaterMesh::handlePacketFilterCommand(const char *command, char *reply)
 {
 	const size_t word = sizeof(FILTER_CLI_WORD) - 1;
+	if (*command == 'j') command++; /* `jfilter`, the word of 1.19.1-f1, is the same command */
 	if (strncmp(command, FILTER_CLI_WORD, word) != 0 || (command[word] != ' ' && command[word] != 0)) return false;
 	const char *args = command + word;
 	while (*args == ' ') args++;
