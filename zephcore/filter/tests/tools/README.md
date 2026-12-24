@@ -7,18 +7,17 @@ filter code on purpose, one change at a time, and checks that a test notices. Ne
 (Python 3.10+, CMake, Ninja, and GCC or Clang). From the repository root:
 
 ```sh
-python3 zephcore/filter/tests/tools/mutate.py                          # every mutant of the five host-built files
+python3 zephcore/filter/tests/tools/mutate.py                          # every mutant of the seven host-built files
 python3 zephcore/filter/tests/tools/mutate.py PacketFilter.cpp         # one file
 python3 zephcore/filter/tests/tools/mutate.py --sample 200 --seed 7    # 200 per file, reproducible
 python3 zephcore/filter/tests/tools/mutate.py --functions 'checkPacket|decideMatch'   # plus every mutant there
 python3 zephcore/filter/tests/tools/mutate.py --list                   # print the mutants, run nothing
 python3 zephcore/filter/tests/tools/mutate.py --only-survivors build-filter-tests/mutation/results.jsonl \
         --sanitize --work build-filter-tests/mutation-asan            # survivors again under ASan + UBSan
-python3 zephcore/filter/tests/tools/mutate.py --capacity small         # at 8 rules / 8 channels / 32 origins
+python3 zephcore/filter/tests/tools/mutate.py --capacity small         # at the sizes of a 64 KB board
 ```
 
-`--capacity` takes what `run.py` takes: `default`, `small`, or `RULES,CHANNELS,ORIGINS` (2..32, 2..32,
-1..4096).
+`--capacity` takes what `run.py` takes (see [../README.md](../README.md)).
 
 It never writes to the source tree. It snapshots `zephcore/` and `tests/` into the work directory (default
 `build-filter-tests/mutation/`), gives each of `--jobs` workers its own copy and Ninja build, and for each

@@ -26,7 +26,7 @@ namespace {
 
 uint32_t pick(uint32_t &seed, uint32_t n)
 {
-	return nextRandom(seed) % n;
+	return (nextRandom(seed) >> 16) % n;   /* an LCG: its low bits repeat after a few draws */
 }
 
 int smaller(int a, int b)

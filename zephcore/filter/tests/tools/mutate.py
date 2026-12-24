@@ -30,9 +30,10 @@ sys.path.insert(0, str(TESTS))
 import capacity as caplib  # noqa: E402
 
 FILTER_REL = "zephcore/filter"
-DEFAULT_FILES = ["FilterPattern.cpp", "FilterCodec.cpp", "AdvertLimiter.cpp", "PacketFilter.cpp", "FilterCli.cpp"]
-SHORT = {"FilterPattern.cpp": "FP", "FilterCodec.cpp": "FC", "AdvertLimiter.cpp": "AL",
-         "PacketFilter.cpp": "PF", "FilterCli.cpp": "CLI"}
+DEFAULT_FILES = ["FilterPattern.cpp", "FilterCodec.cpp", "AdvertLimiter.cpp", "DeadPairs.cpp", "SpamScorer.cpp",
+                 "PacketFilter.cpp", "FilterCli.cpp"]
+SHORT = {"FilterPattern.cpp": "FP", "FilterCodec.cpp": "FC", "AdvertLimiter.cpp": "AL", "DeadPairs.cpp": "DP",
+         "SpamScorer.cpp": "SS", "PacketFilter.cpp": "PF", "FilterCli.cpp": "CLI"}
 CASE_TIMEOUT_MIN = 10.0
 CASE_TIMEOUT_FACTOR = 20.0
 BUILD_TIMEOUT = 600
@@ -187,7 +188,7 @@ def constant_groups(src_root: Path) -> dict[str, list[str]]:
         ("PAYLOAD_TYPE_", r"PAYLOAD_TYPE_\w+$"),
         ("ROUTE_TYPE_", r"ROUTE_TYPE_\w+$"),
         ("LEN", r"FILTER_(SENDER|TEXT|REGIONS|CHAN_NAME|CHAN_SECRET)_LEN$"),
-        ("CAP", r"FILTER_(MAX_RULES|MAX_CHANNELS|ADVERT_CACHE_SIZE)$"),
+        ("CAP", r"FILTER_(MAX_RULES|MAX_CHANNELS|ADVERT_BUCKET_BYTES|DEADPAIR_SLOTS)$"),
         ("R_", r"R_[A-Z_]+$"),
         ("C_", r"C_[A-Z_]+$"),
     ]
@@ -574,13 +575,15 @@ class Worker:
         self.dirty: str | None = None
 
     def configure(self) -> dict:
-        caps = ("", "", "") if self.capacity is None else tuple(map(str, self.capacity))
+        caps = ("",) * len(caplib.NAMES) if self.capacity is None else tuple(map(str, self.capacity))
         cmd = [self.tools["cmake"], "-S", self.tree / FILTER_REL / "tests", "-B", self.build, "-G", "Ninja",
                "-DCMAKE_BUILD_TYPE=Debug", f"-DCMAKE_MAKE_PROGRAM={self.tools['ninja']}",
                f"-DCMAKE_CXX_COMPILER={self.tools['cxx']}",
                f"-DFILTER_TEST_SANITIZERS={'ON' if self.sanitize else 'OFF'}",
                f"-DFILTER_TEST_MAX_RULES={caps[0]}", f"-DFILTER_TEST_MAX_CHANNELS={caps[1]}",
-               f"-DFILTER_TEST_ADVERT_CACHE_SIZE={caps[2]}"]
+               f"-DFILTER_TEST_ADVERT_BUCKET_BYTES={caps[2]}", f"-DFILTER_TEST_DEADPAIR_SLOTS={caps[3]}",
+               f"-DFILTER_TEST_SPAM={caps[4]}",
+               f"-DFILTER_TEST_SMALL_CAPACITY={caplib.text(caplib.PRESETS['small'])}"]
         if self.tools["cc"]:
             cmd.append(f"-DCMAKE_C_COMPILER={self.tools['cc']}")
         p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
@@ -632,7 +635,7 @@ def test_env(sanitize: bool) -> dict:
 # ---------------------------------------------------------------------------- driver
 
 def parse_capacity(text: str | None):
-    """None for the default (FilterConfig.h's fallbacks), else (rules, channels, origins)."""
+    """None for the default (FilterConfig.h's fallbacks), else the five numbers of capacity.py."""
     try:
         caps = caplib.parse(text or "default")
     except ValueError as exc:
@@ -725,7 +728,7 @@ def write_report(out_dir: Path, mutants: list[Mutant], results: list[dict], sour
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("files", nargs="*", help="Production files in zephcore/filter/ (default: the five host-built .cpp)")
+    ap.add_argument("files", nargs="*", help="Production files in zephcore/filter/ (default: the seven host-built .cpp)")
     ap.add_argument("--source", default=str(ROOT), help="Tree to copy zephcore/ and tests/ from (default: this repo)")
     ap.add_argument("--work", default=str(ROOT / "build-filter-tests" / "mutation"),
                     help="Work directory: worker copies, results.jsonl, report.md")
