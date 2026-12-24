@@ -14,24 +14,31 @@ revision on that base (see [DESIGN.md](DESIGN.md) §7).
 
 - The command is `filter` again. `jfilter`, the word of 1.19.1-zephcore-f1, still works. [PARITY.md](PARITY.md) #14.
 - ZephCore's own request filter (`FwdFilter`) is left out of repeater builds. Its table (`/lfs/repeater/filter`) and its
-  setting stay on the node, unused, for a return to ZephCore. `filter dead` and `filter top` are gone with it.
+  setting stay on the node, unused, for a return to ZephCore. `filter status`, `filter dead`, and `filter top` are gone
+  with it, and `filter on`, `filter off`, and `filter clear` act on this filter.
+- Diagnostic builds (packet logging) no longer print ZephCore's `DEAD` and `FLT` lines, and nothing takes their place.
 - From the reference's `v1.19.0-dev.6`:
   - `filter deadpair`: holds back flood requests whose target never answers, as ZephCore's filter did. Off by default.
   - `filter spam`: scores channel messages by how they are sent, and can drop floods (`shadow` or `drop`). Off by
-    default, and not built on boards with 64 KB of RAM or less.
+    default, and not built on boards with 64 KB of RAM or less, nor in builds with the MQTT uplink, which we do not
+    publish.
   - Rule conditions `src=` (the sender's first key byte) and `rssi=` (signal strength in dBm).
   - `filter insert` and `filter replace`.
   - The advert limit remembers nodes in a Bloom filter: no fixed number of nodes, a window up to about a seventh longer
-    than set, and a small chance of holding back a node not seen before. The status shows `cache N`, without a capacity.
+    than set, and a small chance of holding back a node not seen before. Boards with 64 KB of RAM or less limit about
+    220 nodes per window. The status shows `cache N`, without a capacity.
   - Not followed: his short error texts. [PARITY.md](PARITY.md) #15.
 - The settings file keeps its name and its version 7 layout. New settings go in a block at its end, written only when
   one is used. [PARITY.md](PARITY.md) #16.
-- Settings from every earlier release are kept. Going back to 1.19.1-zephcore-f1 keeps the rules, but those with `src=`
-  or `rssi=` are switched off there and have lost that condition.
-- <CHECK: a flash error while settings move from a 1.18.2 release no longer loses them, as ZephCore's filter no longer
-  overwrites the old file.>
-- `CONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE` is gone. New: `CONFIG_ZEPHCORE_FILTER_SPAM` and <CHECK: the other new
-  symbols>.
+- Group messages are decrypted only while the scorer is on, or an enabled rule can match them. [PARITY.md](PARITY.md)
+  #20.
+- Settings from every earlier release are kept. A flash error while they move from a 1.18.2 release no longer risks
+  them: nothing overwrites the old file any more.
+- Going back to 1.19.1-zephcore-f1 keeps the rules, but those with `src=` or `rssi=` are switched off there and have
+  lost that condition. Going back further can bring back the settings a node had when it left 1.18.2, on/off switch
+  included, if it has run neither ZephCore 1.19.1 nor 1.19.1-zephcore-f1 since.
+- `CONFIG_ZEPHCORE_FILTER_ADVERT_CACHE_SIZE` is gone. New: `CONFIG_ZEPHCORE_FILTER_ADVERT_BUCKET_BYTES`,
+  `CONFIG_ZEPHCORE_FILTER_DEADPAIR_SLOTS`, and `CONFIG_ZEPHCORE_FILTER_SPAM`.
 
 ## 1.19.1-zephcore-f1 (released 2026-12-17)
 

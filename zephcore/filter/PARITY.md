@@ -57,13 +57,15 @@ filter; they are not here, and their effect on it is not listed.
     unchanged.
 17. **Scorer memory.** His: 4 KB of heap, taken when the scorer is switched on; when that fails, it scores nothing.
     Here: the same tables inside the filter object, cleared when it is switched off. Why: no heap in the filter.
-18. **No scorer in small builds.** His: in every build. Here: left out with 64 KB of RAM or less; `filter spam` answers
-    `Err - no spam scorer in this build`, and a saved mode is kept in the file. Why: RAM.
+18. **No scorer in some builds.** His: in every build. Here: left out with 64 KB of RAM or less, and in builds with the
+    MQTT uplink; `filter spam` answers `Err - no spam scorer in this build`, and a saved mode is kept in the file. Why:
+    RAM.
 19. **Capacity of the new tables.** His: 4 KB of advert memory, 128 dead pairs, and 32 RSSI slots everywhere. Here: the
     same advert memory and dead pairs, through Kconfig, but 512 bytes of advert memory on boards with 64 KB of RAM or
-    less, and one RSSI slot on every board. Why: RAM. A smaller advert memory mistakes one node for another more often.
-    One RSSI is enough, as ZephCore finishes each packet before it reads the next; his `rxdelay` (off by default) can
-    hold packets back.
+    less, and one RSSI slot on every board. Why: RAM. Each of the 8 slices of the small memory records 32 nodes at most,
+    so about 220 nodes are limited in one window and the adverts of any others are relayed; without that cap, a full
+    memory would hold back nodes it has never relayed. His has no cap, at 8 times the size. One RSSI is enough, as
+    ZephCore finishes each packet before it reads the next; his `rxdelay` (off by default) can hold packets back.
 20. **Decryption.** Nothing changes for a user, except less work per message. His: decrypts group messages on every
     stored channel while the filter is on, even with no rules. Here: only while the scorer is on, or an enabled rule can
     match a group packet (one without `type=` can). Why: power. Without either, reading the message changes nothing.
@@ -71,7 +73,7 @@ filter; they are not here, and their effect on it is not listed.
     (`sender=abcdef sender=ab`) can pick other packets after a reboot, as his file drops what the first one left behind.
     Here: it picks the same ones. Why: version 7 stores the whole field.
 
-The rest come from ZephCore's radio drivers, mesh core, and console, not from the filter:
+Numbers 22 to 26 come from ZephCore's radio drivers, mesh core, and console, not from the filter:
 
 22. **`rssi=` to the dB.** A limit can act 1 dB apart. His: a reading of -100.5 dBm counts as -101. Here: as -100.
     Why: ZephCore's radio drivers report whole dBm, without the half.
@@ -89,6 +91,13 @@ The rest come from ZephCore's radio drivers, mesh core, and console, not from th
 26. **Long commands over USB.** His: a line is cut at 158 characters and run, and the rest becomes the next command.
     Here: all 184 characters after `filter ` work, and a longer command is refused whole. Why: ZephCore's console takes
     longer lines.
+
+And one more in the filter:
+
+27. **Scorer after `filter on`.** His: the scorer's warm-up runs while his filter is off, so after `filter off`,
+    `filter spam drop`, 6 hours, and `filter on`, it counts as warmed up without knowing anybody, and can drop ordinary
+    messages that arrive close together. Here: `filter on` starts the scorer afresh, as switching the scorer on does.
+    Why: our filter starts off (#13), so that order of commands is a natural one.
 
 ## Same on purpose
 
@@ -114,4 +123,9 @@ Odd, but kept so that both firmwares decide the same:
   pairs.
 - The scorer flags messages while it warms up and while a rule decides them, so `flagged` can be higher than what
   `drop` would drop.
+- The scorer's warm-up ends after 6 hours even if it has heard few names, such as after a reboot before a quiet night.
+  It can then drop ordinary messages that arrive close together, as every name looks new.
+- A drop rule without conditions is accepted, so `filter add action=drop` or `filter replace 0 action=drop` drops
+  everything that reaches it.
+- A `throttle=` pass is spent even if the packet is then refused for another reason, such as the hop limit.
 - `filter deadpair off` keeps the pairs learned so far; `filter spam off` forgets what was learned.
