@@ -642,18 +642,19 @@ bool RepeaterMesh::allowPacketForward(const mesh::Packet *packet) {
     }
   }
   if (!roleAllowsForward(packet)) return false;
+#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
+  // ZEPHCORE: the packet filter's dead pairs, in place of upstream's; its last word, so also the commit.
+  if (!packetFilterCommits(packet)) return false;
+#else
   if (packet->isRouteFlood()) {
     bool refused = _filter.onRequest(packet, filterNow(), _prefs.fwd_filter, self_id.pub_key[0]);
     packetLogRequest(packet, refused);
     if (refused) return false;
   }
+#endif
   if (packet->isRouteFlood() && _prefs.twin_guard) {
     _shared.twins.noteForward(packet, pathHasSelf(packet), now);
   }
-#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
-  // ZEPHCORE: every stock check passed, so the packet is relayed.
-  _packet_filter.onForwardAllowed(packet, k_uptime_get());
-#endif
   return true;
 }
 
@@ -676,6 +677,7 @@ bool RepeaterMesh::filterRecvFloodPacket(mesh::Packet* packet) {
   return false;
 }
 
+#if !IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
 // ZEPHCORE: ours. The dead-pair table in /lfs/repeater/filter, streamed record
 // by record. A file that is not a valid table is rewritten empty, once.
 static bool filter_get(uint8_t* buf, size_t len, void* ctx) {
@@ -823,6 +825,7 @@ void RepeaterMesh::packetLogRequest(const mesh::Packet* packet, bool refused) {
   (void)refused;
 #endif
 }
+#endif /* !CONFIG_ZEPHCORE_PACKET_FILTER */
 
 // ZEPHCORE: ours. Zephyr clock formatting.
 const char* RepeaterMesh::getLogDateTime() {
@@ -914,6 +917,9 @@ uint32_t RepeaterMesh::getDirectRetransmitDelay(const mesh::Packet* packet) {
 // ZEPHCORE: ours. Also records whether the packet was an unscoped flood; a
 // transport flood with code 0 is one, wildcard deny included (UPSTREAM_TRACKER 01f9293b).
 mesh::DispatcherAction RepeaterMesh::onRecvPacket(mesh::Packet* pkt) {
+#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
+  packetFilterReceives(pkt);  // ZEPHCORE: first, while the radio's last RSSI is this packet's
+#endif
   // Determine the request packet's region so sendFloodReply() can echo the same
   // scope. Runs for every packet (not just floods) so recv_pkt_region is cleared
   // for direct packets instead of inheriting the last flood's region.
@@ -929,10 +935,8 @@ mesh::DispatcherAction RepeaterMesh::onRecvPacket(mesh::Packet* pkt) {
   } else {
     recv_pkt_region = nullptr;
   }
+#if !IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
   _filter.noteReply(pkt, filterNow());  // ZEPHCORE: before dedup, flood or direct
-#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
-  // ZEPHCORE: the packet filter's content verdict covers one packet.
-  _packet_filter.clearContentVerdict();
 #endif
   return Mesh::onRecvPacket(pkt);
 }
@@ -1351,7 +1355,7 @@ void RepeaterMesh::begin(RepeaterDataStore* store) {
     region_map.load(_store->getFS());
 #if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
     loadPacketFilter();
-#endif
+#else
     _filter_routine_at = futureMillis(FILTER_SAVE_MS);  // ZEPHCORE
     loadFilter();
     _filter_tick_at = futureMillis(FILTER_TICK_MS);
@@ -1359,6 +1363,7 @@ void RepeaterMesh::begin(RepeaterDataStore* store) {
     _filter.setEventHook(filter_log_event, nullptr);
 #endif
     filterLogTable();
+#endif
   }
 
   // establish default-scope from persisted default region (if any)
@@ -1645,7 +1650,7 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
   if (handlePacketFilterCommand(command, reply)) {
     return;
   }
-#endif
+#else
 
   // ZEPHCORE: `filter ...` (dead-pair filter). The switch is a pref; the
   // table is kept and grows whether it is on or off.
@@ -1663,6 +1668,7 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
     }
     if (res != FwdFilter::CMD_NOT_OURS) return;
   }
+#endif
 
   // ACL commands - supports BOTH formats for app compatibility:
   //   Old Arduino: setperm {pubkey-hex} {permissions}   (pubkey is long, perms is short)
@@ -1765,9 +1771,6 @@ void RepeaterMesh::loop() {
     acl.save(_store->getFS());
     dirty_contacts_expiry = 0;
   }
-#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
-  runPacketFilterSave();
-#endif
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK) && IS_ENABLED(CONFIG_MQTT_LIB)
   /* MQTT (re)connected — publish the initial "online" status here on the main
@@ -1786,7 +1789,11 @@ void RepeaterMesh::loop() {
 #endif
 
   timeSyncTick();
+#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
+  runPacketFilterSave();
+#else
   if (_loads_shared) filterTick();  // ZEPHCORE: once per node
+#endif
 
   uint32_t now = k_uptime_get();
   uptime_millis += now - last_millis;

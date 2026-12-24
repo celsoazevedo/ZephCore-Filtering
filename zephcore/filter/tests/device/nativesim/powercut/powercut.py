@@ -19,12 +19,10 @@ torture: each worker owns a flash image near the filter's capacity. A cycle boot
 types a random edit burst and cuts power at a random moment: 60% between 2.9 and 3.3 s after the last edit
 (the save is due at 3 s), 40% anywhere from the first command to 4 s after the last. Kinds:
   save     filter edits only
-  others   filter edits mixed with `setperm` (ACL saved 5 s later, arranged to fall due with the filter save),
-           `set name`, and ZephCore's own `filter clear`, `filter off`, or `filter on` (its table, at the
-           filter's old file name, or the prefs) typed just before the save; the node name is checked too
+  others   filter edits mixed with `setperm` (ACL saved 5 s later, arranged to fall due with the filter save)
+           and `set name` typed just before the save; the node name is checked too
   migrate  no jfilter, and the old file <base>/filter of f2 or <base>/filter_cfg of 1.18.3-f1 to 1.19.0-f1; the
-           cut lands in the boot that moves it to jfilter, then deletes filter_cfg or, for the old file, in which
-           ZephCore's own filter then writes its table over it
+           cut lands in the boot that moves it to jfilter, then deletes filter_cfg; the old file stays as it was
   erase    `erase` (format and reboot), with or without unsaved edits, cut at a random moment after it
 precise: one save is recorded under gdb (every flash write and erase, gdbcut.py); then the firmware is cut at
 each of them in turn (a SIGKILL while stopped at the op), and images with each op torn (a prefix written,
@@ -148,8 +146,8 @@ class Worker:
 		ct = self.rng.randint(max(1, st["max_chans"] - 3), st["max_chans"])
 		cmds = self.gen.fill_cmds(rt, ct)
 		if self.rng.random() < 0.5:
-			cmds.append(("jfilter on", self.model.cmd("jfilter on")))
-		cmds.append(("jfilter ratelimit advert 48", self.model.cmd("jfilter ratelimit advert 48")))
+			cmds.append(("filter on", self.model.cmd("filter on")))
+		cmds.append(("filter ratelimit advert 48", self.model.cmd("filter ratelimit advert 48")))
 		mark = self.t.out_mark()
 		for line, want in cmds:
 			send(con, line, want)
@@ -177,14 +175,10 @@ class Worker:
 			steps.append((c, self.model.cmd(c), None))
 		if others:
 			hours = self.model.status()["hours"]
-			c = "jfilter ratelimit advert %d" % self.rng.choice([h for h in (1, 2, 24, 48, 168, 720) if h != hours])
+			c = "filter ratelimit advert %d" % self.rng.choice([h for h in (1, 2, 24, 48, 168, 720) if h != hours])
 			steps.append((c, self.model.cmd(c), ("t0", 2.0 + self.rng.uniform(-0.3, 0.3)) if acl else None))
-			r = self.rng.random()
-			if r < 0.4:
+			if self.rng.random() < 0.7:
 				steps.append(("set name pc%d" % self.rng.randrange(10 ** 6), None, ("last", self.rng.uniform(2.5, 3.1))))
-			elif r < 0.7:
-				up = self.rng.choice(["filter clear", "filter off", "filter on"])   # ZephCore's own filter
-				steps.append((up, None, ("last", self.rng.uniform(2.5, 3.1))))
 		return steps
 
 	def cycle_save(self, others):
@@ -363,20 +357,13 @@ class Worker:
 		if cfg not in (None, data):
 			self.violation("jfilter is %s, the moved file %s" % (pl.hexs(cfg), pl.hexs(data)), info)
 			return False
-		if source == "legacy":
-			# ZephCore's own filter writes its table over the old file at the same boot, after the move
-			if old not in (data, pl.UP_EMPTY) or (cfg is None and old != data) or prev is not None:
-				self.violation("old file is %s, jfilter %s, filter_cfg %s; was %s" % (
-					pl.hexs(old), pl.hexs(cfg), pl.hexs(prev), pl.hexs(data)), info)
-				return False
-			outcome = "not-moved" if cfg is None else "moved" if old == data else "moved+replaced"
-		else:
-			# filter_cfg is deleted only once jfilter is in place; the old name is left as it was
-			if prev not in (data, None) or (cfg is None and prev != data) or old != old0:
-				self.violation("filter_cfg is %s, jfilter %s, old file %s; was %s" % (
-					pl.hexs(prev), pl.hexs(cfg), pl.hexs(old), pl.hexs(data)), info)
-				return False
-			outcome = "not-moved" if cfg is None else "moved" if prev == data else "moved+deleted"
+		# the old file is never touched; filter_cfg is deleted only once jfilter is in place
+		prev_ok = prev is None if source == "legacy" else prev == data or (prev is None and cfg is not None)
+		if old != old0 or not prev_ok:
+			self.violation("jfilter %s, old file %s, filter_cfg %s; the moved file %s, old file before %s" % (
+				pl.hexs(cfg), pl.hexs(old), pl.hexs(prev), pl.hexs(data), pl.hexs(old0)), info)
+			return False
+		outcome = "not-moved" if cfg is None else "moved+deleted" if source == "prev" and prev is None else "moved"
 		self.model.load(data)
 		con = self.t.boot()
 		fail = check_boot(con, self.t, self.model, full=(self.cycle % 2 == 0))
@@ -389,11 +376,10 @@ class Worker:
 			self.violation("next boot %s the move after a cut that left it %s" % ("redid" if moved_log else "skipped",
 											   outcome), info)
 			return False
-		want_old = pl.UP_EMPTY if source == "legacy" else old0
-		if self.img.get(pl.CFG) != data or self.img.get(pl.OLD) != want_old or self.img.get(pl.PREV) is not None:
+		if self.img.get(pl.CFG) != data or self.img.get(pl.OLD) != old0 or self.img.get(pl.PREV) is not None:
 			self.violation("after the next boot: jfilter %s, old %s, filter_cfg %s; want %s, %s, absent" % (
 				pl.hexs(self.img.get(pl.CFG)), pl.hexs(self.img.get(pl.OLD)), pl.hexs(self.img.get(pl.PREV)),
-				pl.hexs(data), pl.hexs(want_old)), info)
+				pl.hexs(data), pl.hexs(old0)), info)
 			return False
 		self.rec.add({"w": self.wid, "c": self.cycle, "kind": "migrate", "source": source, "outcome": outcome,
 			      "delay": delay, "tmp": tmp is not None, "lo": lo, "hi": hi, "n": len(data)})
@@ -689,7 +675,7 @@ class Precise:
 		m = self.model()
 		m.load(self.s_old)
 		hours = m.status()["hours"]
-		self.trigger_line = "jfilter ratelimit advert %d" % (hours % 720 + 1)
+		self.trigger_line = "filter ratelimit advert %d" % (hours % 720 + 1)
 		m.cmd(self.trigger_line)
 		self.s_new = m.saved()
 
@@ -810,7 +796,7 @@ class Precise:
 			# the next edit is saved and survives a boot: the cut left a volume that still works
 			first_boot = state is None or (self.target == "migrate" and cfg is None)
 			mark = t.out_mark()
-			line = "jfilter ratelimit advert %d" % (m.status()["hours"] % 720 + 3)
+			line = "filter ratelimit advert %d" % (m.status()["hours"] % 720 + 3)
 			send(con, line, m.cmd(line))
 			if not t.wait_out("Saved filter", mark, 8):
 				return dict(res, outcome="VIOLATION", what="no save after the cut (first boot %s)" % first_boot)
@@ -1012,8 +998,8 @@ def replay(a):
 			w = argparse.Namespace(exe=a.exe)
 			Worker.cut_boot(argparse.Namespace(a=w, t=t, dir=work), info["delay"])
 			cfg, now = img.get(pl.CFG), img.get(src)
-			left = (data, pl.UP_EMPTY) if src == pl.OLD else (data, None)
-			out = ("VIOLATION" if now not in left or (cfg is None and now != data) or cfg not in (None, data) else
+			gone = now is None and src == pl.PREV and cfg is not None      # deleted once jfilter was written
+			out = ("VIOLATION" if (now != data and not gone) or cfg not in (None, data) else
 			       "not-moved" if cfg is None else "moved")
 		else:
 			saved = img.get(pl.CFG)

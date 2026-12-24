@@ -187,9 +187,9 @@ class SimBoard:
     Each command is recorded; the commands in `interrupt_at` (a command, or a command and which occurrence of
     it) raise KeyboardInterrupt, once each, in order."""
 
-    READ_ONLY = ("jfilter", "jfilter list", "jfilter chan list", "ver", "region", "get repeat", "get public.key",
+    READ_ONLY = ("filter", "filter list", "filter chan list", "ver", "region", "get repeat", "get public.key",
                  "get name")
-    EDITS = ("jfilter clear", "jfilter add ", "jfilter chan del ", "jfilter chan add ", "jfilter ratelimit advert ")
+    EDITS = ("filter clear", "filter add ", "filter chan del ", "filter chan add ", "filter ratelimit advert ")
 
     def __init__(self, on=False, rules=(), chans=(("Public", "11"),), hours=0, interrupt_at=(), close_at=None):
         self.on, self.rules, self.chans, self.hours = on, list(rules), list(chans), hours
@@ -223,8 +223,8 @@ class SimBoard:
 
     def changed_by(self):
         """The commands sent that change something."""
-        return [c for c in self.sent if c not in self.READ_ONLY and not c.startswith("jfilter list ") and
-                not c.startswith("jfilter chan list ")]
+        return [c for c in self.sent if c not in self.READ_ONLY and not c.startswith("filter list ") and
+                not c.startswith("filter chan list ")]
 
     def cmd(self, line, **kw):
         line = line.decode("latin-1") if isinstance(line, bytes) else line
@@ -242,38 +242,38 @@ class SimBoard:
         r = devlib.Reply(line)
         out = self.answer(line)
         r.text = None if out is None else out.encode("latin-1")
-        if line.startswith(self.EDITS) or (line in ("jfilter on", "jfilter off") and self.on != before):
+        if line.startswith(self.EDITS) or (line in ("filter on", "filter off") and self.on != before):
             self.edit_at = CLOCK.t
         return r
 
     def answer(self, line):
-        if line == "jfilter":
+        if line == "filter":
             return "%s; rules %d/32; chans %d/32; ratelimit advert %dh; cache 0/512; limiter 0; aborted 0" % (
                 "on" if self.on else "off", len(self.rules), len(self.chans), self.hours)
-        if line.startswith("jfilter list"):
+        if line.startswith("filter list"):
             return "\n".join("%d: %s" % (i, r) for i, r in enumerate(self.rules)) or "no rules"
-        if line.startswith("jfilter chan list"):
+        if line.startswith("filter chan list"):
             return " ".join("%d:%s:%s" % (i, n, h) for i, (n, h) in enumerate(self.chans)) or "no channels"
-        if line in ("jfilter on", "jfilter off"):
-            self.on = line == "jfilter on"
+        if line in ("filter on", "filter off"):
+            self.on = line == "filter on"
             return "OK - filter " + line.split()[1]
-        if line == "jfilter clear":
+        if line == "filter clear":
             self.rules = []
             return "OK - rules cleared (chans kept)"
-        if line.startswith("jfilter add "):
-            self.rules.append("drop " + line[len("jfilter add "):])
+        if line.startswith("filter add "):
+            self.rules.append("drop " + line[len("filter add "):])
             return "OK - rule %d added" % (len(self.rules) - 1)
-        if line.startswith("jfilter chan del "):
-            name = line[len("jfilter chan del "):]
+        if line.startswith("filter chan del "):
+            name = line[len("filter chan del "):]
             self.chans = [c for c in self.chans if c[0] != name.strip('"')]
             return "OK - chan %s deleted" % name
-        if line.startswith("jfilter chan add Public "):
+        if line.startswith("filter chan add Public "):
             self.chans.append(("Public", "11"))
             return "OK - chan Public h=11"
-        if line.startswith("jfilter ratelimit advert "):
-            self.hours = int(line[len("jfilter ratelimit advert "):])
+        if line.startswith("filter ratelimit advert "):
+            self.hours = int(line[len("filter ratelimit advert "):])
             return "OK - advert ratelimit %dh" % self.hours
-        if line in ("jfilter ratelimit clear", "jfilter stats reset"):
+        if line in ("filter ratelimit clear", "filter stats reset"):
             return "OK - advert cache cleared" if line.endswith("clear") else "OK - filter stats reset"
         if line == "ver":
             return "1.18.2-zephcore-f2 (Build: 1-Dec-2026)"
@@ -365,7 +365,7 @@ def test_fresh_state():
     expect("fresh: off, Public only", (devlib.is_fresh(snap), devlib.fresh_diff(snap)), (True, []))
     expect("f1 board: on is the only difference", devlib.fresh_diff(devlib.filter_snapshot(f1_board())),
            ["the filter is on (as a board that ran 1.18.2-zephcore-f1 saves at its first boot, or because "
-            "`jfilter on` was typed)"])
+            "`filter on` was typed)"])
     expect("owner's config: every difference named", len(devlib.fresh_diff(devlib.filter_snapshot(owner_board()))), 4)
     snap["on"], snap["status"] = None, "Unknown command"
     expect("no status line is not fresh", devlib.is_fresh(snap), False)
@@ -393,7 +393,7 @@ def test_preflight_restore():
         ran = check.preflight(ctx)
     expect("preflight with --discard-filter-config: reset and saved before any check",
            (ran, b.fresh(), b.saved == FRESH, ctx.dirty), (True, True, True, True))
-    b.cmd("jfilter on")
+    b.cmd("filter on")
     b.cmd("set repeat off")
     b.cmd("set name Rep-fc")
     b.regions = ["FiltTest"]
@@ -416,19 +416,19 @@ def test_salvage():
     def group(ctx):
         check.repeat_guard(ctx)
         ctx.dirty = True
-        ctx.cmd("jfilter on")
-        ctx.cmd("jfilter add type=advert")
-        ctx.cmd("jfilter ratelimit advert 3")
+        ctx.cmd("filter on")
+        ctx.cmd("filter add type=advert")
+        ctx.cmd("filter ratelimit advert 3")
         check.time.sleep(4)                     # the changed state is what the file holds
         if ctx.args.only == "boom":
             raise RuntimeError("a bug in the tool")
-        ctx.cmd("jfilter add type=ack")          # interrupted here
+        ctx.cmd("filter add type=ack")          # interrupted here
 
-    public = "jfilter chan add Public %s" % devlib.PUBLIC_PSK_HEX
-    cases = (("ctrl-c", [(("ctrl-c", group),)], {"interrupt_at": "jfilter add type=ack"}, 130),
-             ("boom", [(("boom", group),)], {"interrupt_at": "jfilter add type=ack"}, 1),
+    public = "filter chan add Public %s" % devlib.PUBLIC_PSK_HEX
+    cases = (("ctrl-c", [(("ctrl-c", group),)], {"interrupt_at": "filter add type=ack"}, 130),
+             ("boom", [(("boom", group),)], {"interrupt_at": "filter add type=ack"}, 1),
              ("ctrl-c, link closed by a reboot during the restore", [(("ctrl-c", group),)],
-              {"interrupt_at": "jfilter add type=ack", "close_at": "jfilter clear"}, 130),
+              {"interrupt_at": "filter add type=ack", "close_at": "filter clear"}, 130),
              ("capacity, interrupted between deleting Public and adding it back", None,
               {"interrupt_at": public}, 130))
     try:
@@ -459,9 +459,9 @@ def test_shadow_interrupted():
     shadow.time = NoTime()
     real_target, real_find = devlib.SerialTarget, devlib.find_filter_native
     devlib.SerialTarget, devlib.find_filter_native = SimTarget, lambda *a: "filter_native"
-    stop = ("jfilter stats reset", 2)           # record()'s: after the rules, saved during the settling time
+    stop = ("filter stats reset", 2)           # record()'s: after the rules, saved during the settling time
     try:
-        for label, stops in (("once", [stop]), ("again during its restore", [stop, ("jfilter chan del Public", 2)])):
+        for label, stops in (("once", [stop]), ("again during its restore", [stop, ("filter chan del Public", 2)])):
             board = SimBoard(interrupt_at=stops)
             SimTarget.board = board
             sys.argv = ["shadow.py", "--port", "SIM", "--minutes", "0.01",
@@ -525,7 +525,7 @@ def test_replay(fn_exe):
         lines.append("0: RX, len=%d (type=%d, route=F, payload_len=%d) SNR=0 RSSI=-80 score=1000 time=50 "
                      "hash=%016X" % (len(w), (w[0] >> 2) & 15, len(w) - 2, i))
     cap = {"node_pub": node.hex(), "packets": lines, "history": [],
-           "setup": ["jfilter add type=msg action=forward", "jfilter add sender=^Bob$ action=forward"],
+           "setup": ["filter add type=msg action=forward", "filter add sender=^Bob$ action=forward"],
            "device_hits": {"0": 3, "1": 1}}
     out = []
     ok, exact = shadow.compare(cap, fn_exe, out=out.append)
