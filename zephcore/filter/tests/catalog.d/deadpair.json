@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "profile": "quick",
+  "cases": [
+    {
+      "id": "FILT-DEADPAIR-001",
+      "name": "A pair is dead after 8 unanswered requests over 2 h, and then one request an hour passes",
+      "source": "zephcore/filter/tests/unit/deadpair_rule_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-002",
+      "name": "Streak, span and hold at their limits and one below, and both saturating counts",
+      "source": "zephcore/filter/tests/unit/deadpair_rule_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-003",
+      "name": "A RESPONSE, PATH or TXT_MSG from the target to the requester revives the pair, on any route; nothing else does",
+      "source": "zephcore/filter/tests/unit/deadpair_rule_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-004",
+      "name": "ANON_REQ pairs are keyed by four key bytes, REQ pairs by one, and a reply revives all it could answer",
+      "source": "zephcore/filter/tests/unit/deadpair_rule_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-005",
+      "name": "Only a flood REQ or ANON_REQ to another node is tracked, from its shortest valid length on",
+      "source": "zephcore/filter/tests/unit/deadpair_rule_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-006",
+      "name": "Off learns, refuses and revives nothing and keeps the table; clear, reset and resetCounters",
+      "source": "zephcore/filter/tests/unit/deadpair_rule_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-007",
+      "name": "Refusals count by request type, probes and timeouts on their own, and each pair on its own",
+      "source": "zephcore/filter/tests/unit/deadpair_rule_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-008",
+      "name": "Hourly: rates halve and spans are latched; a pair unheard for 7 days is forgotten, not a minute sooner",
+      "source": "zephcore/filter/tests/unit/deadpair_rule_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-009",
+      "name": "A full table gives up, in order: a free slot, live before recently dead, the lowest streak plus rate, the longest unheard, the first",
+      "source": "zephcore/filter/tests/unit/deadpair_rule_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-010",
+      "name": "A dead pair outranks any live one for 6 hours after it was last heard, and then no longer",
+      "source": "zephcore/filter/tests/unit/deadpair_rule_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-020",
+      "name": "After any idle gap, across the minute clock's wrap too, a pair is as it was or, from 7 days on, forgotten",
+      "source": "zephcore/filter/tests/unit/deadpair_time_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-021",
+      "name": "Every gap from 1 minute to three wraps: a dead pair is refused in the hold only, probed for a week, and new after it",
+      "source": "zephcore/filter/tests/unit/deadpair_time_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-022",
+      "name": "A table switched off for a gap ages as if idle, whatever arrives meanwhile, and shows no old time as recent",
+      "source": "zephcore/filter/tests/unit/deadpair_time_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-023",
+      "name": "A poller nobody answers gets one request through per hold for 200 days, whatever its period",
+      "source": "zephcore/filter/tests/unit/deadpair_time_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-024",
+      "name": "Months of replies without a request keep a pair, and its old streak times count for nothing afterwards",
+      "source": "zephcore/filter/tests/unit/deadpair_time_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-025",
+      "name": "The same traffic gets the same answers and the same table at any uptime",
+      "source": "zephcore/filter/tests/unit/deadpair_time_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-040",
+      "name": "Months of random traffic agree with a 64-bit model of the rule: a table with room",
+      "source": "zephcore/filter/tests/unit/deadpair_compare_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-041",
+      "name": "Months of random traffic agree with a 64-bit model of the rule: a table that overflows all the time",
+      "source": "zephcore/filter/tests/unit/deadpair_compare_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-050",
+      "name": "The same decisions, slots, and counters as ZephCore's own filter over months: a table with room",
+      "source": "zephcore/filter/tests/unit/deadpair_compare_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-051",
+      "name": "The same decisions, slots, and counters as ZephCore's own filter over months: a table that overflows",
+      "source": "zephcore/filter/tests/unit/deadpair_compare_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-052",
+      "name": "The hour ZephCore's filter happens to tick at changes no decision, short of a full table and a pair's last hour",
+      "source": "zephcore/filter/tests/unit/deadpair_compare_tests.cpp"
+    }
+  ]
+}

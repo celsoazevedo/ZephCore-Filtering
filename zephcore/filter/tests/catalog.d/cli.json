@@ -319,7 +319,7 @@
     },
     {
       "id": "FILT-CLI-118",
-      "name": "The status line shows cache 0 while the advert window is 0, ratelimit the real count",
+      "name": "Status and ratelimit show the origins held, and 0 while the advert window is 0",
       "source": "zephcore/filter/tests/unit/cli_gap_tests.cpp"
     },
     {
@@ -346,6 +346,106 @@
       "id": "FILT-CLI-124",
       "name": "A body that fills the reply leaves no room for get's counters; a chan= field cut at its closing quote",
       "source": "zephcore/filter/tests/unit/cli_cov_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-130",
+      "name": "src= matches the source hash byte of req, response, msg and path packets, and nothing else",
+      "source": "zephcore/filter/tests/unit/cli_rules_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-131",
+      "name": "src= takes one to four 2-digit hex bytes, a repeat replaces the list, and a rule it can never match is refused",
+      "source": "zephcore/filter/tests/unit/cli_rules_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-132",
+      "name": "rssi= compares the packet's recorded RSSI, rounded to a dBm, with each kind of interval",
+      "source": "zephcore/filter/tests/unit/cli_rules_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-133",
+      "name": "rssi= matches only the packet whose RSSI was recorded last, in checkPacket() and in checkContent()",
+      "source": "zephcore/filter/tests/unit/cli_rules_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-134",
+      "name": "rssi= takes whole dBm from -32768 to 32767, is shown as an interval, and is refused in any other form",
+      "source": "zephcore/filter/tests/unit/cli_rules_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-135",
+      "name": "get and list show src= then rssi=, after chanhash= and before region=",
+      "source": "zephcore/filter/tests/unit/cli_rules_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-136",
+      "name": "insert puts a rule at an index; the rules it moves down keep their counters and throttle windows",
+      "source": "zephcore/filter/tests/unit/cli_rules_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-137",
+      "name": "insert refuses a bad index, a bad condition, and a full list, and leaves rules and channels as they were",
+      "source": "zephcore/filter/tests/unit/cli_rules_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-138",
+      "name": "replace writes a new rule at an index: nothing of the old one stays, and its counters start again",
+      "source": "zephcore/filter/tests/unit/cli_rules_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-139",
+      "name": "A refused replace changes neither the rule nor its counters, and takes back the channel it stored",
+      "source": "zephcore/filter/tests/unit/cli_rules_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-140",
+      "name": "insert, replace, src= and rssi= mark the configuration edited, and what they made is what loads",
+      "source": "zephcore/filter/tests/unit/cli_rules_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-141",
+      "name": "filterCliArgs() takes `filter` and `jfilter` as whole words and returns what follows",
+      "source": "zephcore/filter/tests/unit/cli_rules_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-142",
+      "name": "deadpair: off at first, on, off, status and clear, and its usage; only a change is an edit",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-143",
+      "name": "A pair silent for two hours is refused and billed as saved; stats reset clears the counters and keeps the pair",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-144",
+      "name": "Dead pairs are followed and refused only while the filter and deadpair are both on; what was learned stays",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-145",
+      "name": "After an idle week every command finds the old pairs timed out already, unless dead pairs were switched off",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-146",
+      "name": "spam: off at first, modes, threshold, reset, warm-up, and its usage; a build without the scorer says so",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-147",
+      "name": "The scorer drops with no rules at all, billed as saved; shadow counts what it would drop; threshold 100 and off do not",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-148",
+      "name": "A rule that decides a message wins over the scorer, which still scores it; one that lets it pass does not",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-149",
+      "name": "The scorer gets every group text once, with an empty name when it has none, and no group data",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
     }
   ]
 }

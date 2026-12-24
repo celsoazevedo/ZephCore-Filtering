@@ -171,7 +171,7 @@ TEST(defaultOffJudgesNothing, "FILT-CORE-133", "While off: no channel is offered
 	}
 	CHECK(f.ruleStats(0).hits == 0 && f.ruleStats(0).air_ms == 0 && f.ruleStats(0).throttle_pass == 0);
 	CHECK(f.airSavedMs() == 0 && f.airEvaluatedMs() == 0 && f.budgetAborts() == 0);
-	CHECK(f.limiterDrops() == 0 && f.advertCacheCount() == 0);
+	CHECK(f.limiterDrops() == 0 && f.advertCacheCount(2000) == 0);
 
 	/* switched on, the same calls are judged: Public is offered and the catch-all drops */
 	f.setEnabled(true);
@@ -182,7 +182,7 @@ TEST(defaultOffJudgesNothing, "FILT-CORE-133", "While off: no channel is offered
 			     "unscoped", 50) == FILTER_ACT_DROP);
 	CHECK(f.ruleStats(0).hits == 2 && f.airSavedMs() == 100 && f.airEvaluatedMs() == 100);
 	f.onForwardAllowed(&adv, 2000);
-	CHECK(f.advertCacheCount() == 1);
+	CHECK(f.advertCacheCount(2000) == 1);
 }
 
 TEST(defaultSwitchOnIsEdit, "FILT-CORE-134", "From the default, setEnabled(true) is an edit and setEnabled(false) is not")
@@ -224,16 +224,17 @@ TEST(defaultOffStopsLimiter, "FILT-CORE-135", "Switching off stops the advert li
 	memset(key, 0x44, sizeof(key));
 	const mesh::Packet adv = makeAdvert(key);
 	CHECK(f.checkPacket(&adv, 0, "unscoped", 50) == FILTER_ACT_ALLOW);
-	f.onForwardAllowed(&adv, 0);   /* the origin's window: minutes 0 to 60 */
-	CHECK(f.advertCacheCount() == 1);
+	f.onForwardAllowed(&adv, 0);   /* held for the hour, as 7 slices of 9 minutes, and one slice more: minutes 0 to 71 */
+	CHECK(f.advertCacheCount(0) == 1);
 
 	f.setEnabled(false);
 	CHECK(f.checkPacket(&adv, 30 * MIN, "unscoped", 50) == FILTER_ACT_ALLOW);
 	f.onForwardAllowed(&adv, 30 * MIN);
-	CHECK(f.limiterDrops() == 0 && f.advertCacheCount() == 1 && f.airSavedMs() == 0);
+	CHECK(f.limiterDrops() == 0 && f.advertCacheCount(30 * MIN) == 1 && f.airSavedMs() == 0);
 
 	f.setEnabled(true);
 	CHECK(f.checkPacket(&adv, 45 * MIN, "unscoped", 50) == FILTER_ACT_DROP);
 	CHECK(f.limiterDrops() == 1);
-	CHECK(f.checkPacket(&adv, 61 * MIN, "unscoped", 50) == FILTER_ACT_ALLOW);   /* not restarted at 30 */
+	CHECK(f.checkPacket(&adv, 71 * MIN, "unscoped", 50) == FILTER_ACT_DROP);
+	CHECK(f.checkPacket(&adv, 72 * MIN, "unscoped", 50) == FILTER_ACT_ALLOW);   /* not restarted at 30 */
 }

@@ -397,46 +397,41 @@ TEST(LimiterJudgesFloodAdverts, "FILT-CORE-113",
 	CHECK(f.limiterDrops() == 3);
 }
 
-/* Oracle (512 origins): after 545 relays, checking each origin without relaying: exactly origins 1..33 are
- * allowed; an all-zero key never relayed is allowed. The cache keeps the N most recent first insertions. */
-TEST(LimiterRing, "FILT-CORE-114",
-     "The advert cache remembers the last N origins relayed: after N+33 relays exactly the first 33 are forgotten")
+/* The reference held 512 origins before 06cfe802; its Bloom history has no such limit. An advert held back for
+ * an origin never relayed (a false positive) is not relayed, and counts among those held back below. */
+TEST(LimiterNoOriginLimit, "FILT-CORE-114",
+     "The advert history forgets no origin within the window, however many are relayed; an all-zero key is no special case")
 {
-	const uint32_t N = FILTER_ADVERT_CACHE_SIZE;
 	PacketFilter f;
 	fixture(f);
 	f.setAdvertRatelimit(2);
-	for (uint32_t k = 1; k <= N + 33; k++) CHECK(relay(f, advertOf(k), 0) == ALLOW);
-	CHECK(f.advertCacheCount() == (int)N);
-	for (uint32_t k = 1; k <= N + 33; k++) {
+	for (uint32_t k = 1; k <= 545; k++) relay(f, advertOf(k), 0);
+	for (uint32_t k = 1; k <= 545; k++) {
 		const mesh::Packet p = advertOf(k);
-		CHECK(f.checkPacket(&p, 1000, "unscoped", 0) == (k <= 33 ? ALLOW : DROP));
+		CHECK(f.checkPacket(&p, 1000, "unscoped", 0) == DROP);
 	}
-	const mesh::Packet zero = advertOf(0);
-	CHECK(f.checkPacket(&zero, 1000, "unscoped", 0) == ALLOW);
 
-	/* a cache not yet full holds no all-zero entry either */
 	PacketFilter g;
 	fixture(g);
 	g.setAdvertRatelimit(2);
-	for (uint32_t k = 1; k <= 40; k++) relay(g, advertOf(k), 0);
-	CHECK(g.checkPacket(&zero, 1000, "unscoped", 0) == ALLOW);
-	for (uint32_t k = 41 - (N < 40 ? N : 40); k <= 40; k++) {
-		const mesh::Packet p = advertOf(k);
-		CHECK(g.checkPacket(&p, 1000, "unscoped", 0) == DROP);
-	}
+	const mesh::Packet zero = advertOf(0);
+	CHECK(relay(g, advertOf(1), 0) == ALLOW);
+	CHECK(g.advertCacheCount(0) == 1);
+	CHECK(relay(g, zero, 1000) == ALLOW);
+	CHECK(g.advertCacheCount(1000) == 2);
+	CHECK(g.checkPacket(&zero, 2000, "unscoped", 0) == DROP);
 }
 
-/* Oracle: ratelimit advert 1; relayed at 0; at 3599999 ms drop, at 3600000 ms allow. */
-TEST(LimiterWindowEnd, "FILT-CORE-115", "The advert window ends exactly hours x 60 minutes after the relay")
+/* Reference AdvertRateLimiter: slices of ceil(60 / 7) minutes, a bucket cleared when its slice is 8 old. */
+TEST(LimiterWindowEnd, "FILT-CORE-115", "A one-hour advert window relayed at boot ends exactly 72 minutes later: seven slices of 9 minutes, and one more")
 {
 	PacketFilter f;
 	fixture(f);
 	f.setAdvertRatelimit(1);
 	const mesh::Packet a = advertOf(7);
 	CHECK(relay(f, a, 0) == ALLOW);
-	CHECK(f.checkPacket(&a, 3599999, "unscoped", 0) == DROP);
-	CHECK(f.checkPacket(&a, 3600000, "unscoped", 0) == ALLOW);
+	CHECK(f.checkPacket(&a, 72 * 60000 - 1, "unscoped", 0) == DROP);
+	CHECK(f.checkPacket(&a, 72 * 60000, "unscoped", 0) == ALLOW);
 }
 
 /* Oracle: rules type=ack, throttle=60; TXT_MSG air=7 at 0 (pass) and 1000 (drop); dump rule 1 air=7 tseen=1
@@ -684,7 +679,7 @@ TEST(ResetFreshAfterEdits, "FILT-CORE-122", "resetFresh() after edits leaves exa
 	CHECK(f.numRules() == 0);
 	CHECK(f.numChannels() == 1);
 	checkPublic(f.channel(0));
-	CHECK(f.advertRatelimit() == 0 && f.advertCacheCount() == 0 && f.limiterDrops() == 0);
+	CHECK(f.advertRatelimit() == 0 && f.advertCacheCount(0) == 0 && f.limiterDrops() == 0);
 	CHECK(f.budgetAborts() == 0 && f.airSavedMs() == 0 && f.airEvaluatedMs() == 0);
 }
 

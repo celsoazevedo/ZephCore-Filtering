@@ -4,9 +4,9 @@
  * Ported from the reference's examples/simple_repeater/SpamScorer.{h,cpp}.
  *
  * Every message feeds the history, whatever happens to it afterwards. The history is RAM only and has a
- * fixed size: names in two Bloom generations that rotate weekly, and small set-associative tables of
- * senders, first hops, lines, and convicted lines, in which a new entry replaces the one idle longest.
- * Text is kept only as a 32-bit fingerprint. The cost of a message is bounded by its length.
+ * fixed size: names in two Bloom generations that rotate weekly; small set-associative tables of senders,
+ * first hops, and lines, in which a new entry replaces the one of its set idle longest; and the last
+ * convicted lines. Text is kept only as a 32-bit fingerprint. The cost of a message is bounded by its length.
  *
  * Pure logic: times are seconds of the caller's monotonic uptime. Main thread only.
  */

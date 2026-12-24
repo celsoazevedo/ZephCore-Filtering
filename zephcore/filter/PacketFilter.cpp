@@ -774,7 +774,8 @@ bool PacketFilter::loadExtension(FilterReader &in)
 	bool dead_pairs = false;
 	uint8_t spam_mode = SpamScorer::MODE_OFF;
 	uint8_t spam_threshold = SpamScorer::DEFAULT_THRESHOLD;
-	uint32_t enable = 0;   /* bit n: rule n is enabled */
+	uint32_t named = 0;    /* bit n: a field named rule n */
+	uint32_t enable = 0;   /* bit n: rule n is enabled: named once, every condition understood */
 	bool known = true;
 	bool sound = true;
 	while (block.left > 0) {   /* at least 2 bytes a pass */
@@ -793,9 +794,13 @@ bool PacketFilter::loadExtension(FilterReader &in)
 		} else if (head[0] == FILTER_EXT_RULE && len >= 1 && value[0] < _num_rules) {
 			const uint32_t bit = 1u << value[0];
 			bool on = false;
-			enable &= ~bit;
-			if (!filterDecodeRuleExt(&value[1], len - 1u, &_rules[value[0]].rule, &on)) known = false;
-			else if (on) enable |= bit;
+			if (!filterDecodeRuleExt(&value[1], len - 1u, &_rules[value[0]].rule, &on) || (named & bit)) {
+				known = false;
+				enable &= ~bit;
+			} else if (on) {
+				enable |= bit;
+			}
+			named |= bit;
 		}
 	}
 
@@ -811,7 +816,7 @@ bool PacketFilter::loadExtension(FilterReader &in)
 	}
 
 	for (int i = 0; i < _num_rules; i++) {
-		if (enable & (1u << i)) _rules[i].rule.enabled = true;
+		if (named & (1u << i)) _rules[i].rule.enabled = (enable & (1u << i)) != 0;
 	}
 	_dead_pairs.setEnabled(dead_pairs);
 #if FILTER_SPAM
