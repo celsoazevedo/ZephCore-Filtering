@@ -11,7 +11,7 @@
  * Checks after each operation: verdicts are ALLOW, DROP or FORWARD; a filter that is off allows everything
  * and counts nothing; a content verdict is what checkPacket() then returns for the same reception, and it never
  * reaches the next packet received into the same slot; an advert admitted for relay is dropped when it comes
- * back within its window; only a flood request to another node is refused as a dead pair's, never one whose
+ * back within its window, unless its time slice took no more origins; only a flood request to another node is refused as a dead pair's, never one whose
  * target has just answered, and a dead pair gets one request through per hold; asking for the tables earlier
  * than needed changes nothing; the channels offered for a hash are distinct stored keys with that hash, and all
  * of them when a rule or the scorer could use the content; the state invariants hold; a load of the saved state
@@ -285,7 +285,7 @@ void run(fuzz::Input &in)
 		ta.f.clearContentVerdict();
 		tb.f.clearContentVerdict();
 		const uint8_t v = checkBoth(now_ms, NULL, 0);
-		if (ta.f.isEnabled() && ta.f.advertRatelimit() > 0 &&
+		if (ta.f.isEnabled() && ta.f.advertRatelimit() > 0 && !fuzz::advertSliceFull(ta.f) &&
 		    ta.pkt.getPayloadType() == PAYLOAD_TYPE_ADVERT && ta.pkt.isRouteFlood()) {
 			FUZZ_CHECK(v == FILTER_ACT_DROP);
 		}
@@ -304,7 +304,7 @@ void run(fuzz::Input &in)
 			break;
 		}
 		const int want = distinctKeys(ta.f, hash);
-		FUZZ_CHECK(na == (want < max ? want : max) || (na == 0 && !contentMatters(ta.f)));
+		FUZZ_CHECK(na == (!contentMatters(ta.f) ? 0 : want < max ? want : max));
 		for (int i = 0; i < na; i++) {
 			FUZZ_CHECK(da[(size_t)i].hash[0] == hash);
 			bool stored = false;

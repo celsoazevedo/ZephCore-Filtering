@@ -410,6 +410,12 @@ inline bool sameConfig(const FilterRule &a, const FilterRule &b)
 }
 
 /* What must hold of the state after any sequence of calls. */
+inline bool advertSliceFull(const PacketFilter &f)
+{
+	const AdvertLimiter &lim = f.*get(LimiterOf());
+	return (lim.*get(InsertsOf()))[lim.*get(HeadOf())] >= FILTER_ADVERT_BUCKET_ORIGINS;
+}
+
 inline void checkState(const PacketFilter &f)
 {
 	FUZZ_CHECK(f.numRules() >= 0 && f.numRules() <= FILTER_MAX_RULES);
@@ -439,11 +445,13 @@ inline void checkState(const PacketFilter &f)
 	FUZZ_CHECK(f.airSavedPercent() <= 100);
 	FUZZ_CHECK(rule_air <= f.airSavedMs());
 
-	/* a window of 0 holds no origins */
+	/* a window of 0 holds no origins, and no slice more than its limit */
 	const AdvertLimiter &lim = f.*get(LimiterOf());
 	const auto &inserts = lim.*get(InsertsOf());
 	FUZZ_CHECK(lim.*get(HeadOf()) < FILTER_ADVERT_BUCKETS);
-	for (int b = 0; b < FILTER_ADVERT_BUCKETS; b++) FUZZ_CHECK(lim.hours() != 0 || inserts[b] == 0);
+	for (int b = 0; b < FILTER_ADVERT_BUCKETS; b++) {
+		FUZZ_CHECK(inserts[b] <= (lim.hours() != 0 ? FILTER_ADVERT_BUCKET_ORIGINS : 0));
+	}
 
 	/* one slot per pair, a dead one has the unanswered requests for it, and none is kept past its time */
 	const DeadPairs &dp = f.*get(DeadPairsOf());
