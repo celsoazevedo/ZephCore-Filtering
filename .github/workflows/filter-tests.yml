@@ -61,6 +61,10 @@ jobs:
         run: python3 zephcore/filter/tests/differential/fuzz.py run --seconds 300
       - name: Small-RAM capacity
         run: python3 zephcore/filter/tests/differential/fuzz.py --capacity small run --seconds 180
+      - name: Spam scorer, against the reference's own file
+        run: python3 zephcore/filter/tests/spam/compare.py --messages 2000000
+      - name: Spam scorer, ASan and UBSan
+        run: python3 zephcore/filter/tests/spam/compare.py --messages 200000 --sanitize
       - name: Keep the results and the shrunk mismatch sessions
         if: failure()
         uses: actions/upload-artifact@v4
