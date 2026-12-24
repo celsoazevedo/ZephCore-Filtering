@@ -5,8 +5,8 @@
  * filter/FilterFile.cpp's load, migration and save decisions over an in-memory filesystem.
  *
  * What the firmware reads from its surroundings is an input here: the clock (k_uptime_get()), the arrival
- * region (recv_pkt_region), the radio's airtime estimate (the Radio passed in) and whether the stock
- * forwarding checks pass. Each mirrored piece names the firmware function it follows; keep it textually
+ * region (recv_pkt_region), the radio's last RSSI and airtime estimate (the Radio passed in) and whether the
+ * stock forwarding checks pass. Each mirrored piece names the firmware function it follows; keep it textually
  * close so the two can be compared line by line.
  *
  * Needs the mesh core (Mesh.cpp, Dispatcher.cpp, ContentionTracker.cpp) and the cli-area filter sources.
@@ -297,9 +297,8 @@ public:
 	/* ---- inputs: what the firmware reads from its surroundings */
 	int64_t uptime_ms = 0;                           /* k_uptime_get() */
 	const FilterMeshRegion *recv_pkt_region = NULL;  /* RepeaterMesh::onRecvPacket() derives it */
-	/* allowPacketForward()'s stock refusals, between the filter check and onForwardAllowed(): disable_fwd,
-	 * the flood hop limits, loop detection, the twin guard, roleAllowsForward(), and FwdFilter::onRequest()
-	 * (upstream's dead-pair filter). */
+	/* allowPacketForward()'s stock refusals, between packetFilterDrops() and packetFilterCommits():
+	 * disable_fwd, the flood hop limits, loop detection, the twin guard and roleAllowsForward(). */
 	bool stock_checks_pass = true;
 
 	FilterMeshObserved seen;
@@ -316,12 +315,10 @@ public:
 	 * PacketFilterRegionResolver(region_map). */
 	bool handlePacketFilterCommand(const char *command, char *reply)
 	{
-		const size_t word = sizeof(FILTER_CLI_WORD) - 1;
-		if (strncmp(command, FILTER_CLI_WORD, word) != 0 || (command[word] != ' ' && command[word] != 0)) return false;
-		const char *args = command + word;
-		while (*args == ' ') args++;
+		const char *args = filterCliArgs(command);
+		if (args == NULL) return false;
 
-		filterCli(_packet_filter, *_regions, args, reply);
+		filterCli(_packet_filter, *_regions, args, reply, k_uptime_get());
 
 		if (_packet_filter.takeEdited()) _packet_filter_save_at = k_uptime_get() + PACKET_FILTER_SAVE_DELAY_MS;
 		return true;
@@ -363,12 +360,11 @@ public:
 	mesh::DispatcherAction receive(mesh::Packet *pkt) { return onRecvPacket(pkt); }
 
 protected:
-	/* RepeaterMesh::onRecvPacket(), after recv_pkt_region is set (an input here). */
+	/* RepeaterMesh::onRecvPacket(); recv_pkt_region, which the firmware sets in between, is an input here. */
 	mesh::DispatcherAction onRecvPacket(mesh::Packet *pkt) override
 	{
 		seen = FilterMeshObserved();   /* observation, not firmware */
-		// ZEPHCORE: the packet filter's content verdict covers one packet.
-		_packet_filter.clearContentVerdict();
+		packetFilterReceives(pkt);  // ZEPHCORE: first, while the radio's last RSSI is this packet's
 		return Mesh::onRecvPacket(pkt);
 	}
 
@@ -386,8 +382,26 @@ protected:
 		if (packet->isRouteFlood() && recv_pkt_region == NULL) {
 			return false;
 		}
-		// ZEPHCORE: every stock check passed, so the packet is relayed.
-		_packet_filter.onForwardAllowed(packet, k_uptime_get());
+		// ZEPHCORE: the packet filter's dead pairs, in place of upstream's; its last word, so also the commit.
+		if (!packetFilterCommits(packet)) return false;
+		return true;
+	}
+
+	/* RepeaterFilter.cpp RepeaterMesh::packetFilterReceives(). */
+	void packetFilterReceives(const mesh::Packet *packet)
+	{
+		_packet_filter.noteRxRssi(packet, _radio->getLastRSSI());
+		_packet_filter.noteReply(packet, k_uptime_get());
+		_packet_filter.clearContentVerdict();
+	}
+
+	/* RepeaterFilter.cpp RepeaterMesh::packetFilterCommits(). */
+	bool packetFilterCommits(const mesh::Packet *packet)
+	{
+		const uint64_t now = k_uptime_get();
+		const uint32_t air_ms = _packet_filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
+		if (_packet_filter.refusesRequest(packet, now, self_id.pub_key[0], air_ms)) return false;
+		_packet_filter.onForwardAllowed(packet, now);
 		return true;
 	}
 
