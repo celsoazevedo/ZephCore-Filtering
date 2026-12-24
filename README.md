@@ -28,11 +28,14 @@ until `filter on`.
 
 ## ZephCore's own filter
 
-Since 1.19.1, ZephCore has a filter of its own that is on by default: it holds back requests to nodes that never answer.
-We leave it out and use jhuebert's instead, so that a repeater has one filter and one `filter` command.
+Since 1.19.1, ZephCore has a filter of its own that is on by default. It's still very basic, so we replace it with
+jhuebert's instead. Using `filter` here controls our own implementation of jhuebert's filtering.
 
-jhuebert's filter does the same job, but you have to switch it on: `filter on`, then `filter deadpair on`. If you go
-back to ZephCore, its filter returns with the settings it had.
+jhuebert did port Zeph's only filter feature though (it holds back requests to nodes that never answer). You can switch
+it on here by turning on the filter (`filter on`) and then `filter deadpair on`.
+
+If you go back to official ZephCore, its filter will be used instead, but with their features and any settings you used
+to have.
 
 ## Where to look
 
