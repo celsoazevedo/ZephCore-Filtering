@@ -361,15 +361,8 @@ The spam scorer looks at how channel messages are sent, not at what they say: bu
 many new or random-looking names at once. It gives each message a score from 0 to 100, and can drop the ones that reach
 the threshold. It is off by default and needs `filter on` as well.
 
-> **Start with `shadow`.** `drop` can discard real messages: people who post the same line, a chatty bot, or a group of
-> newcomers can look like a flood. Leave it in `shadow` for some days and compare `flagged` with `scored` before you
-> switch to `drop`.
-
-```text
-filter on
-filter spam shadow
-filter spam
-```
+> **Run `shadow` for at least two weeks before `drop`.** `shadow` only counts. `drop` also discards genuine messages:
+> see [What `drop` gets wrong](#what-drop-gets-wrong).
 
 | Mode | What it does |
 |---|---|
@@ -377,45 +370,86 @@ filter spam
 | `filter spam shadow` | Scores and counts, drops nothing |
 | `filter spam drop` | As `shadow`, and messages at or above the threshold are not relayed, once warmed up |
 
-`filter spam` shows the mode, the threshold, the counts since the last reboot or reset, and the warm-up:
+### Setting it up
 
-```text
-spam shadow; threshold 80; scored 412; flagged 3; dropped 0; warming up 4h
-```
+1. **Exempt your own bots** with a `forward` rule, for one sender or for a whole channel:
+
+   ```text
+   filter add chan=Public sender=^WeatherBot$ action=forward
+   filter add chan=#bots action=forward
+   ```
+
+   Use the bot's exact name, in quotes if it has a space: `sender="^Weather Bot$"`. Anyone can send under that name, so
+   keep the rule to the channel the bot posts on. `filter add` puts the rule last, so your drop rules still come first.
+2. **Count.** Switch the filter on if it is off, then the scorer:
+
+   ```text
+   filter on
+   filter spam shadow
+   ```
+
+3. **Clear the count after 6 hours** with `filter spam reset`: during the [warm-up](#how-it-works) everybody looks new.
+4. **Look now and then**, for at least two weeks. Send `filter spam`:
+
+   ```text
+   spam shadow; threshold 80; scored 412; flagged 3; dropped 0; warmed up
+   ```
+
+   `flagged` is what `drop` would have discarded, plus flagged messages from the bots you exempted. It does not say
+   which messages they were. If you saw no spam in that time, they were genuine.
+5. **Decide.** If you can live with that number, send `filter spam drop`. If people then miss messages, go back with
+   `filter spam shadow`.
+
+### What `drop` gets wrong
+
+These are genuine messages it discards, the most likely first:
+
+- **A bot's fixed answer**, from the fifth time in 15 minutes. After that, one copy in 6 hours gets through, for 7 days.
+  A bot that posts the same line every 40 minutes or more often is caught too, from the tenth copy.
+- **The same line sent to several people**, from the fifth copy in 15 minutes. Another name in front (`@[Anna]`), other
+  numbers, or other punctuation do not make it a different line.
+- **A greeting that newcomers share**, such as "Hello, can anyone hear me?": the third newcomer's, and then that of
+  every newcomer who uses it for 7 days.
+- **New names that look random**, from the second one: the first message of `HeltecV3`, `iPhone12`, `RAK4631A`, or
+  `KD9XYZ12`. `Heltec V3`, `KD9XYZ`, and `KD9XYZ-1` are fine.
+- **Many newcomers at once**: the first message of the sixth in 10 minutes. Text without `name: ` in front counts as a
+  newcomer every time.
+- **People who write a lot**: the 32nd message in 10 minutes, or about the 24th from a newcomer.
+
+On a busy channel the two newcomer counts hardly run down, so the newcomers can be hours apart.
+
+**Hit hardest:**
+
+- **People who all reach you through the same first repeater.** Newcomers are counted per channel and per first
+  repeater, and everybody you hear directly counts as one group. In a simulated mesh of 200 people over two weeks, 86 of
+  14,000 genuine messages were lost behind one first repeater, and none behind eight.
+- **Everybody, about every 14 days after a reboot**, when the scorer forgets the names it knew and regulars look new
+  for a moment.
+- **People caught up in an attack.** While random names flood one first repeater, regulars behind it lose messages too,
+  for hours. And only the name identifies a sender: a flood under your name gets you dropped as well.
+
+**What passes:** normal conversation in people's own words, a lively one too; a bot that posts once an hour; and short
+texts, with fewer than four words of three letters or more, such as `test` or `ping`, however often they are repeated
+(only the limits on newcomers and on people who write a lot apply). Text in Cyrillic, Greek, Arabic, or Japanese never
+counts as repeated, so the scorer does not catch repeated spam in it either.
+
+### How it works
 
 - **Warm-up.** After a reboot the scorer knows nobody, so every name looks new. It drops nothing for the first 6 hours,
   or until it has learned 128 names, and then shows `warmed up`. Switching it from `off` to `shadow` or `drop` starts
   the same warm-up; going from `shadow` to `drop` does not. Messages can be flagged during the warm-up.
 - **What it sees.** Group text on channels the repeater can decrypt: `Public` and any other channel in the store, a
   private one included if you added its key. Direct messages and channels without a key are never scored.
-- **Rules win.** When a rule decides a message, the scorer does not. To exempt a channel or a sender, add a `forward`
-  rule, for example `filter add chan=#bots action=forward`. The message is still scored and counted.
+- **Rules win.** When a rule decides a message, `drop` or `forward`, the scorer does not. The message is still scored
+  and counted.
+- **Threshold.** `filter spam threshold <1-100>`, 80 by default. A higher one rarely saves the messages above: most of
+  them score 100. The exact limits are in jhuebert's
+  [SPAM.md](https://github.com/jhuebert/MeshCore/blob/06cfe8023bbf0e47cd45ae70303ea342d15d43ca/SPAM.md).
+- **What is kept.** The mode and the threshold are saved. What the scorer has learned is in RAM only, and `off` forgets
+  it. `filter spam reset` zeroes the three counts and keeps what was learned (`OK - spam counters reset`). Dropped
+  messages count in the airtime saved by `filter stats`.
 - **Not in small builds.** Boards with 64 KB of RAM or less do not have it: `filter spam` answers
   `Err - no spam scorer in this build`.
-
-These always score 100, whatever the threshold:
-
-| Pattern | Limit |
-|---|---|
-| One sender repeats a line | 5 copies in 15 minutes, or 10 in 6 hours |
-| One sender repeats a line quickly | 5 repeats in an hour, each within 20 seconds of the one before |
-| Several senders post the same line | 3 senders in 6 hours, with at least 2 of the posts from new names |
-| A line caught by the first or third row comes back | Within 7 days, from a new name, or the second time from one sender |
-| One sender posts too much | 32 messages in 10 minutes |
-| Many new names at once | 6 in 10 minutes, on one channel and through the same first repeater |
-| Random-looking new names at once | 2 in 10 minutes, on one channel and through the same first repeater |
-
-Numbers, punctuation, and word order do not make a line different: **a weather bot that posts the same words every half
-hour reaches 10 copies in 6 hours**, and is then caught for a week. Give such bots a `forward` rule before you use
-`drop`.
-
-Short messages, with fewer than four words of three letters or more, such as `test` or `ping`, only count for the
-last three rows. Longer ones that fit no row get a score that rises with the same signals, and the threshold decides:
-`filter spam threshold 90` flags fewer, `filter spam threshold 70` more. It goes from 1 to 100 and starts at 80.
-
-The mode and the threshold are saved. What the scorer has learned is in RAM only, and `off` forgets it. Dropped messages
-count in the airtime saved by `filter stats`. `filter spam reset` zeroes the three counts and keeps what was learned
-(`OK - spam counters reset`).
 
 ## Command reference
 
@@ -1196,7 +1230,7 @@ filter stats
 | `filter deadpair` is on and holds back nothing | It needs `filter on` too, and 8 unanswered requests over at least 2 hours. It starts again after every reboot |
 | `filter spam` shows flagged messages but drops none | The mode is `shadow`, it is still warming up, or a rule decided those messages. Flags counted before the switch to `drop` stay in the count |
 | The spam scorer scores nothing | Is the filter on? Is the channel stored? It only sees group text the repeater can decrypt |
-| The spam scorer drops a real message | Add a `forward` rule for that channel or sender, or go back to `filter spam shadow`. A higher threshold does not help with the patterns that [always score 100](#spotting-message-floods-spam-scorer) |
+| The spam scorer drops a real message | Add a `forward` rule for that channel or sender, or go back to `filter spam shadow`. See [What `drop` gets wrong](#what-drop-gets-wrong) |
 | The advert limit holds back a node never seen before | It was mistaken for another one: see [Cutting advert noise](#cutting-advert-noise-rate-limiter) |
 | A command did nothing | Read the reply: an extra word, unbalanced quotes (`Err - unbalanced quotes`) or an over-long line (`Err - command too long`) is refused and changes nothing |
 | `Err - expected key=value, got '...'` | A value with spaces needs double quotes: `text="^RX in place"` |
@@ -1256,5 +1290,7 @@ This page follows jhuebert's `FILTER.md`, `DEADPAIR.md`, and `SPAM.md` at commit
   - `filter list` shows conditions "in evaluation order": in a fixed order.
   - Commands are limited to "about 180 characters": 184 after `filter `.
   - The scorer only sees `Public` and `#` channels: it sees every channel in the store, private ones included.
+  - The scorer's 10-minute counts fade "smoothly": they round up at every message, so on a busy channel they hardly
+    fade.
   - `filter stats` was listed twice in the command reference, and a link to an "Upgrading from earlier
     firmware" section pointed nowhere.
