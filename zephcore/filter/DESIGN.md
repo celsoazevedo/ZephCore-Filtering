@@ -294,8 +294,22 @@ first revision on ZephCore 1.18.2. A new ZephCore base resets N to 1; a change o
 It is the one `set(ZEPHCORE_FIRMWARE_VERSION ...)` line in `zephcore/CMakeLists.txt`, which the release workflow
 also reads, so keep its form. The whole string must stay within 19 characters (the companion copies it into a
 20-byte field), which leaves `-f1` to `-f9`. Each version gets a `releasenotes/RELEASE_NOTES_<version>.md`, written
-from `tools/RELEASE_NOTES_TEMPLATE.md`, and an entry in [CHANGELOG.md](CHANGELOG.md). The first line of
-[PARITY.md](PARITY.md) names the version it describes.
+from `tools/RELEASE_NOTES_TEMPLATE.md`, and an entry in [CHANGELOG.md](CHANGELOG.md).
+
+**Documents.** Update these in the same change as the code, and go through the list before every release:
+
+| Document | Update it when |
+|---|---|
+| The repository's [README.md](../../README.md) | a release changes the command, what the build replaces, or the boards it ran on |
+| [docs/FILTER.md](docs/FILTER.md) | a command, condition, reply, default, or limit changes |
+| [PARITY.md](PARITY.md) | a difference from jhuebert's filter is added, changed, or gone; its first line names the release, so also at every release |
+| [CHANGELOG.md](CHANGELOG.md) and `releasenotes/` | every release |
+| [PROVENANCE.md](PROVENANCE.md) | the reference commit changes, or something new is ported |
+| This file | a module, hook, file format, RAM figure, or step in this section changes |
+| This folder's [README.md](README.md) and those in `tests/` | a test, its result, or the hardware status changes |
+
+Then search all of them for the old version, commit, and command names, and have someone who did not write the text check
+it against the code.
 
 **A new ZephCore release.**
 
