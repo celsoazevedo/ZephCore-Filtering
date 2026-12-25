@@ -28,7 +28,7 @@ Guide: [docs/FILTER.md](docs/FILTER.md).
 | Fuzzing, power-cut torture, and a simulated mesh | Pass |
 | Firmware as a Linux process: console, saves, upgrades, `erase`, relaying, and remote admin | Pass |
 | Firmware builds (by hand and for releases, not in CI) | nRF52, nRF54L, ESP32 (classic, S3, C3, C6), EFR32MG24, STM32WL, and Linux |
-| Real hardware | A RAK3401 1W ran `1.19.1-zephcore-f1`; this release has not run on hardware yet, and the device checks never have |
+| Real hardware | A RAK3401 1W runs `1.19.1-zephcore-f2`; the device checks have not been run on a board yet |
 
 Run the host tests:
 
