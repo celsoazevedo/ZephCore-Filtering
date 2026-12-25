@@ -293,8 +293,9 @@ fork's default branch: upstream plus the filter. Upstream is brought in by mergi
 first revision on ZephCore 1.18.2. A new ZephCore base resets N to 1; a change on the same base increments it.
 It is the one `set(ZEPHCORE_FIRMWARE_VERSION ...)` line in `zephcore/CMakeLists.txt`, which the release workflow
 also reads, so keep its form. The whole string must stay within 19 characters (the companion copies it into a
-20-byte field), which leaves `-f1` to `-f9`. Each version gets a `releasenotes/RELEASE_NOTES_<version>.md`, written from `tools/RELEASE_NOTES_TEMPLATE.md`, and
-an entry in [CHANGELOG.md](CHANGELOG.md).
+20-byte field), which leaves `-f1` to `-f9`. Each version gets a `releasenotes/RELEASE_NOTES_<version>.md`, written
+from `tools/RELEASE_NOTES_TEMPLATE.md`, and an entry in [CHANGELOG.md](CHANGELOG.md). The first line of
+[PARITY.md](PARITY.md) names the version it describes.
 
 **A new ZephCore release.**
 
