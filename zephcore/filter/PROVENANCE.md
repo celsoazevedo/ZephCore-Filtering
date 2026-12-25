@@ -67,12 +67,15 @@ new filter features before every release.
 [docs/FILTER.md](docs/FILTER.md) is a shorter guide, written from jhuebert's `FILTER.md`, `DEADPAIR.md`, and `SPAM.md`
 at commit `06cfe802`. Changes:
 
-- **Order:** the four filters first, then setups, all commands in one table, each condition once, and patterns. His
-  three pages are one here.
+- **Same:** his sections, in his order, with his examples and tables. The dead-pair backoff and the spam scorer are
+  sections of the page, with a link to his `SPAM.md` for the scoring.
+- **Shorter:** the text between the tables. The scorer's internals, the file format, most edge cases, and sending from
+  code are left out.
 - **Removed:** features not ported (prebuilt firmware, chat bot, fleet replies, battery gate, his shared configuration
-  file), history that never applied here, the scorer's internals, the file format, and most edge cases.
-- **Added:** capacity per board, failed saves, damaged files, factory reset, upgrades, what `filter spam drop` gets
-  wrong, and that everything starts off.
+  file), and history that never applied here.
+- **Added:** what the replies mean, upgrading and going back, limits on boards with 64 KB of RAM or less, failed saves,
+  factory reset, and what `filter spam drop` gets wrong.
+- **Setups:** alternatives are in separate blocks, so that pasting one does not add both.
 - **Examples:** command blocks have no `# comments` (pasted, they are refused), and replies are quoted as the
   repeater prints them.
 - **Corrections** (his text, then the fact):

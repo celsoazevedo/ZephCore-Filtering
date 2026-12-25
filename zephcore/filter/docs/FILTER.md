@@ -1,172 +1,151 @@
-# Packet filter guide
+# Repeater packet filter: user guide
 
-This firmware lets your repeater choose what it relays. It has four filters:
-
-| Filter | What it does | Command |
-|---|---|---|
-| [Rules](#rules) | Drops packets by channel, sender, text, type, hops, signal, region, and more | `filter add` |
-| [Advert limit](#advert-limit) | Relays each node's advert only once every so many hours | `filter ratelimit advert` |
-| [Dead pairs](#dead-pairs) | Holds back requests to nodes that never answer | `filter deadpair on` |
-| [Spam scorer](#spam-scorer) | Spots message floods by how the messages are sent | `filter spam` |
-
-**Everything is off at first, and nothing happens until you send `filter on`.** You can send commands over serial or
-[remotely as an admin](#remote-use). Your rules and settings survive a reboot.
-
-The filters only decide what your repeater passes on. They never block logins or commands to the repeater itself, and
-another repeater can still deliver a packet that yours dropped.
+Choose which packets your repeater relays. You add, inspect, and remove rules with `filter` commands, over serial or
+remotely as an admin.
 
 This is a port of [jhuebert's
-filter](https://github.com/jhuebert/MeshCore/blob/06cfe8023bbf0e47cd45ae70303ea342d15d43ca/FILTER.md), and this guide is
-adapted from his. The port is 100% AI-written: see [how it is tested](../README.md#testing).
+filter](https://github.com/jhuebert/MeshCore/blob/06cfe8023bbf0e47cd45ae70303ea342d15d43ca/FILTER.md), and this guide
+follows his. The port is 100% AI-written: see [how it is tested](../README.md#testing).
 
-**Jump to:** [Quick start](#quick-start) · [Common setups](#common-setups) · [All commands](#all-commands) ·
-[Conditions](#conditions) · [Text patterns](#text-patterns) · [Limits](#limits) · [Upgrading and going
-back](#upgrading-and-going-back) · [Troubleshooting](#troubleshooting)
+**Everything is off until you send `filter on`.**
+
+**Quick navigation:** [Quick start](#quick-start) · [Common setups](#common-setups) · [Command
+reference](#command-reference) · [Examples for every condition](#examples-for-every-condition) · [Writing sender/text
+patterns](#writing-sendertext-patterns) · [Upgrading and going back](#upgrading-and-going-back) ·
+[Troubleshooting](#troubleshooting)
+
+## What it does
+
+The filter decides whether the repeater **relays** a packet or drops it.
+
+- Each rule is a list of conditions. A packet that meets **all** of them gets the rule's action.
+- If no rule matches, the packet is relayed as usual.
+- Rules on channel, sender, or text only work on messages the repeater can decrypt. The others work on every packet.
+- Packets for the repeater itself are never filtered, so you can always log in to it.
+- Next to the rules, there is an [advert rate limiter](#cutting-advert-noise-rate-limiter), a [dead-pair
+  backoff](#dead-pair-backoff-unanswered-requests), and a [spam scorer](#spam-scorer).
+
+Rules, channels, and settings survive reboots. Counters, and what the filter has learned, start again.
 
 ## Quick start
 
-Say you want to stop relaying a noisy channel, `#memes`. Start with a rule that only counts:
+Silence one noisy channel, keeping everything else:
 
 ```text
-filter add chan=#memes action=forward
+filter add chan=#memes
 filter on
 filter stats
 ```
 
-`filter stats` ends in something like `hits: 0:3`, which means that rule 0 has matched 3 messages. They were still
-relayed. The count does not show which messages they were, so make sure the rule is as narrow as you want it. Then make
-it drop:
+`filter stats` shows the hits climb as `#memes` traffic arrives. To undo, send `filter del 0`. Rules are numbered from
+**0**, and the repeater prints the number when it adds one.
 
-```text
-filter replace 0 chan=#memes
-```
+## How rules work
 
-Rules are numbered from 0, and the repeater tells you the number when you add one. Use that number here, as `replace`
-overwrites whatever rule has it.
-
-To undo this, `filter del 0` deletes the rule. `filter off` switches everything off and keeps your rules.
-
-## Rules
-
-A rule has one or more conditions, and a packet has to meet **all** of them:
+### One rule = conditions ANDed together
 
 ```text
 filter add chan=#test sender=^SpamBot$ text=^BEACON hops=[2,*]
 ```
 
-This drops messages on `#test` that come from `SpamBot`, start with `BEACON`, and have already passed at least two
-repeaters. If you want "either/or" instead, add two rules:
+This drops messages on `#test` **from** `SpamBot` **whose** text starts with `BEACON` **and** that have already hopped
+at least twice:
+
+| Channel | Sender | Text | Flood hops | This rule acts? |
+|---|---|---|---|---|
+| `#test` | `SpamBot` | `BEACON 123` | 2 | Yes |
+| `#other` | `SpamBot` | `BEACON 123` | 2 | No, wrong channel |
+| `#test` | `Alice` | `BEACON 123` | 2 | No, wrong sender |
+| `#test` | `SpamBot` | `Hello` | 2 | No, wrong text |
+| `#test` | `SpamBot` | `BEACON 123` | 1 | No, too few hops |
+
+### Want "either/or"? Use two rules
 
 ```text
 filter add chan=#test sender=^SpamBot$
 filter add chan=#test text=^BEACON
 ```
 
-You can use [these conditions](#conditions). A few things to know:
+Inside one `sender=` or `text=` pattern, `|` is the OR: see [Alternation](#alternation).
 
-- **The first match decides.** Rules are checked from top to bottom, and the ones after a match are skipped. A packet
-  that matches no rule is relayed as usual.
-- **Rules drop unless you add `action=forward`.** A `forward` rule counts the packet and lets it through, past the rules
-  below it and the spam scorer. The advert limit and dead pairs still apply.
+### Good to know
+
+- Rules are checked **top to bottom**, and the first match decides. The rules after it are skipped.
+- Rules drop by default. `action=forward` counts the packet and lets it through.
 - **A rule without conditions matches everything.** `filter add` on its own, or `filter replace 0 action=drop`, stops
-  your repeater relaying anything at all. `prob`, `throttle`, and `action` do not narrow a rule: `filter add
-  throttle=60` lets one packet per minute through, of any kind, and drops the rest.
-- **A rule without `type=` covers every kind of packet** its other conditions allow, adverts included.
-- **Commas mean "or"** in `type`, `src`, `chan`, `hsize`, and `region`: `chan=#local,#weather`. For `sender` and `text`,
-  use [`|`](#either-or) instead.
-- **Use each condition once per rule.** If you repeat one, only the last counts.
-- **Put values with spaces in double quotes:** `text="^RX in place"`.
-- **A command with a mistake changes nothing.** The reply starts with `Err` and says why.
-- **Rules cut noise, they are not security.** Anyone can send under any name, and everybody with a channel's key can
-  post on it.
+  the repeater relaying anything. `prob`, `throttle`, and `action` do not narrow a rule.
+- A rule without `type=` applies to every packet type its other conditions allow, adverts included.
+- `type`, `src`, `chan`, `hsize`, and `region` accept a comma-separated list, which means OR: `chan=#local,#weather`.
+- Use each condition once per rule. If you repeat one, the last counts.
+- A refused command (`Err - ...`) changes nothing.
 
-### Trying a rule first
+## What you can match on
 
-Add `action=forward` to see what a rule would catch without dropping anything, and read the count with `filter stats` or
-`filter get <number>`. When you are happy, send `filter replace <number>` with the same conditions and without
-`action=forward`.
+Separate conditions with spaces. Values with spaces go in double quotes: `text="^RX in place"`.
 
-If you already have the drop rule, put the counting one right above it with `filter insert`. Delete it when you are
-done: as long as it is there, the drop rule below it never acts.
+| Condition | Values | Matches |
+|---|---|---|
+| `type` | `advert`, `txt`, `data`, `msg`, ... (see [`type`](#type)) | Packet type. `txt` means **group text**, `data` **group data**, `msg` a direct message |
+| `route` | `flood` or `direct` | How the packet travels |
+| `hops` | interval | Flood hop count |
+| `len` | interval | Payload size in bytes |
+| `snr` | interval, dB | Signal-to-noise ratio at your repeater |
+| `rssi` | interval, dBm | Signal strength at your repeater |
+| `src` | 2 hex digits, up to 4 of them | Start of the sender's public key, on `req`, `response`, `msg`, and `path` packets |
+| `path` | `[^]HEX>HEX>...[$]` | Repeater IDs on the flood path |
+| `hsize` | `1`, `2`, `3` | Path ID size, in bytes |
+| `chan` | channel name(s) | Stored channel, proven by decryption |
+| `chanhash` | 2 hex digits | On-air channel tag, no key needed |
+| `region` | region name(s), `unscoped` | Flood region the packet arrived in |
+| `sender` | pattern | Sender name in group text |
+| `text` | pattern | Message text in group text |
+| `prob` | `1` to `100` | The rule decides only that percentage of its matches |
+| `throttle` | seconds, `1` to `65535` | One match every N seconds slips past, the rule decides the rest |
+| `action` | `drop` (default) or `forward` | What to do on a match |
 
-## Common setups
+`hops`, `path`, and `region` never match direct packets.
 
-Send `filter on` once for any of these to work.
+### Interval syntax
 
-**Stop relaying a channel:**
+Used by `hops`, `len`, `snr`, and `rssi`:
 
-```text
-filter add chan=#memes
-```
+| You type | Meaning |
+|---|---|
+| `3` | exactly 3 |
+| `[2,*]` | 2 or more (endpoints included) |
+| `(2,5)` | more than 2 and less than 5 (endpoints excluded) |
+| `[*,-4]` | -4 or less |
 
-**Keep a channel local.** This relays `#wardriving` only when it has passed no more than one repeater:
+SNR is rounded to quarter dB, RSSI is in whole dBm.
 
-```text
-filter add chan=#wardriving hops=[2,*]
-```
+## Channels, senders, and message text
 
-**Block a bot by name,** here on two channels:
+### Channels
 
-```text
-filter add chan=#local,#weather sender=^BotName$
-```
+- `Public` is stored from the start.
+- `#name` channels need no key. Write `chan=#memes` in a rule, and the channel is stored automatically.
+- Private channels need a key first: `filter chan add <name> <psk-hex>`, with 32 or 64 hex digits.
+- Names have at most 15 characters, without `,`, `=`, or `"`. Quote a name with spaces: `chan="two words"`.
+- Names are not patterns: `chan=#test.*` does **not** mean "all test channels".
+- If you delete the last channel a rule named, that rule matches nothing.
+- Group messages on a direct route are not decrypted, so `chan=`, `sender=`, and `text=` cannot match them.
 
-Without `^` and `$`, this matches any name that contains `BotName`. To drop only some of its messages, add their text:
+### Sender and text
 
-```text
-filter add chan=#local sender=^BotName$ text="^RX in place"
-```
+Group messages look like `SenderName: message text`. `sender=` matches the name **without** the colon, and `text=` the
+message **only**. Matching is **case-sensitive**, and anywhere in the field unless you anchor it:
 
-**Slow someone down instead of muting them.** This lets through one of Bob's messages per minute:
+| You want | Pattern | For `SpamBot: hello` |
+|---|---|---|
+| Name *contains* `SpamBot` | `sender=SpamBot` | Matches; also `MySpamBot2` |
+| Name *starts with* `SpamBot` | `sender=^SpamBot` | Matches; also `SpamBot2` |
+| Name is *exactly* `SpamBot` | `sender=^SpamBot$` | Matches; not `SpamBot2`, not `spambot` |
 
-```text
-filter add chan=#test sender=^Bob$ throttle=60
-```
+Anyone can send under any name, so these rules reduce noise. They are not security.
 
-**Slow down a node that keeps polling.** If its public key starts with `A7`, this relays one request per hour:
+## Cutting advert noise (rate limiter)
 
-```text
-filter add type=req src=A7 throttle=3600
-```
-
-About one node in 256 shares those two digits, and they all share that one request. If nobody answers the requests,
-[dead pairs](#dead-pairs) does this for you.
-
-**Let only one person through on a channel.** The exception has to come first:
-
-```text
-filter add chan=#foo sender=^Alice$ action=forward
-filter add chan=#foo
-```
-
-If the drop rule is already there as rule 0, put the exception above it:
-
-```text
-filter insert 0 chan=#foo sender=^Alice$ action=forward
-```
-
-**Drop what comes through one repeater**, here everything that a repeater whose ID starts with `A1B2C3` was the first to
-relay:
-
-```text
-filter add route=flood path=^A1B2C3
-```
-
-To drop only the adverts among them, add `type=advert`. Many packets carry only one byte of each repeater's ID, so this
-also catches other repeaters that start with `A1`. See [`path`](#path).
-
-**Keep a region off a channel.** This drops messages from region `Foo`:
-
-```text
-filter add chan=#mychan region=Foo
-```
-
-To drop messages that have no region, use `region=unscoped` instead. On many meshes, that is nearly all of them.
-
-## Advert limit
-
-Every node announces itself with adverts, and each one floods the mesh. With this limit, your repeater relays each
-node's advert once, then holds back the rest until the time you set has passed:
+Relays each node's flood advert at most once every N hours:
 
 ```text
 filter ratelimit advert 48
@@ -174,494 +153,574 @@ filter ratelimit
 filter ratelimit clear
 ```
 
-The first command sets the time in hours, up to 720, and 0 switches the limit off. The second shows it (`ratelimit
-advert 48h; cache 1`), and the third forgets which nodes were relayed.
+The first command sets the window, from 0 (off) to 720 hours. The second shows it, and the third forgets the history.
 
-- **Choosing a time.** MeshCore repeaters flood an advert every 47 hours by default. With 48 you relay about every
-  second one. A limit of 40 hours or less does nothing against these.
-- **It can take a little longer than you set,** by up to a seventh. With 48, that is between 48 and 55 hours.
-- **Now and then it holds back a node it has never relayed,** because it mistook it for another. This is rare unless
-  your repeater hears 1,000 nodes or more, or they advertise very often.
-- **Small boards** (64 KB of RAM or less) limit about 220 nodes at a time. Adverts from any others are relayed as if
-  there were no limit.
-- **It starts again** after a reboot, or when you change the time: every node's next advert is relayed.
-- **Only flood adverts count.** A rule that drops an advert comes first.
+- By default, MeshCore repeaters flood an advert every 47 hours. A window of 48 relays about every second one, and one
+  of 40 or less changes nothing for them.
+- The window can be up to a seventh longer than you set: 48 hours means 48 to 55.
+- Now and then it holds back a node it has never relayed. This is rare with fewer than 1,000 nodes.
+- Boards with 64 KB of RAM or less limit about 220 nodes per window, and relay the adverts of any others.
+- A `forward` rule does not exempt an advert.
 
-## Dead pairs
+## Dead-pair backoff (unanswered requests)
 
-Some apps and scripts keep asking a node that is gone or never answers, sometimes for days, and every request floods the
-mesh. This filter notices them and holds most of them back:
+Holds back flood requests to a node that never answers:
 
 ```text
 filter deadpair on
-filter deadpair
+filter deadpair status
 filter deadpair clear
-filter deadpair off
 ```
 
-The second command shows how it is doing:
+- After 8 unanswered requests from one node to another, over at least 2 hours, only one request per hour is relayed.
+- One answer from the target sets it back to normal, if your repeater hears it.
+- Only flood requests and logins are held back. Messages, adverts, and channels never are.
+- Node IDs in requests are short, so two pairs can be mixed up. An answer to either frees both.
+- After a reboot, it learns again.
+- A `forward` rule does not exempt a request.
 
-```text
-on; pairs 3/128; dead 1; refused req 4 anon 0; probes 2; timed out 1
-```
-
-A *pair* is one node asking another. Here the repeater remembers 3 of at most 128 pairs, and 1 is dead. It has held back
-4 requests and no logins (`anon`), let 2 through to test a dead pair, and forgotten 1 pair. `filter deadpair clear`
-forgets all pairs and sets the counts to zero.
-
-- **A pair is dead** after 8 requests in a row without an answer, over at least 2 hours. From then on, only one request
-  per hour gets through.
-- **One answer brings it back at once,** as long as your repeater hears it: a response, a returned path, or a direct
-  message to the node that asked.
-- **Only flood requests and logins are held back.** Messages, adverts, channels, direct traffic, and requests to your
-  own repeater never are.
-- **A node that comes back** after a long silence can take up to an hour to be reachable through your repeater.
-- **Two pairs can be mixed up,** as requests carry only a small part of each node's ID. An answer to one then brings
-  back both.
-- **It starts again after a reboot,** and needs at least 2 hours to learn. Pairs it has not heard for 7 days are
-  forgotten.
-
-These numbers are fixed. For a node you already know about, use [a rule](#common-setups).
+This is ZephCore's own filter, adapted by jhuebert.
 
 ## Spam scorer
 
-The spam scorer looks at how channel messages are sent, not at what they say: bursts, the same line over and over, or
-lots of new or random-looking names at once. Every message gets a score from 0 to 100, and those that reach the
-threshold are flagged.
+Scores group messages by how they are sent, not by what they say: repeated lines, bursts, and many new or random-looking
+names. Boards with 64 KB of RAM or less do not have it.
 
-| Command | What it does |
+| Mode | Behaviour |
 |---|---|
-| `filter spam shadow` | Counts flagged messages, drops nothing |
-| `filter spam drop` | Drops flagged messages |
-| `filter spam off` | Switches the scorer off |
-| `filter spam` | Shows the counts |
-| `filter spam reset` | Sets the counts to zero |
-| `filter spam threshold 80` | Sets the threshold, from 1 to 100. 80 is the default |
+| `filter spam off` | Nothing is scored (default) |
+| `filter spam shadow` | Messages are scored and counted, nothing is dropped |
+| `filter spam drop` | As shadow, and flagged messages are not relayed |
 
-> **Use `shadow` for at least two weeks before you try `drop`.** `drop` also discards some genuine messages.
+```text
+filter spam shadow
+filter spam
+filter spam reset
+filter spam threshold 80
+```
 
-### Setting it up
+`filter spam` shows the counters, `reset` sets them to zero, and `threshold` sets the score from which a message is
+flagged (80 by default).
 
-1. If you have bots, exempt them with a `forward` rule, for one sender or a whole channel:
+**Run `shadow` for at least two weeks before `drop`**, and look at `flagged`: that is what `drop` would have discarded.
+`drop` also discards genuine messages, such as:
 
-   ```text
-   filter add chan=Public sender=^WeatherBot$ action=forward
-   filter add chan=#bots action=forward
-   ```
+- the same line sent 5 times in 15 minutes, or 10 times in 6 hours, by a bot for example. After that, only about one
+  copy in 6 hours gets through, for 7 days;
+- a greeting that several newcomers share, such as "Hello, can anyone hear me?";
+- the first message of new names that look random, such as `HeltecV3`;
+- the first message of newcomers, from the sixth in 10 minutes on. On a busy channel, they can even be hours apart;
+- from the 32nd message in 10 minutes by the same person;
+- the first message of regulars, about every 14 days, or after a reboot followed by a quiet night.
 
-2. Send `filter on`, then `filter spam shadow`.
-3. After 6 hours, send `filter spam reset`. Until then the scorer is warming up and everybody looks new, so the first
-   counts mean little.
-4. Check `filter spam` now and then:
+To exempt someone, add a `forward` rule:
 
-   ```text
-   spam shadow; threshold 80; scored 412; flagged 3; dropped 0; warmed up
-   ```
+```text
+filter add chan=#test sender=^WeatherBot$ action=forward
+```
 
-   `flagged` is what `drop` would have discarded, plus flagged messages that a rule had already decided, such as those
-   from your bots. It does not say which messages they were, but if there was no spam in that time, they were genuine.
-5. If you can live with that number, send `filter spam drop`. If people then miss messages, go back to `filter spam
-   shadow`.
+After a reboot, or when you switch it on, it warms up for 6 hours or until it has learned 128 names, and drops nothing.
+Send `filter spam reset` after that, as the first counts mean little. It only sees channels in the store. Scoring
+details are in jhuebert's
+[SPAM.md](https://github.com/jhuebert/MeshCore/blob/06cfe8023bbf0e47cd45ae70303ea342d15d43ca/SPAM.md).
 
-### What `drop` gets wrong
+## Command reference
 
-These genuine messages can be dropped:
+`jfilter`, the command of `1.19.1-zephcore-f1`, works too.
 
-- **A bot that repeats itself:** the fifth identical answer in 15 minutes, or the tenth in 6 hours (one every 40 minutes
-  or more often). After that, only about one copy in 6 hours gets through, for 7 days.
-- **The same line to several people,** from the fifth copy in 15 minutes, and then as for a bot. A different name in
-  front (`@[Anna]`) does not make it a different line.
-- **A greeting that newcomers share,** such as "Hello, can anyone hear me?", from the third newcomer on.
-- **New names that look random,** such as `HeltecV3`, `iPhone12`, or `KD9XYZ12`: their first message, from the second
-  such name on.
-- **Many newcomers at once:** the first message of each newcomer from the sixth in 10 minutes on. If they all reach you
-  through the same repeater and the channel is busy, with more than about one message every 2 minutes, this can hit
-  nearly every newcomer, even hours apart.
-- **People who write a lot:** the 32nd message in 10 minutes, or about the 24th from a newcomer.
-- **Regulars, for a moment,** when the scorer does not know them: about every 14 days, and after a reboot before a quiet
-  time, such as the night. Many people can then lose their first message of the morning.
-- **Anyone whose name a spammer uses,** as the scorer only knows people by name.
-
-It also misses things. Very short texts such as `test` never count as repeated, and neither does text in Cyrillic,
-Greek, Arabic, or Japanese.
-
-### Good to know
-
-- **Warm-up.** Nothing is dropped for the first 6 hours, or until the scorer has learned 128 names. It starts again
-  after a reboot, and each time you switch the filter or the scorer on. Going from `shadow` to `drop` does not start it
-  again.
-- **It only reads channels whose key is stored:** `Public`, and any you added. Direct messages are never scored.
-- **Rules win.** When a rule decides a message, the scorer counts it but does not drop it.
-- **A higher threshold rarely helps,** as most of the genuine messages above score 100.
-- **Small boards** (64 KB of RAM or less) do not have it.
-
-## All commands
-
-`jfilter`, the command in `1.19.1-zephcore-f1`, still works in place of `filter`. `<n>` is a rule's number.
-
-| Command | What it does |
+| Command | Effect |
 |---|---|
-| `filter` | Shows the status |
-| `filter on` / `filter off` | Switches the whole filter. Your rules are kept |
-| **Rules** | |
-| `filter add <conditions>` | Adds a rule at the end |
-| `filter insert <n> <conditions>` | Adds a rule at position `<n>`. The rules from there on move down one |
-| `filter replace <n> <conditions>` | Puts a new rule in place of rule `<n>`. Conditions you leave out are gone |
-| `filter list` / `filter list <n>` | Lists the rules, from rule `<n>` on |
-| `filter get <n>` | Shows one rule and its counts |
-| `filter enable <n>` / `filter disable <n>` | Switches one rule on or off |
-| `filter move <from> <to>` | Moves a rule to another position |
-| `filter del <n>` | Deletes a rule |
-| `filter clear` | Deletes all rules. Channels and settings are kept |
-| **Counts** | |
-| `filter stats` | Shows every rule's hits and the airtime saved |
-| `filter stats reset` | Sets these counts to zero, and those of dead pairs |
-| **Channels** | |
-| `filter chan` / `filter chan list <n>` | Lists the stored channels, from channel `<n>` on |
-| `filter chan add <name>` | Stores a `#` channel |
-| `filter chan add <name> <key>` | Stores a private channel. The key is 32 or 64 hex digits |
-| `filter chan del <name>` | Removes a channel |
-| **Advert limit** | |
-| `filter ratelimit` | Shows the limit |
-| `filter ratelimit advert <hours>` | Sets it, from 0 to 720. 0 is off |
-| `filter ratelimit clear` | Forgets which nodes were relayed |
-| **Dead pairs** | |
-| `filter deadpair` / `filter deadpair status` | Shows the pairs and counts |
-| `filter deadpair on` / `filter deadpair off` | Switches it |
-| `filter deadpair clear` | Forgets all pairs and sets the counts to zero |
-| **Spam scorer** | |
-| `filter spam` | Shows the counts |
-| `filter spam off` / `filter spam shadow` / `filter spam drop` | Sets what it does |
-| `filter spam threshold <1-100>` | Sets the score that flags a message |
-| `filter spam reset` | Sets the counts to zero |
+| `filter` | Status line |
+| `filter on` / `filter off` | Enable or disable the whole filter (rules are kept) |
+| `filter add <cond>=<val> ...` | Add a rule at the end |
+| `filter insert <idx> <cond>=<val> ...` | Add a rule at index `<idx>`; the rules from there on shift up one |
+| `filter replace <idx> <cond>=<val> ...` | Overwrite rule `<idx>`. Repeat every condition you want to keep |
+| `filter list [<start-idx>]` | One line per rule |
+| `filter get <idx>` | One rule with its counters |
+| `filter enable <idx>` / `filter disable <idx>` | Toggle a single rule |
+| `filter move <from> <to>` | Move a rule to index `<to>` |
+| `filter del <idx>` | Delete a rule; later rules shift down one |
+| `filter clear` | Delete all rules (channels and settings are kept) |
+| `filter stats` | Hits per rule, and airtime saved |
+| `filter stats reset` | Zero these counters, and those of the dead-pair backoff |
+| `filter chan` / `filter chan list [<start-idx>]` | List the stored channels |
+| `filter chan add <name> [<psk-hex>]` | Add a channel; the key is optional for `#` names |
+| `filter chan del <name>` | Remove a channel |
+| `filter ratelimit` | Show the advert window |
+| `filter ratelimit advert <hours>` | Set the window (0 to 720; 0 = off) |
+| `filter ratelimit clear` | Forget the advert history |
+| `filter deadpair` / `filter deadpair status` | Dead-pair status |
+| `filter deadpair on` / `filter deadpair off` | Enable or disable the backoff |
+| `filter deadpair clear` | Forget all pairs, and zero the counters |
+| `filter spam` | Spam scorer status |
+| `filter spam off` / `filter spam shadow` / `filter spam drop` | Set the mode |
+| `filter spam threshold <1-100>` | Set the threshold (default 80) |
+| `filter spam reset` | Zero the counters |
 
 ### Reading the replies
 
-**`filter`** shows the main switch, the rules and channels in use, and the advert limit:
-
-```text
-on; rules 1/32; chans 2/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0
-```
-
-`cache` is how many adverts it remembers, `limiter` how many it has held back, and `aborted` how often a pattern was too
-slow to finish.
-
-**`filter list`** shows each rule with its number and `drop` or `forward` in front, then the conditions as you type
-them:
-
-```text
-0: drop type=advert
-1: forward chan=#weather
-2: disabled drop chan=#test sender=^Bob throttle=60
-```
-
-To add a `forward` rule again, leave out the front part and put `action=forward` at the end.
-
-If the list ends in `...`, there is more: send `filter list` with the next number. A rule that ends in `..` was too long
-to show in full, and `filter get <n>` shows more of it. When you delete, insert, or move a rule, the others can change
-number, so check the list before you use one.
-
-**`filter get`** adds the counts. This rule has dropped 5 messages, let 12 pass because of `throttle`, and saved about 2
-seconds of airtime:
-
-```text
-drop chan=#test sender=^Bob throttle=60 hits=5 pass=12 air=2s
-```
-
-**`filter stats`** shows the hits of each rule, here 42 for rule 0:
-
-```text
-lim:118 abort:0 air:214s:36%; hits: 0:42
-```
-
-`lim` is the adverts held back, `abort` the slow patterns, and `air` the airtime saved: here 214 seconds, or 36% of the
-airtime of all the packets the filter looked at. This is an estimate, and on the high side, as some of those packets
-would not have been relayed anyway. With many rules the end of the line is cut off, so use `filter get <n>` instead.
-
-**`filter chan`** shows each channel's number, name, and tag:
-
-```text
-0:Public:11 1:#memes:1F
-```
-
-If it ends in `next=10`, send `filter chan list 10` for the rest.
-
-## Conditions
-
-| Condition | Example | What it matches |
+| Command | Reply | Meaning |
 |---|---|---|
-| [`type`](#type) | `type=advert` | The kind of packet |
-| [`chan`](#chan-and-stored-channels) | `chan=#memes` | A channel whose key is stored |
-| [`sender`](#sender-and-text) | `sender=^Bob$` | The sender's name in a channel message |
-| [`text`](#sender-and-text) | `text=^BEACON` | The text of a channel message |
-| `hops` | `hops=[2,*]` | How many repeaters a flood packet has already passed. 0 means you heard the sender directly |
-| `route` | `route=flood` | How the packet travels: `flood` or `direct` |
-| `snr` | `snr=[*,-8.5]` | Signal-to-noise ratio at your repeater, in dB |
-| `rssi` | `rssi=[*,-110]` | Signal strength at your repeater, in whole dBm. Closer to 0 is stronger |
-| `len` | `len=[180,*]` | Payload size in bytes, at most 184. This is not the number of characters |
-| [`src`](#src) | `src=A7` | The start of the sender's public key |
-| [`path`](#path) | `path=^A1` | Repeaters the packet has passed |
-| `hsize` | `hsize=1` | How many bytes of each repeater's ID the packet carries: 1, 2, or 3 |
-| [`chanhash`](#chanhash) | `chanhash=7A` | A channel's tag, when you do not have its key |
-| [`region`](#region) | `region=unscoped` | The region a flood packet arrived in |
-| [`prob`](#prob) | `prob=50` | Acts on only this percentage of the matches |
-| [`throttle`](#throttle) | `throttle=60` | Lets one match through every so many seconds, and acts on the rest |
-| `action` | `action=forward` | `drop` is the default. `forward` counts and lets through |
+| `filter` | `on; rules 1/32; chans 2/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0` | Filter on; 1 of 32 rules, 2 of 32 channels; advert window, adverts remembered, adverts held back; patterns that gave up |
+| `filter list` | `0: drop type=advert` | Index, action, and conditions |
+| `filter list` | `2: disabled drop chan=#test sender=^Bob` | A disabled rule |
+| `filter get 0` | `drop chan=#test sender=^Bob throttle=60 hits=5 pass=12 air=2s` | 5 dropped, 12 let through by `throttle`, 2 seconds of airtime saved |
+| `filter stats` | `lim:118 abort:0 air:214s:36%; hits: 0:42` | 118 adverts held back, no pattern gave up, 214 seconds (36%) of airtime saved, 42 hits for rule 0 |
+| `filter chan` | `0:Public:11 1:#memes:1F` | Index, name, and tag of each channel |
+| `filter deadpair` | `on; pairs 3/128; dead 1; refused req 4 anon 0; probes 2; timed out 1` | 3 pairs known, 1 dead; 4 requests and 0 logins held back, 2 let through as a test; 1 pair forgotten |
+| `filter spam` | `spam shadow; threshold 80; scored 412; flagged 3; dropped 0; warmed up` | 412 messages scored, 3 flagged, none dropped |
 
-`hops`, `path`, and `region` only match flood packets, so together with `route=direct` they never match.
+- A list that ends with `...` goes on: send `filter list` with the next index. `filter chan` ends with `next=N` instead:
+  send `filter chan list N`.
+- A rule that ends with `..` is too long for its line: `filter get <idx>` shows more.
+- To type a listed `forward` rule again, leave `forward` out and add `action=forward`.
+- Airtime is an estimate, and an upper bound.
 
-### Ranges
+## Common setups
 
-`hops`, `len`, `snr`, and `rssi` take one number or a range. Square brackets include the end, round ones leave it out:
+### Silencing one channel on a shared repeater
 
-| You type | Meaning |
-|---|---|
-| `3` | Exactly 3 |
-| `[2,*]` | 2 or more |
-| `[*,-4]` | -4 or less |
-| `[-80,-50]` | From -80 to -50 |
-| `(2,5)` | 3 or 4 |
+```text
+filter add chan=#memes
+```
 
-Signal readings are never exact, so leave some room around a limit.
+### Keeping local traffic local (hop-count gating)
+
+Drops what has already hopped twice or more:
+
+```text
+filter add chan=#wardriving hops=[2,*]
+```
+
+### Blocking a bot by name
+
+```text
+filter add chan=#local,#weather sender=^BotName$
+```
+
+Or match the sender **and** the text:
+
+```text
+filter add chan=#local sender=^BotName$ text="^RX in place"
+```
+
+### Slowing one sender down instead of muting them
+
+One message per minute gets through:
+
+```text
+filter add chan=#test sender=^Bob throttle=60
+```
+
+### Slowing down a node that polls too often
+
+One request per hour gets through from keys that start with `A7`, about one node in 256:
+
+```text
+filter add type=req src=A7 throttle=3600
+```
+
+### Isolating one upstream repeater
+
+Drops anything whose flood path *starts* with this repeater:
+
+```text
+filter add route=flood path=^A1B2C3
+```
+
+Or only the adverts it relayed first:
+
+```text
+filter add type=advert route=flood path=^A1B2C3
+```
+
+Use `path=A1B2C3$` for the *most recent* relay. On packets with 1-byte IDs, only `A1` is compared: see [`path`](#path).
+
+### Keeping unwanted regions off a channel
+
+```text
+filter add chan=#mychan region=Foo
+```
+
+To drop messages without a region instead, which is nearly all of them on many meshes:
+
+```text
+filter add chan=#mychan region=unscoped
+```
+
+### Allowlist within a channel (let one sender through)
+
+The exception goes above the drop:
+
+```text
+filter add chan=#foo sender=^Alice$ action=forward
+filter add chan=#foo
+```
+
+Is the drop already rule 0? Insert the exception above it:
+
+```text
+filter insert 0 chan=#foo sender=^Alice$ action=forward
+```
+
+### Changing a rule in place
+
+```text
+filter replace 2 chan=#test sender=^Bob$ throttle=60
+```
+
+### Turning a rule off temporarily
+
+```text
+filter disable 2
+filter enable 2
+```
+
+## Examples for every condition
 
 ### `type`
 
-| Value | Packet |
+| Command | What matches |
 |---|---|
-| `advert` | A node announcing itself |
-| `txt` | Text on a channel |
-| `data` | Other data on a channel |
-| `msg` | A direct message |
-| `req`, `response` | A request to a node, and its answer |
-| `anonreq` | A request from a node that is not known yet, such as a login |
-| `path` | A returned path |
-| `ack` | A confirmation that a message arrived |
-| `trace`, `control`, `raw`, `multipart` | Path traces, discovery, custom data, and parts of larger sets. Rules only see these on a direct route, as they are never relayed by flood |
-| `any` | Everything, the same as leaving `type` out |
+| `filter add type=advert` | Adverts |
+| `filter add type=txt` | Group text on any channel, without needing its key |
+| `filter add type=data` | Group data |
+| `filter add type=msg` | Direct (1:1) text messages |
+| `filter add type=req` | Requests |
+| `filter add type=response` | Responses to requests |
+| `filter add type=anonreq` | Anonymous requests, such as logins |
+| `filter add type=ack` | ACKs |
+| `filter add type=path` | Returned paths |
+| `filter add type=trace` | Path traces |
+| `filter add type=control` | Control and discovery packets |
+| `filter add type=raw` | Raw custom packets |
+| `filter add type=multipart` | Parts of a multi-packet set |
+| `filter add type=txt,data snr=[*,-8.5]` | (Group text OR group data) AND weak signal |
 
-Requests, answers, and direct messages are encrypted between the two nodes. Your repeater cannot read them, so `chan`,
-`sender`, and `text` only work for channel traffic.
+`type=any` is the same as no `type`. `trace`, `control`, `raw`, and `multipart` only match on a direct route.
 
-### `chan` and stored channels
+`req`, `response`, `anonreq`, and `msg` are encrypted end to end, so `chan=`, `sender=`, and `text=` cannot match them.
 
-Your repeater can only read a channel if it has stored its key:
+### `route`
 
-- **`Public`** is stored from the start.
-- **`#` channels** need no key, and are stored as soon as you use them in a rule.
-- **Private channels** need their key first: `filter chan add <name> <key>`.
-
-`chan=` only matches messages that arrive by flood, as direct ones are passed on without being read. On its own it also
-matches other data on the channel: add `type=txt` for text only.
-
-Names have at most 15 characters, and cannot contain a comma, `=`, or `"`. They are taken literally, so `chan=#test.*`
-is a channel with that exact name. If you remove the last channel a rule names, that rule matches nothing.
-
-### `sender` and `text`
-
-A channel message is sent as `Bob: hello`. The sender is `Bob`, without the colon, and the text is `hello`. Both use
-[text patterns](#text-patterns), are **case-sensitive**, and match anywhere unless you add `^` (start) and `$` (end):
-
-| Condition | What it matches |
+| Command | What matches |
 |---|---|
-| `sender=SpamBot` | Any name that contains `SpamBot`, such as `MySpamBot2` |
-| `sender=^SpamBot$` | Exactly `SpamBot`, not `spambot` |
-| `sender="^Test Bot$"` | Exactly `Test Bot` |
-| `sender=^Bot[0-9]+$` | `Bot1`, `Bot42`, but not `Bot` |
-| `text=BEACON` | `BEACON` anywhere in the text |
-| `text=^BEACON` | Text that starts with `BEACON` |
-| `text=^BEACON$` | Exactly `BEACON` |
+| `filter add route=flood` | Flood traffic |
+| `filter add route=direct` | Direct-routed traffic, which is not the same as private messages |
+| `filter add route=flood len=[180,*]` | Flood traffic AND large payloads |
 
-Without `chan`, they apply to every channel your repeater can read. The name ends at the first colon followed by a
-space, so a name that contains one is cut short there.
+### `hops`
+
+| Command | What matches |
+|---|---|
+| `filter add hops=0` | Flood traffic heard straight from its sender |
+| `filter add hops=3` | Exactly 3 flood hops |
+| `filter add chan=#wardriving hops=[2,*]` | `#wardriving` AND at least 2 hops |
+| `filter add hops=(2,5)` | 3 or 4 hops |
+
+### `len`
+
+Payload size in bytes, at most 184. It is not the number of characters.
+
+| Command | What matches |
+|---|---|
+| `filter add len=100` | Exactly 100 payload bytes |
+| `filter add len=[180,*]` | 180 bytes or more |
+| `filter add type=txt len=[*,80]` | Group text AND at most 80 payload bytes |
+
+### `snr`
+
+| Command | What matches |
+|---|---|
+| `filter add snr=[*,-8.5]` | -8.5 dB or weaker |
+| `filter add snr=(-8.5,0]` | Stronger than -8.5, up to 0 dB |
+| `filter add type=advert snr=[5,*]` | Adverts AND strong signal |
+
+### `rssi`
+
+| Command | What matches |
+|---|---|
+| `filter add rssi=[*,-110]` | -110 dBm or weaker |
+| `filter add rssi=-50` | -50 dBm |
+| `filter add type=advert rssi=[-80,-50]` | Adverts AND between -80 and -50 dBm |
 
 ### `src`
 
-The first two hex digits of the sender's public key. To name several nodes, up to four, separate them with commas:
-`src=A7,11`. Only requests, responses, direct messages, and returned paths carry it, so it never matches adverts,
-channel messages, or logins. About one node in 256 shares each value.
+| Command | What matches |
+|---|---|
+| `filter add src=A7` | Requests, responses, direct messages, and returned paths from keys starting with `A7` |
+| `filter add type=req,response src=A7,11` | Requests or responses from keys starting with `A7` or `11` |
+
+It never matches adverts, group messages, ACKs, or logins. About one node in 256 shares each value.
 
 ### `path`
 
-The IDs of the repeaters a flood packet has passed, oldest first. Use 2, 4, 6, or 8 hex digits for each, `^` for the
-first, `$` for the latest, and `>` between neighbours, up to four in a row:
+Repeater ID prefixes of 2, 4, 6, or 8 hex digits, up to four chained with `>`. `^` anchors the first entry, `$` the
+last.
 
-| Condition | What it matches |
+| Command | What matches on a flood path |
 |---|---|
-| `path=A1` | A repeater starting with `A1`, anywhere |
-| `path=^A1` | The first repeater starts with `A1` |
-| `path=A1$` | The latest repeater starts with `A1` |
-| `path=A1>B2` | `A1`, and right after it `B2` |
-| `path=^A1>B2$` | Exactly `A1`, then `B2` |
+| `filter add path=A1` | An entry starting with `A1`, anywhere |
+| `filter add path=^A1` | First entry starts with `A1` |
+| `filter add path=A1$` | Last (most recent) entry starts with `A1` |
+| `filter add path=A1>B2` | `A1` immediately followed by `B2`, anywhere |
+| `filter add path=^A1>B2$` | Exactly two entries: `A1`, then `B2` |
 
-A packet carries 1 to 3 bytes of each ID, and only those are compared. On a packet with 1-byte IDs, `^A1B2C3` therefore
-matches any repeater that starts with `A1`. Add `hsize=3` to compare all three bytes, which leaves out packets with
-shorter IDs.
+Packets carry 1, 2, or 3 bytes of each ID, and only those are compared: `^A1B2C3` matches any 1-byte ID `A1`. Add
+`hsize=3` to compare all three.
+
+### `hsize`
+
+| Command | What matches |
+|---|---|
+| `filter add hsize=1` | Packets with 1-byte path IDs |
+| `filter add hsize=1,2` | 1-byte OR 2-byte path IDs |
+
+### `chan`
+
+| Command | What matches |
+|---|---|
+| `filter add chan=Public` | Traffic on `Public` |
+| `filter add chan=#noisy` | Traffic on `#noisy` |
+| `filter add chan=#local,#weather` | Traffic on either channel |
+| `filter add chan=#test sender=^Bob$ text=^BEACON` | `#test` AND sender exactly `Bob` AND text starts with `BEACON` |
+
+`chan` alone also matches group data.
 
 ### `chanhash`
 
-A channel's tag, two hex digits that every channel message carries. Use it to drop a channel whose key you do not have.
-Other channels can have the same tag, and are then dropped too. `filter chan list` shows the tags of your stored
-channels.
+For a channel whose key you don't have. Other channels with the same tag are caught too.
+
+| Command | What matches |
+|---|---|
+| `filter add chanhash=7A` | Group traffic with channel tag `7A` |
+| `filter add type=txt chanhash=7A` | Group text AND tag `7A` |
 
 ### `region`
 
-One or more region names, or `unscoped` for packets without a region. The region has to exist on your repeater: see
-[region filtering](../../../docs/CLI_commands.md#region-filtering). `region=*` also means `unscoped`, not "every
-region". If no region has the exact name, the start of a name is enough, so check with `filter list` which one you got.
+The regions must exist on the repeater: see [region filtering](../../../docs/CLI_commands.md#region-filtering).
+
+| Command | What matches |
+|---|---|
+| `filter add region=unscoped` | Flood traffic without a region |
+| `filter add region=Foo` | Flood traffic arriving in `Foo` |
+| `filter add region=Foo,Bar` | Flood traffic arriving in either region |
+| `filter add chan=#local region=Foo,unscoped` | `#local` AND (region `Foo` OR no region) |
+
+`region=*` means **unscoped only**, not "every region".
+
+### `sender`
+
+| Command | What matches |
+|---|---|
+| `filter add sender=SpamBot` | Name *contains* `SpamBot` |
+| `filter add sender=^SpamBot$` | Name is exactly `SpamBot` |
+| `filter add chan=#test sender=^Bot[0-9]+$` | `#test` AND names like `Bot1`, `Bot42` |
+| `filter add sender="^Test Bot$"` | Name exactly `Test Bot`, with the space |
+| `filter add sender=^Alice$\|^Bob$` | Name is exactly `Alice` **or** `Bob` |
+
+Without `chan`, `sender` and `text` apply to every stored channel. In these tables `\|` is a plain `|`: type it without
+the backslash.
+
+### `text`
+
+| Command | What matches |
+|---|---|
+| `filter add text=BEACON` | Text contains `BEACON` |
+| `filter add text=^BEACON` | Text starts with `BEACON` |
+| `filter add text=^BEACON$` | Text is exactly `BEACON` |
+| `filter add text="^RX in place"` | Text starts with that phrase |
+| `filter add chan=#test text=^ID:\s*\d\d\d$` | `#test` AND `ID:` and three digits, such as `ID: 042` |
+| `filter add text=^PING$\|^PONG$` | Text is exactly `PING` **or** `PONG` |
 
 ### `prob`
 
-`prob=50` makes a rule act on about half of its matches, chosen by the packet's content. The others go on to the next
-rule, as if this one had not matched:
+The rule decides only about N% of its matches. The rest go on to the next rule. Copies of the same packet get the same
+result.
 
-```text
-filter add chan=#chat sender=^Bot prob=50
-```
-
-Copies of the same message get the same result, so a message is not let through on a second try.
+| Command | Effect |
+|---|---|
+| `filter add chan=#chat sender=^Bot prob=50` | Halve the bot's traffic on `#chat` |
+| `filter add chan=#auction prob=70` | Drop about 70% of a busy channel |
 
 ### `throttle`
 
-`throttle=60` lets one match through every 60 seconds and drops the rest. The one it lets through still goes on to the
-next rules. Up to 65535 seconds are possible.
+One match every N seconds slips past the rule and goes on to the next one. The rule decides all others.
 
-**The rule has one allowance for everything it matches.** `chan=#test throttle=60` without `sender` allows the whole
-channel one message per minute, and one busy person can use it up. With `action=forward`, nothing is dropped, and the
-hits show what the drop would have caught.
+| Command | Effect |
+|---|---|
+| `filter add chan=#test sender=^Bob throttle=60` | At most one of Bob's messages per minute |
+| `filter add type=data throttle=600` | One group data packet per 10 minutes |
+| `filter add chan=#test sender=^Bob action=forward throttle=60` | Only count what the `drop` version would catch |
 
-## Text patterns
+**One budget per rule:** `chan=#test throttle=60` without `sender=` allows the whole *channel* one message per minute.
 
-`sender` and `text` use a small pattern language. It looks like regex, but can do less.
+## Trying a rule before enforcing it (shadow mode)
 
-| Pattern | Meaning | Example |
-|---|---|---|
-| `^` and `$` | Start and end | `^Bot$` matches only `Bot` |
-| `.` | Any one character | `^B.t$` matches `Bot` and `B7t` |
-| `*` | The previous one, zero or more times | `^RX.*OK$` matches `RX`, then anything, then `OK` |
-| `+` | The previous one, once or more | `^Bot\d+$` matches `Bot1` and `Bot42` |
-| `?` | The previous one, or nothing | `^colou?r$` matches `color` and `colour` |
-| `[abc]`, `[a-z]` | One of these | `^Bot[ABC]$` matches `BotA` |
-| `[^abc]` | Anything but these | `^[^0-9]+$` matches text without digits |
-| `\d`, `\w`, `\s` | A digit; a letter, digit, or `_`; a space | `^ID:\s*\d\d\d$` matches `ID: 042` |
-| `\` before a symbol | That symbol itself | `^v1\.2$` matches `v1.2`, `^\[TEST\]$` matches `[TEST]` |
-
-- **There is no "ignore case".** Spell it out: `^[Bb][Oo][Tt]$`.
-- **There are no groups or counts.** Write `\d\d\d`, not `\d{3}`. There is no `\b`, `\n`, or `\t` either.
-- **`*` on its own does not mean "anything",** `.*` does. `sender=*Bot` is accepted but matches nothing: type
-  `sender=Bot`.
-- **Do not start with `.*`.** `BEACON` already matches anywhere, and `.*BEACON` is much slower.
-- **Emoji and accented letters** work as they are (`sender=^John😀$`), but take up more than one character: `.` does not
-  match a whole one.
-- **A space ends the value** unless it is in double quotes. Leave backslashes as they are, there is no need to double
-  them.
-- **Not sure what was stored?** `filter get <n>` shows it.
-
-### Either, or
-
-`|` means "or", so one rule can cover several names:
+With `action=forward`, matching packets are **counted but still relayed**:
 
 ```text
-filter add chan=#test sender=^BotA$|^WeatherBot$
+filter add chan=#test action=forward
+filter stats
 ```
 
-Repeat `^` and `$` for each: `^Alice|Bob$` means "starts with `Alice`, or ends with `Bob`". Brackets do not group, so
-`^(Alice|Bob)$` does not work. For a real `|`, type `\|`.
+Happy with the count? Make it drop:
 
-## Remote use
+```text
+filter replace 0 chan=#test
+```
 
-Log in to the repeater from your app with the admin password, and send the same commands as CLI commands. Guests cannot
-use them. Keep each command under 160 characters: a longer one can be cut short on the way, and what is left still runs.
-Check with `filter get <n>`.
+- The count does not show which messages matched.
+- To preview a drop rule you already have, insert the `forward` rule right above it, and delete it afterwards. While it
+  is there, the drop never fires.
+- A `forward` rule also exempts its packets from the spam scorer, but not from the rate limiter or the dead-pair
+  backoff.
 
-You cannot lock yourself out of your own repeater. But a broad drop rule on a repeater **between** you and another one
-can cut you off from that other one. To prevent it, put this rule at the top on the repeater in between, and test it
-while you can still reach that one over USB:
+## Managing the repeater remotely
+
+Log in to the repeater with the admin password, then send `filter ...` commands as CLI messages. Keep them under 160
+characters: a longer one can be cut short, and what is left still runs.
+
+**Keeping remote admin reachable.** Your own rules never block logging in to this repeater. A broad drop rule on a
+repeater **between** your app and this one can. On that repeater, put this rule on top first, and test it while you
+still have serial access:
 
 ```text
 filter insert 0 type=anonreq,req,response,msg,path,ack action=forward
 ```
 
-Dead pairs still applies to logins: a node that has not answered for hours gets one attempt per hour.
+## Limits and good-to-knows
 
-## Limits
+| Limit | Value |
+|---|---|
+| Rules | 32 (8 on boards with 64 KB of RAM or less) |
+| Channels in the store | 32 (8 on boards with 64 KB of RAM or less) |
+| Channel name | 15 characters |
+| Sender pattern | 31 characters |
+| Text pattern | 63 characters |
+| One pattern, or each part between `\|` | 29 symbols |
+| Alternatives per pattern | 8 (`\|`-separated) |
+| Advert window | 0 to 720 hours |
+| Dead-pair table | 128 pairs |
 
-| | Most boards | 64 KB of RAM or less |
-|---|---|---|
-| Rules | 32 | 8 |
-| Stored channels | 32 | 8 |
-| Advert limit | Any number of nodes | About 220 nodes at a time |
-| Dead pairs | 128 | 128 |
-| Spam scorer | Yes | No |
-
-`filter` shows what your board has. On all boards, a `sender` pattern has at most 31 characters, a `text` pattern 63,
-and each part between `|` about 29. Without `|`, that means about 29 for the whole pattern. There can be 8 parts. A
-pattern that is too long is refused, never shortened.
-
-To save a little power, give your rules a `type` where it fits. `type=advert hops=[3,*]` never has to read channel
-messages, but `hops=[3,*]` does.
-
-## Saving
-
-Changes are saved about 3 seconds after your latest command. **Wait for that before you reboot or cut the power,** or
-you lose everything since the last save, which can be a whole pasted script.
-
-What is saved: rules, channels, and all settings. Counts, and what the filters have learned, start again after a reboot.
-
-A save that fails, because the flash is full for example, gives no message, and the change is gone after the next
-reboot. From a damaged file, the repeater keeps the rules before the damage, or starts with the filter off. Check
-`filter`, `filter list`, and `filter chan list` if something looks wrong. `erase` (USB only) wipes the filter along with
-everything else.
+- **Changes are saved about 3 seconds after your last command.** Reboot or cut the power sooner, and you lose everything
+  since the last save, which can be a whole pasted script.
+- A failed save, on a full flash for example, gives no message. The change is gone after the next reboot.
+- From a damaged file, the repeater keeps the rules before the damage, or starts with the filter off.
+- `erase` (USB only) wipes the filter along with everything else.
+- Add `type=` where it fits: `type=advert hops=[3,*]` saves decrypting messages that `hops=[3,*]` has to read.
 
 ## Upgrading and going back
 
-**Upgrading keeps your rules, channels, and settings,** from every earlier release of this fork. There is one exception:
-a node that went from a 1.18.2 release to ZephCore 1.19.1, and then to this one, starts with an empty filter.
+**Upgrading keeps your rules, channels, and settings**, from every earlier release of this fork. The exception is a node
+that went from a 1.18.2 release to ZephCore 1.19.1, and then here: its filter starts empty.
 
-**Coming from ZephCore 1.19.1 or `1.19.1-zephcore-f1`:**
+- **From ZephCore 1.19.1 or `1.19.1-zephcore-f1`:** `filter` used to control ZephCore's own filter, which is not in this
+  firmware. Now `filter on` switches your stored rules on, and `filter clear` deletes them. ZephCore held back
+  unanswered requests by default: here, send `filter on`, then `filter deadpair on`.
+- **From `1.18.2-zephcore-f1`:** the filter may already be on. Send `filter` to check.
 
-- `filter` used to control ZephCore's own filter, which is not in this firmware. It now controls this one: `filter on`
-  switches your stored rules on, and `filter clear` deletes them.
-- ZephCore's filter held back requests nobody answers by default. To get that back, send `filter on`, then `filter
-  deadpair on`.
-
-**Coming from `1.18.2-zephcore-f1`,** the filter may already be on, as it was by default in that release. Send `filter`
-to check.
-
-**Going back** to an older release:
-
-| To | What you get |
+| Going back to | What you get |
 |---|---|
 | ZephCore | ZephCore's own filter, with the settings it had |
-| `1.19.1-zephcore-f1` | Your rules, channels, and settings. The command there is `jfilter`. Rules with `src=` or `rssi=` are switched off and have lost that condition. **Do not switch them on there,** or they match far too much |
-| Older than that | An empty filter, or the old rules described below |
+| `1.19.1-zephcore-f1` | Your rules, channels, and settings; the command is `jfilter`. Rules with `src=` or `rssi=` are switched off and have lost that condition: **do not switch them on there**, or they match far too much |
+| Older releases of this fork | An empty filter. If the node once ran a 1.18.2 release, the rules it had then can come back, and the filter may be on: send `filter` and `filter list` |
 
-**Old rules can come back.** If the node once ran a 1.18.2 release, going back to `1.19.0-zephcore-f1` or older can
-bring back the rules it had then, and the filter may be on. Send `filter` and `filter list` to check.
+Back on this release, your settings are as you left them. If you changed any in `1.19.1-zephcore-f1`, the change is
+kept, but `src=` and `rssi=` conditions and the dead-pair and spam settings are gone.
 
-When you return to this release, your settings are as you left them. If you changed something in `1.19.1-zephcore-f1`,
-that change is kept, but the dead pairs and spam scorer settings are gone, and rules that had `src=` or `rssi=` stay
-switched off without that condition.
+## Writing sender/text patterns
+
+`sender=` and `text=` use a small pattern language, **TinyRegex**. It is *not* JavaScript, Python, or PCRE regex.
+
+### Rules of thumb
+
+1. Type the pattern as-is: `sender=^Bot$`, **not** `sender=/^Bot$/i`.
+2. Matching is **case-sensitive** and searches anywhere unless anchored.
+3. `^` at the start and `$` at the end make the match exact.
+4. Use `.*` for "anything", not a shell-style `*`.
+5. There are **no groups, counted repeats, or flags**.
+
+### Supported syntax
+
+| Syntax | Meaning | Example | Matches / does not match |
+|---|---|---|---|
+| Ordinary characters | Literal, case-sensitive | `Bot` | Matches `MyBot2`; not `bot` |
+| `^` at pattern start | Start of the field | `^Bot` | Matches `Bot2`; not `MyBot` |
+| `$` at pattern end | End of the field | `Bot$` | Matches `MyBot`; not `Bot2` |
+| `.` | Any one byte | `^B.t$` | Matches `Bot`, `B7t`; not `Bt` |
+| `*` | Zero or more of the previous item | `^ab*c$` | Matches `ac`, `abc`, `abbbc` |
+| `+` | One or more of the previous item | `^Bot\d+$` | Matches `Bot1`, `Bot42`; not `Bot` |
+| `?` | Zero or one of the previous item | `^colou?r$` | Matches `color`, `colour` |
+| `[abc]` | One character from the set | `^Bot[ABC]$` | Matches `BotA`, `BotB`, `BotC` |
+| `[a-z]` | One character in a range | `^[A-Z][0-9]$` | Matches `A7`; not `a7` |
+| `[^abc]` | One character *not* in the set | `^[^0-9]+$` | Matches `abc`; not `abc2` |
+| `\d` | A digit | `^\d\d$` | Matches `42`; not `4` |
+| `\w` | Letter, digit, or underscore | `^\w+$` | Matches `Bot_42`; not `Bot-42` |
+| `\s` | Any whitespace | `^RX\s+OK$` | Matches `RX OK` |
+| `\.` (escaped punctuation) | The literal character | `^v1\.2$` | Matches `v1.2`; not `v1x2` |
+| `A\|B` | Either alternative (up to 8) | `^Alice$\|^Bob$` | Matches `Alice` or `Bob`; not `Alice2` |
+
+### Alternation
+
+```text
+filter add chan=#test sender=^BotA$|^WeatherBot$
+```
+
+- **Anchors belong to their own alternative.** `^Alice|Bob$` means *starts with Alice* **or** *ends with Bob*.
+- **There are no groups.** Write `^Alice$|^Bob$`, not `^(Alice|Bob)$`.
+- **A literal pipe needs an escape:** `text=a\|b` matches `a|b`.
+
+### What doesn't work
+
+| You might try | What happens | Do this instead |
+|---|---|---|
+| Groups: `^(Alice\|Bob)$` | Matches neither Alice nor Bob | `^Alice$\|^Bob$` |
+| Shell-style `*`: `*Bot` | Accepted, but matches nothing | `Bot` |
+| Anchor in the middle: `A^B` | Accepted, but matches nothing | `^A.*B$` |
+| Counted repeat: `\d{3}` | Matches a digit and the text `{3}` | `\d\d\d` |
+| Case-insensitive: `/i`, `(?i)` | Not supported | `^[Bb][Oo][Tt]$` |
+| Word boundary: `\b` | Matches the letter `b` | `" BOT "`, with the spaces |
+| `\n`, `\t` | Match the letters `n`, `t` | `\s` |
+
+### Recipe table
+
+| Goal | Pattern |
+|---|---|
+| Contains `BEACON` | `BEACON` |
+| Starts with `BEACON` | `^BEACON` |
+| Ends with `BEACON` | `BEACON$` |
+| Exactly `BEACON` | `^BEACON$` |
+| `bot` in any case | `^[Bb][Oo][Tt]$` |
+| Exactly three digits | `^\d\d\d$` |
+| Two to four digits | `^\d\d\d?\d?$` |
+| Literal brackets | `^\[TEST\]$` |
+| Letters, digits, and `_` only | `^[A-Za-z0-9_]+$` |
+| `RX` followed later by `OK` | `RX.*OK` |
+
+- Don't start a pattern with `.*`: `BEACON` matches the same as `.*BEACON`, and is much faster.
+- Double quotes only keep spaces inside a value, and backslashes pass through untouched. Don't double them.
+- Emoji and accented letters work (`sender=^John😀$`), but count as several bytes: `.` does not match a whole one, and
+  they use up more of the pattern length.
+- `filter get <idx>` shows what the repeater stored.
 
 ## Troubleshooting
 
-| Problem | What to check |
+| Symptom | Check |
 |---|---|
-| Nothing is dropped and nothing counts | `filter` starts with `off`. Send `filter on` |
-| `Unknown command` | The node runs firmware without this filter. Send `ver` to see which |
-| `filter` answers `> on, pairs` or `> off, pairs` | That is ZephCore's own filter. In `1.19.1-zephcore-f1`, this one is `jfilter` |
-| One rule gets no hits | Is it disabled in `filter list`? Does a rule above it match first, such as a `forward` rule? |
-| `sender` or `text` never matches | Is the channel in `filter chan list`? Is the case right? For `Bob: hello`, the name is `Bob` and the text is `hello` |
-| A rule matches too much | Add `^` and `$`. With `path`, see [short IDs](#path) |
-| A dropped message still arrives | Another repeater delivered it. Yours only controls what it relays itself |
-| `Err - expected key=value` | A value with spaces needs double quotes |
-| `Err - bad/long text regex` or `sender regex` | The pattern is too long (see [Limits](#limits)) or has a mistake, such as a `[` without `]` |
-| `Err - rule list full` or `Err - chan store full` | Delete rules or channels you do not need |
-| `aborted` goes up | A pattern is too complex to finish in time, and then does not match. Make it simpler |
-| Dead pairs holds nothing back | It needs `filter on` too, and 8 unanswered requests over at least 2 hours since the last reboot |
-| More requests are missing than a `throttle` rule explains | Dead pairs holds back some of those the rule let through |
-| The spam scorer flags but does not drop | It is on `shadow`, still warming up, or a rule decided those messages |
-| The spam scorer drops real messages | Add a `forward` rule for that person or channel, or go back to `filter spam shadow` |
-| Changes are gone after a reboot | The reboot or power cut came within 3 seconds of the change, or the save failed. See [Saving](#saving) |
+| Nothing gets any hits | Is the filter on? The `filter` status line starts with `on` or `off` |
+| One rule gets no hits | Is it enabled? Did an earlier rule match first? |
+| Sender/text never matches | Is the channel stored? Is it group text? Right field (sender without colon, text without name), right case? |
+| Matches too broadly | Add `^`/`$` anchors. `sender=Bot` also matches `MyBot2` |
+| Message still arrives despite a matching rule | Another repeater can still deliver it. This one only controls its own relaying |
+| `Unknown command` | Firmware without this filter: check with `ver` |
+| `filter` answers `> on, pairs` or `> off, pairs` | That is ZephCore's own filter. On `1.19.1-zephcore-f1`, use `jfilter` |
+| `Err - expected key=value, got '...'` | A value with spaces needs double quotes |
+| `Err - bad/long sender regex` or `text regex` | Pattern too long (see [Limits](#limits-and-good-to-knows)) or broken, such as a `[` without `]` |
+| `Err - rule list full` or `Err - chan store full` | Delete a rule or a channel |
+| `aborted` counter grows | A pattern is too complex. It does not match when it gives up: simplify it |
+| `filter deadpair` holds back nothing | It needs `filter on` too, and 8 unanswered requests over at least 2 hours since the last reboot |
+| `filter spam` flags but drops nothing | The mode is `shadow`, it is warming up, or a rule decided those messages |
+| Changes vanished after a reboot | The reboot came within 3 seconds of the last command, or the save failed |
 
-If you know jhuebert's firmware: commands and rules work the same here, and [PARITY.md](../PARITY.md) lists the
-differences.
+Differences from jhuebert's firmware are listed in [PARITY.md](../PARITY.md).
