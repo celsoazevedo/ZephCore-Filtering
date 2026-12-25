@@ -5,7 +5,7 @@ Changes to the packet filter port. ZephCore's own release notes are in `releasen
 Each entry is a firmware version of this fork: the ZephCore version it is based on, then `-f` and this fork's
 revision on that base (see [DESIGN.md](DESIGN.md) §7).
 
-## 1.19.1-zephcore-f2 (unreleased)
+## 1.19.1-zephcore-f2 (released 2026-12-25)
 
 | | |
 |---|---|
