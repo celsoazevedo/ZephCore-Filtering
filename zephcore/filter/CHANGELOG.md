@@ -25,8 +25,8 @@ revision on that base (see [DESIGN.md](DESIGN.md) §7).
   - Rule conditions `src=` (the sender's first key byte) and `rssi=` (signal strength in dBm).
   - `filter insert` and `filter replace`.
   - The advert limit remembers nodes in a Bloom filter: no fixed number of nodes, a window up to about a seventh longer
-    than set, and a small chance of holding back a node not seen before. Boards with 64 KB of RAM or less limit about
-    220 nodes per window. The status shows `cache N`, without a capacity.
+    than set, and a small chance of holding back a node not seen before. Boards with 64 KB of RAM or less limit up
+    to about 220 nodes per window. The status shows `cache N`, without a capacity.
   - Not followed: his short error texts. [PARITY.md](PARITY.md) #15.
 - The settings file keeps its name and its version 7 layout. New settings go in a block at its end, written only when
   one is used. [PARITY.md](PARITY.md) #16.

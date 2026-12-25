@@ -160,7 +160,7 @@ The first command sets the window, from 0 (off) to 720 hours. The second shows i
   of 40 or less changes nothing for them.
 - The window can be up to a seventh longer than you set: 48 hours means 48 to 55.
 - Now and then it holds back a node it has never relayed. This is rare with fewer than 1,000 nodes.
-- Boards with 64 KB of RAM or less limit about 220 nodes per window, and relay the adverts of any others.
+- Boards with 64 KB of RAM or less limit up to about 220 nodes per window, and relay the adverts of any others.
 
 ## Dead-pair backoff (unanswered requests)
 
