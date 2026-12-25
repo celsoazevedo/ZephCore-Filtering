@@ -344,7 +344,7 @@ Known to be coming, in upstream's `dev` at `233e113f`:
 
 - `RepeaterMesh::flushPendingWrites()`, which runs before a clean reboot or power-off. Add our pending save to it, so
   that a `reboot` right after an edit no longer loses the edit. `formatFileSystem()` must still cancel the save, or
-  `erase` would write the old rules back. Then update "Saving" in `docs/FILTER.md`, and PARITY #2.
+  `erase` would write the old rules back. Then update "Limits and good-to-knows" in `docs/FILTER.md`, and PARITY #2.
 - The pref `fwd_sweep` (on by default), `filter sweepers on|off`, and a rule for nodes that ask many others without an
   answer. The reference has no such rule, so point 4 applies.
 
