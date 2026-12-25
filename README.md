@@ -1,7 +1,7 @@
 # ZephCore Filtering
 
-[ZephCore](https://github.com/liquidraver/ZephCore) for repeaters, with its own packet filter replaced by a port of
-[jhuebert's filter](https://github.com/jhuebert/MeshCore/blob/repeater-filter/FILTER.md).
+[ZephCore](https://github.com/liquidraver/ZephCore), but with
+[jhuebert's packet filter](https://github.com/jhuebert/MeshCore/blob/repeater-filter/FILTER.md). Repeaters only.
 
 > [!WARNING]
 > **Use at your own risk.** This port is 100% developed with AI. We try to make OTA updates work, and we test on
