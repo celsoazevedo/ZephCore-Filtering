@@ -329,6 +329,8 @@ protected:
   bool handlePacketFilterCommand(const char* command, char* reply);
   void loadPacketFilter();
   void runPacketFilterSave();
+  void flushPacketFilterSave();
+  void erasePacketFilter();
   uint32_t msUntilPacketFilterSave() const;
 #endif
 

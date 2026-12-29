@@ -1209,9 +1209,20 @@ static void cmdSpam(PacketFilter &, char *, char *reply, uint64_t)
 
 static OUT_OF_LINE void cmdEnable(PacketFilter &filter, char *p, bool on, char *reply)
 {
+	static const char usage[] = "Err - usage: enable <idx>|all, disable <idx>";
+	const char *which = nextToken(&p);
 	int idx = 0;
-	if (!ruleIndex(filter, nextToken(&p), &idx, reply)) return;
-	if (!noExtra(p, reply, "Err - usage: enable|disable <idx>")) return;
+	if (which != NULL && strcmp(which, "all") == 0) {
+		if (!on) {
+			replys(reply, usage);
+		} else if (noExtra(p, reply, usage)) {
+			filter.enableAll();
+			replys(reply, "OK - all rules enabled");
+		}
+		return;
+	}
+	if (!ruleIndex(filter, which, &idx, reply)) return;
+	if (!noExtra(p, reply, usage)) return;
 	FilterRule r = filter.rule(idx);
 	r.enabled = on;
 	if (!filter.updateRule(idx, r)) {
@@ -1269,10 +1280,7 @@ void filterCli(PacketFilter &filter, FilterRegionResolver &regions, const char *
 	} else if (strcmp(cmd, "on") == 0 || strcmp(cmd, "off") == 0) {
 		const bool on = strcmp(cmd, "on") == 0;
 		if (!noExtra(p, reply, on ? "Err - usage: on" : "Err - usage: off")) return;
-		const bool switched_on = on && !filter.isEnabled();
 		filter.setEnabled(on);
-		filter.resumeDeadPairs(now_ms);
-		if (switched_on) filter.restartSpamScorer((uint32_t)(now_ms / 1000u));
 		replys(reply, on ? "OK - filter on" : "OK - filter off");
 	} else if (strcmp(cmd, "chan") == 0) {
 		cmdChan(filter, p, reply);

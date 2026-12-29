@@ -391,6 +391,13 @@ void PacketFilter::setEnabled(bool on)
 	}
 }
 
+void PacketFilter::enableAll()
+{
+	for (int i = 0; i < _num_rules; i++) _rules[i].rule.enabled = true;
+	_enabled = true;
+	markEdited();
+}
+
 /* ---------------------------------------------------------------- rules */
 
 int PacketFilter::addRule()
@@ -496,8 +503,8 @@ void PacketFilter::delChannel(int idx)
 
 bool PacketFilter::readsContent() const
 {
+	if (scores()) return true;
 	if (!_enabled) return false;
-	if (FILTER_SPAM && spamMode() != SpamScorer::MODE_OFF) return true;
 	for (int i = 0; i < _num_rules; i++) {
 		const FilterRule &r = _rules[i].rule;
 		if (r.enabled && (r.type_mask == 0 || (r.type_mask & (FILTER_TYPE_GRP_TXT | FILTER_TYPE_GRP_DATA)))) return true;
@@ -538,18 +545,18 @@ void PacketFilter::setDeadPairEnabled(bool on)
 
 const DeadPairs &PacketFilter::deadPairs(uint64_t now_ms)
 {
-	if (deadPairActive()) _dead_pairs.advance(now_ms);
+	if (deadPairEnabled()) _dead_pairs.advance(now_ms);
 	return _dead_pairs;
 }
 
 void PacketFilter::noteReply(const mesh::Packet *pkt, uint64_t now_ms)
 {
-	if (deadPairActive()) _dead_pairs.noteReply(pkt, now_ms);
+	_dead_pairs.noteReply(pkt, now_ms);
 }
 
 bool PacketFilter::refusesRequest(const mesh::Packet *pkt, uint64_t now_ms, uint8_t self_hash, uint32_t est_air_ms)
 {
-	if (!deadPairActive() || !_dead_pairs.refusesRequest(pkt, now_ms, self_hash)) return false;
+	if (!_dead_pairs.refusesRequest(pkt, now_ms, self_hash)) return false;
 	billSaved(est_air_ms);
 	return true;
 }
@@ -576,13 +583,6 @@ void PacketFilter::setSpamThreshold(uint8_t threshold)
 	_spam.setThreshold(threshold);
 	markEdited();
 }
-
-void PacketFilter::restartSpamScorer(uint32_t now_s)
-{
-	const uint8_t mode = _spam.mode();
-	_spam.setMode(SpamScorer::MODE_OFF, now_s);
-	_spam.setMode(mode, now_s);
-}
 #else
 uint8_t PacketFilter::spamMode() const
 {
@@ -605,8 +605,6 @@ void PacketFilter::setSpamThreshold(uint8_t threshold)
 	_spam_threshold = threshold;
 	markEdited();
 }
-
-void PacketFilter::restartSpamScorer(uint32_t) {}
 #endif
 
 /* ---------------------------------------------------------------- limiter and counters */
@@ -650,10 +648,9 @@ void PacketFilter::noteRxRssi(const mesh::Packet *pkt, float rssi_dbm)
  * advert-history test. */
 uint8_t PacketFilter::checkPacket(const mesh::Packet *pkt, uint64_t now_ms, const char *region, uint32_t est_air_ms)
 {
-	if (!_enabled) return FILTER_ACT_ALLOW;
-
 	const bool stashed = _stash.pkt == pkt;
 	clearContentVerdict();
+	if (!_enabled && _limiter.hours() == 0 && !scores()) return FILTER_ACT_ALLOW;
 	if (stashed) {
 		if (_stash.verdict != FILTER_ACT_DROP) billEvaluated(est_air_ms);
 		return _stash.verdict;
@@ -663,7 +660,7 @@ uint8_t PacketFilter::checkPacket(const mesh::Packet *pkt, uint64_t now_ms, cons
 	const uint8_t type = pkt->getPayloadType();
 	uint8_t action = FILTER_ACT_ALLOW;
 	HashCache hash(pkt);
-	for (int i = 0; i < _num_rules; i++) {
+	for (int i = 0; _enabled && i < _num_rules; i++) {
 		RuleSlot &s = _rules[i];
 		if (!s.rule.enabled || filterRuleIsDeferred(s.rule)) continue;
 		if (!ruleMatchesPacket(s.rule, pkt, type, region, rssiOf(pkt))) continue;
@@ -680,7 +677,6 @@ uint8_t PacketFilter::checkPacket(const mesh::Packet *pkt, uint64_t now_ms, cons
 
 void PacketFilter::onForwardAllowed(const mesh::Packet *pkt, uint64_t now_ms)
 {
-	if (!_enabled) return;
 	if (pkt->getPayloadType() != PAYLOAD_TYPE_ADVERT) return;
 	if (!pkt->isRouteFlood()) return;
 	_limiter.recordForward(pkt, now_ms);
@@ -707,7 +703,7 @@ uint8_t PacketFilter::checkContent(const mesh::Packet *pkt, uint8_t type, const 
 	uint8_t verdict = FILTER_ACT_ALLOW;
 	bool decided = false;
 	HashCache hash(pkt);
-	for (int i = 0; i < _num_rules && !decided; i++) {
+	for (int i = 0; _enabled && i < _num_rules && !decided; i++) {
 		RuleSlot &s = _rules[i];
 		const FilterRule &r = s.rule;
 		if (!r.enabled) continue;

@@ -1429,6 +1429,9 @@ void RepeaterMesh::applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_
 
 // ZEPHCORE: ours.
 void RepeaterMesh::flushPendingWrites() {
+#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
+  flushPacketFilterSave();  // ZEPHCORE
+#endif
   if (_store && dirty_contacts_expiry) {
     acl.save(_store->getFS());
     dirty_contacts_expiry = 0;
@@ -1439,7 +1442,7 @@ void RepeaterMesh::flushPendingWrites() {
 bool RepeaterMesh::formatFileSystem() {
   if (_store) {
 #if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_FILTER)
-    _packet_filter_save_at = 0;  // ZEPHCORE: the erased filter config is not written back before the reboot
+    erasePacketFilter();  // ZEPHCORE: the erased filter config is not written back before the reboot
 #endif
     return _store->formatFileSystem();
   }
