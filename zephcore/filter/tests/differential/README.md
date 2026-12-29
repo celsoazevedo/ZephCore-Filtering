@@ -52,20 +52,20 @@ python3 zephcore/filter/tests/differential/mutate.py                            
 ```
 
 `--capacity` is `default`, `small`, or `RULES,CHANNELS,BUCKET,PAIRS,SPAM` within the Kconfig ranges
-([../capacity.py](../capacity.py)); it builds both drivers alike (the reference through its `-DFILTER_MAX_*`
-flags, ours through the `CONFIG_ZEPHCORE_FILTER_*` values Kconfig sets) into directories named with it, and
-the generator sizes bursts and files to it. Each driver reports its capacities on stderr and every session
-checks they agree. `--oracle EXE` and `--native EXE` skip the builds. A mismatch is shrunk (delta debugging
-over the generator's blocks) to a minimal session that mismatches the same way and written to
-`build-filter-tests/fuzz/` as a session file; add it to `sessions/found/` once understood. `run` prints a
-summary: sessions, commands, packets, every verdict and decrypt outcome, the native side's tally (fresh,
-loaded, salvaged, and damaged boots; limiter drops; regex aborts; throttle passes; and saves), the
+([../capacity.py](../capacity.py)); it builds both drivers alike (the reference through its `-DFILTER_MAX_*` flags,
+ours through the `CONFIG_ZEPHCORE_FILTER_*` values Kconfig sets) into directories named with it, and the generator
+sizes bursts and files to it. Each driver reports its capacities on stderr and every session checks they agree.
+`--oracle EXE` and `--native EXE` skip the builds. A mismatch is shrunk (delta debugging over the generator's blocks)
+to a minimal session that mismatches the same way and written to `build-filter-tests/fuzz/` as a session file; add it
+to `sessions/found/` once understood. `run` prints a summary: sessions, commands, packets, every verdict and decrypt
+outcome, the native side's tally (fresh, loaded, salvaged, and damaged boots; limiter drops; regex aborts; throttle
+passes; and saves), what the advert limit, the dead pairs, and the scorer did while the rules were off, the
 differences each rule excused, and the mismatch classes. Look at the count of excused differences per rule: one that
 jumps from one release to the next is a finding, even with no mismatch.
 
-`selfcheck` runs three tests of the tools: what PARITY #20 may excuse (`fuzzcmp.selftest()`); that both wrong versions
-of PARITY #27 are caught, no restart and a restart at every `on`; and `../oracle/selfcheck.py` on our driver, whose one
-expected failure is `backup_repair` (PARITY #1). It sends `cli on` first, as the reference's fixture starts on.
+`selfcheck` runs two tests of the tools: what PARITY #20 may excuse (`fuzzcmp.selftest()`), and
+`../oracle/selfcheck.py` on our driver, whose one expected failure is `backup_repair` (PARITY #1). It sends `cli on`
+first, as the reference's fixture starts on.
 
 **Bumping the reference pin.** Update `../oracle/PIN`, then one command moves the clone in
 `build-filter-tests/oracle-src/` to the new pin (or checks `FILTER_ORACLE_SRC` is at it), rebuilds the
@@ -96,11 +96,11 @@ Replay compares ours with the `!` line when there is one, exactly; otherwise wit
 section 8 says: an `err` compares only the token, `version` only `cfgver`, `fs` not at all. A probe
 directive must give its length (`len=N`, the commands it spans).
 
-Because the reference starts with the filter on and this port starts it off (PARITY #13), sessions send
-`cli on` after a boot where the filter's state matters, and carry `! PARITY#13` lines only where the
-difference itself is visible. `14-default-off.session` walks the default-off behaviour. `record` refreshes
-every answer and reports a comparator stop as unexplained; `keep` writes probe lengths that include the
-dumps it adds.
+Because the reference starts with the rules on and this port starts them off (PARITY #13), sessions send `cli on`
+after a boot where the filter's state matters, and carry `! PARITY#13` lines only where the difference itself is
+visible. `14-default-off.session` walks the default-off behaviour, and `20-rules-switch.session` what `off`, `on`, and
+`enable all` do and leave alone. `record` refreshes every answer and reports a comparator stop as unexplained; `keep`
+writes probe lengths that include the dumps it adds.
 
 Kept from fuzzing, in `sessions/found/`, each for something no curated session records:
 
@@ -114,22 +114,18 @@ Kept from fuzzing, in `sessions/found/`, each for something no curated session r
 - `probes-5798.session`: the PARITY #6 load probe (a file holding an inverted interval) amid random
   traffic, with #3 and #4.
 
-The reference does two things only when told, so that the rest can be compared: after an `on` that switches our filter
-on while the spam scorer is set, the tools send it `spam off` and `spam <mode>`, which do there what our `on` does by
-itself (PARITY #27, `fuzz.restarts()`). Their answers are not recorded.
-
 ## How ours is driven
 
-`../support/filter_mesh.h` mirrors `RepeaterFilter.cpp` and the hook lines in `app/RepeaterMesh.cpp`
-function by function (each piece names the firmware function); what the firmware reads from its
-surroundings is an input: `k_uptime_get()` is the protocol clock, `recv_pkt_region` the rx `region`,
-`_radio->getEstAirtimeFor()` the rx `air`, `_radio->getLastRSSI()` the rx `rssi`, and `stock` stands for every stock
-refusal between the filter's check and its forward commit: `disable_fwd`, the flood hop limits, loop detection, and the
-checks upstream's repeater adds after them (the twin guard and `roleAllowsForward`), none of which the protocol models (the region check is kept as written). `FilterFile.cpp`'s load decision and atomic save run over
-an in-memory file.
-The packet is parsed by ZephCore's `Dispatcher::tryParsePacket` into a zero-filled slot and handed to
-`Mesh::onRecvPacket` through the mirrored `RepeaterMesh::onRecvPacket` (which clears the content verdict before
-the call), as the oracle does with the reference's core.
+`../support/filter_mesh.h` mirrors `RepeaterFilter.cpp` and the hook lines in `app/RepeaterMesh.cpp` function by
+function (each piece names the firmware function); what the firmware reads from its surroundings is an input:
+`k_uptime_get()` is the protocol clock, `recv_pkt_region` the rx `region`, `_radio->getEstAirtimeFor()` the rx `air`,
+`_radio->getLastRSSI()` the rx `rssi`, and `stock` stands for every stock refusal between the filter's check and its
+forward commit: `repeatOff()` (`set repeat off`, or ZephCore's eco mode), the flood hop limits, loop detection, and
+the checks upstream's repeater adds after them (the twin guard and `roleAllowsForward`), none of which the protocol
+models (the region check is kept as written). `FilterFile.cpp`'s load decision and atomic save run over an in-memory
+file. The packet is parsed by ZephCore's `Dispatcher::tryParsePacket` into a zero-filled slot and handed to
+`Mesh::onRecvPacket` through the mirrored `RepeaterMesh::onRecvPacket` (which clears the content verdict before the
+call), as the oracle does with the reference's core.
 
 **The command word.** A `cli` command is the text after `filter`, a `jcli` command the text after `jfilter`, the word of
 release 1.19.1-f1. The native driver sends the whole console line, with either word. The oracle has one word, so
@@ -152,6 +148,9 @@ Each rule is in `fuzzcmp.py`. Nothing else is excused. A probe's commands are ju
 rule, and the commands of a diverged stretch (after #4, #6, #7, #13, #16, or #18, listed in the table) are not
 compared until a `wipe`, or a `cfg put`/`cfg rm` then a `reboot` with no save between; `run` counts them per rule.
 
+`filter off` needs no excuse: it stops the rules alone in both, and everything is compared through long stretches with
+the rules off and the advert limit, the dead pairs, or the scorer on (`fuzzgen.gen_rules_off()`).
+
 | Rule | Source | Handling |
 |---|---|---|
 | err token, `version`, `fs` | PROTOCOL.md section 8 | as stated |
@@ -166,28 +165,30 @@ compared until a `wipe`, or a `cfg put`/`cfg rm` then a `reboot` with no save be
 | TRACE entry past the payload | CORE#2 | probe `core2`, below, handled as `core1`. Outside the probe the generator cuts such a TRACE back to the end of its path whenever the reference would take the entry as this node's or read it past the packet slot (`fuzzgen.core_cut`, the prediction `fuzzcmp.trace_entry_cut`); TRACEs whose cut entry does not name this node are kept, and both sides refuse them |
 | ANON_REQ from a small-order key | CORE#3 | probe `core3`, below, handled as `core1` with the sides swapped: the hook runs here only |
 | TRACE naming this node more than four times | CORE#4 | probe `core4`, below: the rx may differ in `relay` alone (0 here, 1 there), with `hook`, `check`, and the rest equal; no dump may differ. Outside the probe the generator cuts such a TRACE back to the end of its path (`fuzzgen.core_cut`, the prediction `fuzzcmp.trace_too_many_visits`) |
-| filter off by default | PARITY #13 | `Parity13` models each side's config file and predicts its on/off state at every boot (no file, a damaged header, or an unknown version: off here, on there); every dump and status line compared outside a probe or a diverged stretch must show the prediction, even when the two agree. Excused only: until the first `cli on`/`cli off` after a boot, the `enabled` field of a dump and the `on;`/`off;` of a status line, at exactly the predicted values; one lone save on the side where that `on`/`off` was an edit, where a model of both sides' save deadlines (no other edit since the boot or the last joint save) predicts it; `cfg get` answers that differ in exactly the predicted way, until both sides hold the same file again (a joint save, an equal `cfg get`, `cfg put`/`cfg rm`, or the reference's PARITY #4 catch-up save). Divergence: only when such a lone save overwrote a file put after the boot, so that the next boot loads different filters; nothing is compared until a resync, as for #6. The generator follows every boot with `cli on` (80 %) or `cli off` (20 %), so the off state is also compared directly; a reboot inside the `parity3`, `parity9`, `parity6load`, `parity7`, and `parity13` probes is followed by the probe's `dump` or `cli` first, and the `cli on` or `cli off` comes after the probe's closing `wipe`. Probe `parity13`: at a fresh boot, our status is the reference's with `off;` for `on;`; a `Public` message is relayed by both, decrypted there only; the dump differs only in `enabled` and the evaluated airtime |
+| rules off by default | PARITY #13 | `Parity13` models each side's config file and predicts its on/off state at every boot (no file, a damaged header, or an unknown version: off here, on there); every dump and status line compared outside a probe or a diverged stretch must show the prediction, even when the two agree. Excused only: until the first `cli on`, `cli off`, or `cli enable all` after a boot, the `enabled` field of a dump and the `on;`/`off;` of a status line, at exactly the predicted values; one lone save on the side where that `on`/`off` was an edit, where a model of both sides' save deadlines (no other edit since the boot or the last joint save) predicts it; `cfg get` answers that differ in exactly the predicted way, until both sides hold the same file again (a joint save, an equal `cfg get`, `cfg put`/`cfg rm`, or the reference's PARITY #4 catch-up save). Divergence: only when such a lone save overwrote a file put after the boot, so that the next boot loads different filters; nothing is compared until a resync, as for #6. The generator follows every boot with `cli on` (80 %) or `cli off` (20 %), so the off state is also compared directly, except a boot from a file that both sides have just saved alike; a reboot inside a probe is followed by the probe's `dump` or `cli` first, and the `cli on` or `cli off` comes after the probe's closing `wipe`. Probe `parity13`: at a fresh boot, our status is the reference's with `off;` for `on;`; a `Public` message is relayed by both, decrypted there only; the dump differs only in `enabled` and the evaluated airtime. Probe `parity13parts`: a fresh node whose advert limit, dead pairs, or scorer are switched on and whose rules never are, over a restart too. Every packet, `more`, and save must agree; a dump may differ in `enabled`, and in the evaluated airtime by exactly the airtime of the packets the reference's hook saw while ours had neither a window nor the scorer |
 | error texts | PARITY #15 | both refuse, with different texts: ours must be of the same kind as the reference's short one (`../oracle/errkinds.py`). A command only one side refuses is a mismatch |
 | stored bytes | PARITY #16 | `cfg get`: our file must be the reference's version 7 bytes, each rule with `src=` or `rssi=` disabled in its record, and the block after them must hold exactly the rest (`cfgcodec.as_reference`). Probe `parity16`: a file with a block, sound or damaged, loads as its version 7 part, which is all the reference reads of it, plus what a sound block says |
 | no spam scorer | PARITY #18 | small capacity only: `Err - no spam scorer in this build` for any `spam` command; when the reference accepted it the states differ. Probe `parity18`: the refused command changed nothing |
 | advert origins per slice | PARITY #19 | nothing is excused. With slices of less than 512 bytes the generator sends at most the origins one slice of ours records (`fuzzgen.limit_origins`); what happens beyond that is for the unit tests |
-| no decryption without a reader | PARITY #20 | an rx may say `content=- cand=0 dec=0` where the reference offered keys and let the content pass, while the latest `dump` and `more` show the scorer off and no enabled rule that can match a group packet. Every other field must agree |
-| scorer restarted by `on` | PARITY #27 | nothing is excused: the reference is told to do the same (above) |
+| no decryption without a reader | PARITY #20 | an rx may say `content=- cand=0 dec=0` where the reference offered keys and let the content pass, while its rules are on and the latest `dump` and `more` show the scorer off and no enabled rule that can match a group packet. Every other field must agree. With the rules off, both offer keys for the scorer alone |
+| flood with 63 one-byte hops | PARITY #28 | probe `parity28`, handled as `core1`, except that the decrypt step before the hook must agree. Outside the probe the generator takes the last hop off such a flood (`fuzzgen.core_cut`) |
 
 PARITY #1 (file names, backup) shows only through `fs` and through a backup the protocol cannot create
 with `cfg` (`cfg put`/`cfg rm` remove it); `fuzz.py selfcheck` reports the one self-check case it fails,
 `backup_repair`, as expected. #5 is the capacity option itself. Inputs the generator never produces
 outside their probe: version bytes 3..6, non-zero padding, wrong channel hashes, snr endpoints that are not finite or have
 |x * 4| >= 2^31, a node key starting `00`, a direct TRACE whose cut-off next entry names this node, a direct TRACE naming this node more than four
-times, and an
+times, a flood naming 63 one-byte hops, and an
 ANON_REQ that verifies under the all-zero secret from a small-order key.
 
-Three rows are not observable through the protocol or not handled by the comparator:
+These rows are not observable through the protocol, or not handled by the comparator:
 
 - **#8** (`erase`): not observable, `wipe` is an erase plus a reboot on both sides. FILT-MESH-012 checks
   that an erase cancels a pending save, on `filter_mesh.h`'s copy of `RepeaterMesh::formatFileSystem()`.
 - **#11** (a flood with transport code 0 while the wildcard region denies floods): not reachable, the
   arrival region is an input (`rx region=`) and is never derived from the packet. No host test covers it.
+- **#29** (low battery): not reachable. ZephCore's eco mode refuses a packet after the filter's check, as `set repeat
+  off` does, and `stock=0` stands for both; the reference's battery gate, which comes before its filter, is not modelled.
 - **#12** (the display cut in builds with 4 channels or fewer): not handled. The reference renders each
   condition into a buffer of `FILTER_MAX_CHANNELS * 16 + 16` bytes (`PacketFilter.cpp:1383`) and cuts a
   longer one, with `..` (`type=`, `path=`, `hsize=`, `chan=`) or silently (the fields built with
@@ -200,29 +201,28 @@ Three rows are not observable through the protocol or not handled by the compara
 
 ## Mesh core differences
 
-**CORE#1. A direct TRACE with a payload shorter than 9 bytes.** ZephCore's `src/Mesh.cpp` requires the
-9-byte TRACE header (`pkt->payload_len >= 9`, marked `ZEPHCORE: header must be present`) and releases the
-packet. The reference's `Mesh.cpp` reads the tag, auth code, and flags past the payload: `len` becomes
-`payload_len - 9` modulo 256 (247..255), `offset` is the path length (flags read as 0), and the next-hop
-test compares this node's first key byte with `payload[9 + offset]`. The oracle zero-fills the slot, so
-the hook (and the filter: rule hits, throttle, airtime) runs exactly when the path length byte is below 64
-and the node key starts with `00`; on a device it depends on stale pool bytes. Apart from CORE#1 to #4,
-the receive path is the same code in both cores for what the protocol can reach: the parser
-(`tryParsePacket`'s added length guards refuse exactly what the reference refuses for want of bytes), the
-GRP_TXT/GRP_DATA and ADVERT branches, `routeRecvPacket`, the Packet layout up to the SNR byte the TRACE
-test can read, and `RegionMap`. ZephCore's contention tracking, the PATH inner-path and extra-type guards,
-and the failed-datagram budget (`macFails()`) do not change what the filter sees here: all three act only
-on datagrams decrypted for a contact, and the protocol has none. Nor does the priority 0 that ZephCore gives
-a flooded ACK or PATH it forwards (`routeRecvPacket`): it orders the transmit queue, which the protocol does
-not report.
+**CORE#1. A direct TRACE with a payload shorter than 9 bytes.** ZephCore's `src/Mesh.cpp` requires the 9-byte TRACE
+header (`pkt->payload_len >= 9`) and releases the packet. The reference's `Mesh.cpp` reads the tag, auth code, and
+flags past the payload: `len` becomes `payload_len - 9` modulo 256 (247..255), `offset` is the path length (flags read
+as 0), and the next-hop test compares this node's first key byte with `payload[9 + offset]`. The oracle zero-fills the
+slot, so the hook (and the filter: rule hits, throttle, airtime) runs exactly when the path length byte is below 64
+and the node key starts with `00`; on a device it depends on stale pool bytes. Apart from CORE#1 to #4 and PARITY #28,
+the receive path is the same code in both cores for what the protocol can reach: the parser (`tryParsePacket`'s added
+length guards refuse exactly what the reference refuses for want of bytes), the GRP_TXT/GRP_DATA and ADVERT branches,
+`routeRecvPacket`, the Packet layout up to the SNR byte the TRACE test can read, and `RegionMap`. ZephCore's
+contention tracking, the PATH inner-path and extra-type guards, and the failed-datagram budget (`macFails()`) do not
+change what the filter sees here: all three act only on datagrams decrypted for a contact, and the protocol has none.
+Nor does the length check ZephCore puts before it reads the first byte of a direct CONTROL (1.19.2): it differs only
+for an empty payload, whose byte is 0 in the oracle's slot and stale on a device, where the reference may then take a
+packet naming this node next for a control message and not relay it. Nor does the priority 0 that ZephCore gives a
+flooded ACK or PATH it forwards (`routeRecvPacket`): it orders the transmit queue, which the protocol does not report.
 
-**CORE#2. A direct TRACE whose next hash entry runs past the payload.** ZephCore's `src/Mesh.cpp` releases a
-direct TRACE when the entry for the next hop is not whole inside the payload (`offset + 2^s > len`, marked
-`ZEPHCORE: the next hash entry must be whole`), so the hook never runs for it. The reference compares this
-node's key with the entry as it lies in the packet slot: the payload bytes, then zeros (the oracle zero-fills
-the slot), with the SNR byte at index 184, and beyond index 184 memory that is not the packet's. So the hook
-runs there, and not here, when the payload part of the entry equals the start of this node's key and the
-rest of the key's `2^s` bytes are zero (or the SNR byte). The probe sets a node key of 1 to `2^s - 1`
+**CORE#2. A direct TRACE whose next hash entry runs past the payload.** ZephCore's `src/Mesh.cpp` releases a direct
+TRACE unless the entry for the next hop is whole inside the payload (`offset + hash_sz <= len`), so the hook never
+runs for it. The reference compares this node's key with the entry as it lies in the packet slot: the payload bytes,
+then zeros (the oracle zero-fills the slot), with the SNR byte at index 184, and beyond index 184 memory that is not
+the packet's. So the hook runs there, and not here, when the payload part of the entry equals the start of this node's
+key and the rest of the key's `2^s` bytes are zero (or the SNR byte). The probe sets a node key of 1 to `2^s - 1`
 bytes and sends a TRACE whose payload ends with them where the next entry starts.
 
 **CORE#3. An ANON_REQ from a small-order key.** ZephCore's `src/Mesh.cpp` decrypts an ANON_REQ addressed to
@@ -239,6 +239,12 @@ only if its hash list names this node at most four times (`traceVisitsOk()`, mar
 that after the forward hook. Both cores run the hook, so the filter's verdict, counters, and throttle state
 are the same; the reference then forwards the TRACE and ZephCore does not. The probe builds a hash list of 5
 to 12 entries, at least five of them this node's key, with the next hop among them.
+
+**PARITY #28. A flood that names 63 one-byte hops.** Since 1.19.2, ZephCore's `Mesh::routeRecvPacket()` refuses it
+(`n < 63`): the hop count has 6 bits, and a 64th hop would spill into the hash size. The reference runs the hook and relays
+the packet with a broken path length. What comes before the hook is the same in both: a channel message is still
+decrypted for the content rules and the scorer, and an answer still revives a dead pair. The probe sends such a flood of
+any type that reaches the hook.
 
 `sessions/13-core-path.session` records one instance of each, at its end.
 

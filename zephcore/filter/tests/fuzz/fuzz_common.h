@@ -321,7 +321,7 @@ inline void fixChecksums(std::vector<uint8_t> &file)
 
 /*
  * Starting state from the front of the input.
- *   mode (u8): bits 0-1 kind; bit 2 records as given (no fix-ups); bit 3 switch the filter on afterwards;
+ *   mode (u8): bits 0-1 kind; bit 2 records as given (no fix-ups); bit 3 switch the rules on afterwards;
  *              bits 4-6 region names that follow (u8 length, bytes), added to the defaults; bit 7 (kind 3)
  *              an extension block.
  *   kind 0: resetEmpty(). 1: resetFresh(). 2: load() of a file (u16 length, bytes).
@@ -416,7 +416,15 @@ inline bool advertSliceFull(const PacketFilter &f)
 	return (lim.*get(InsertsOf()))[lim.*get(HeadOf())] >= FILTER_ADVERT_BUCKET_ORIGINS;
 }
 
-inline void checkState(const PacketFilter &f)
+/* Nothing here acts on a packet that checkPacket() sees, or counts its airtime: the rules, the window, and the scorer
+ * are off. The dead pairs may still be on. */
+inline bool idle(const PacketFilter &f)
+{
+	return !f.isEnabled() && f.advertRatelimit() == 0 && !(FILTER_SPAM && f.spamMode() != SpamScorer::MODE_OFF);
+}
+
+/* refused_idle: the dead pairs have refused a request while idle(), which counts as saved and not as evaluated. */
+inline void checkState(const PacketFilter &f, bool refused_idle = false)
 {
 	FUZZ_CHECK(f.numRules() >= 0 && f.numRules() <= FILTER_MAX_RULES);
 	FUZZ_CHECK(f.numChannels() >= 0 && f.numChannels() <= FILTER_MAX_CHANNELS);
@@ -441,8 +449,10 @@ inline void checkState(const PacketFilter &f)
 		FUZZ_CHECK(c.secret_len == 16 || c.secret_len == 32);
 	}
 	/* every saved millisecond was also evaluated, and every rule's drops are in the total */
-	FUZZ_CHECK(f.airSavedMs() <= f.airEvaluatedMs());
-	FUZZ_CHECK(f.airSavedPercent() <= 100);
+	if (!refused_idle) {
+		FUZZ_CHECK(f.airSavedMs() <= f.airEvaluatedMs());
+		FUZZ_CHECK(f.airSavedPercent() <= 100);
+	}
 	FUZZ_CHECK(rule_air <= f.airSavedMs());
 
 	/* a window of 0 holds no origins, and no slice more than its limit */

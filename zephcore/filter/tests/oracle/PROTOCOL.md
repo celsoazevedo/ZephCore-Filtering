@@ -163,12 +163,12 @@ from a dead pair's target, whether or not it will be forwarded, and its stashed 
 **Group decrypt step.** Runs for GRP_TXT (5) and GRP_DATA (6) packets that are flood-routed or direct with
 no path hashes, with a payload of at least 4 bytes:
 
-1. candidates = the filter's `searchChannelsByHash(payload[0], max 4)` (0 when the filter is off; ours also offers
-   none while nothing could use the content, PARITY #20);
+1. candidates = the filter's `searchChannelsByHash(payload[0], max 4)` (0 when the rules and the scorer are off; ours also
+   offers none while nothing could use the content, PARITY #20);
 2. for each candidate in order, verify-and-decrypt `payload[1..]` with its key (HMAC-SHA-256 over the
    ciphertext keyed with the 32-byte zero-padded secret, first 2 bytes compared; then AES-128-ECB with the
    first 16 key bytes; the ciphertext must be a non-empty multiple of 16 bytes). The first success ends the
-   loop: `checkContent(packet, type, channel, plaintext, plaintext length, region, air if the filter is on
+   loop: `checkContent(packet, type, channel, plaintext, plaintext length, region, air if any part of the filter is on
    else 0)`, where the plaintext length is the whole decrypted length (padding included);
 3. if `checkContent` returned drop, the packet is marked do-not-retransmit.
 
@@ -187,12 +187,13 @@ no path hashes, with a payload of at least 4 bytes:
 | flood | anything else (TRACE, MULTIPART, CONTROL, RAW_CUSTOM, 12-14) | never |
 
 Rows are tried in order. Every flood row also requires room for this node's hash:
-`(path count + 1) x hash size <= 64`. Apart from TRACE, a direct packet with no path hashes never reaches the
+`(path count + 1) x hash size <= 64` (ours also a path count below 63, PARITY #28). Apart from TRACE, a direct packet with no path hashes never reaches the
 hook (a group one still runs the decrypt step).
 
 **The hook** (`MyMesh::allowPacketForward`):
 
-1. `check = checkPacket(packet, millis(), region, air if the filter is on else 0)`;
+1. `check = checkPacket(packet, millis(), region, air if any part of the filter is on else 0)`, the parts being the
+   rules, the advert limit, the dead pairs, and the scorer;
 2. if `check` is drop: the hook returns false;
 3. else if `stock` is 0, or the packet is flood-routed and `region` is `none`: returns false;
 4. else, if the dead pairs refuse the request (a flood REQ or ANON_REQ from a pair whose requests go unanswered):
@@ -216,7 +217,8 @@ One line: `ok`, then space-separated `key=value` fields in this fixed order. Num
 strings are fields (§2).
 
 Global: `enabled=0|1 rl=<advert window, hours> lim=<limiter drops> cache=<limiter cache entries>
-abort=<regex budget aborts> saved=<airtime saved, ms> eval=<airtime evaluated, ms> rules=<n> chans=<n>`.
+abort=<regex budget aborts> saved=<airtime saved, ms> eval=<airtime evaluated, ms> rules=<n> chans=<n>`. `enabled` is
+the rules switch, `filter on` and `filter off`.
 
 Then per rule, in list order:
 `rule=<index> en=0|1 act=drop|forward type=<16-bit payload-type mask, 4 hex> route=<route mask>

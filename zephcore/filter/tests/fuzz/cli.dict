@@ -5,6 +5,7 @@
 "list"
 "get"
 "enable"
+"enable all"
 "disable"
 "move"
 "del"

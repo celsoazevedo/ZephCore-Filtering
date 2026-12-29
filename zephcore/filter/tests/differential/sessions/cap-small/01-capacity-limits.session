@@ -6,7 +6,7 @@
 > cli on
 < ok OK - filter on
 > version
-< ok pin=06cfe8023bbf0e47cd45ae70303ea342d15d43ca cfgver=7
+< ok pin=72694598ca5bb90a79f5fa2a563121faa7785c5e cfgver=7
 > cli 
 < ok on; rules 0/8; chans 1/8; ratelimit advert 0h; cache 0; limiter 0; aborted 0
 > cli ratelimit

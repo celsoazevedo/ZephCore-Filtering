@@ -298,7 +298,7 @@ public:
 	int64_t uptime_ms = 0;                           /* k_uptime_get() */
 	const FilterMeshRegion *recv_pkt_region = NULL;  /* RepeaterMesh::onRecvPacket() derives it */
 	/* allowPacketForward()'s stock refusals, between packetFilterDrops() and packetFilterCommits():
-	 * disable_fwd, the flood hop limits, loop detection, the twin guard and roleAllowsForward(). */
+	 * repeatOff(), the flood hop limits, loop detection, the twin guard and roleAllowsForward(). */
 	bool stock_checks_pass = true;
 
 	FilterMeshObserved seen;

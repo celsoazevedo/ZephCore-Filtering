@@ -1,7 +1,8 @@
-# The filter on a node with no usable config file (PARITY.md #13): off here, on in the reference.
-# Off, the repeater relays everything, decrypts nothing and bills nothing. `filter on` is an edit
-# here (a no-op there) and is saved like any other setting; a file that loads keeps the state it was
-# saved with. The reference's answers are on the '<' lines, ours on the '!' lines.
+# The rules on a node with no usable config file (PARITY.md #13): off here, on in the reference.
+# Off, and with the advert limit, the dead pairs, and the scorer at their defaults, the repeater relays
+# everything, decrypts nothing and bills nothing. `filter on` is an edit here (a no-op there) and is
+# saved like any other setting; a file that loads keeps the state it was saved with. The reference's
+# answers are on the '<' lines, ours on the '!' lines.
 #! capacity 32 32 512 128 1
 
 # A fresh node: Public stored, the filter off. A Public message is relayed, not decrypted, not billed.
@@ -73,7 +74,7 @@
 > cli get 0
 < ok drop sender=^Alice$ hits=1 air=0s
 
-# off with an advert window set: an origin already cached is not limited, and nothing is cached.
+# off with an advert window set: the advert limit does not follow the rules.
 > cli ratelimit advert 1
 < ok OK - advert ratelimit 1h
 # an advert: relayed and cached
@@ -81,20 +82,20 @@
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli off
 < ok OK - filter off
-# the same origin within the window, off: relayed, the cache unchanged
+# the same origin within the window, off: dropped all the same
 > rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101 snr=0 region=* air=300 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > cli ratelimit
 < ok ratelimit advert 1h; cache 1
 > cli
-< ok off; rules 1/32; chans 1/32; ratelimit advert 1h; cache 1; limiter 0; aborted 0
+< ok off; rules 1/32; chans 1/32; ratelimit advert 1h; cache 1; limiter 1; aborted 0
 > cli on
 < ok OK - filter on
 # on again: the same origin within the window is dropped
 > rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202 snr=0 region=* air=300 stock=1
 < ok relay=0 hook=0 check=drop content=- cand=- dec=-
 > cli
-< ok on; rules 1/32; chans 1/32; ratelimit advert 1h; cache 1; limiter 1; aborted 0
+< ok on; rules 1/32; chans 1/32; ratelimit advert 1h; cache 1; limiter 2; aborted 0
 > cli ratelimit advert 0
 < ok OK - advert ratelimit 0h
 
@@ -185,3 +186,105 @@
 > cfg get
 < ok hex=07010001000c005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
 ! PARITY#13 ok hex=07000001000c005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
+
+# A fresh node on which the rules are never switched on: the dead pairs, the advert limit, and the scorer
+# need no `filter on`. Both sides do the same with every packet; what differs is `off;` for `on;`, the keys that
+# only the reference tries (PARITY #20), and the airtime it counts as evaluated while neither a window nor
+# the scorer is set here.
+#! parity13parts len=42
+> wipe
+< ok
+> cli deadpair on
+< ok OK - deadpair on
+> adv 900000
+< ok t=900000
+> rx hex=01013380b100000000 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=1800000
+> rx hex=01013380b100000001 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=2700000
+> rx hex=01013380b100000002 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=3600000
+> rx hex=01013380b100000003 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=4500000
+> rx hex=01013380b100000004 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=5400000
+> rx hex=01013380b100000005 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=6300000
+> rx hex=01013380b100000006 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=7200000
+> rx hex=01013380b100000007 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# refused
+> adv 900000
+< ok t=8100000
+> rx hex=01013380b100000008 snr=0 region=* air=100 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+# relayed, and only the reference tries a key
+> rx hex=150133114c0b66ec853a729a732b58af51a15e3fcd21a10f37a224f5064d772354633c4c1f22 snr=0 region=* air=200 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> dump
+< ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=100 eval=1100 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+! PARITY#13 ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=100 eval=0 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> more
+< ok dp=1 pairs=1 dead=1 refreq=1 refanon=0 probes=0 timedout=0 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
+> cli ratelimit advert 48
+< ok OK - advert ratelimit 48h
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=300 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# held back
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101 snr=0 region=* air=300 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> cli spam drop
+< ok OK - spam drop
+# scored
+> rx hex=150133119d931695e7f286cb9d16a3d0c1c343a33b53a10f37a224f5064d772354633c4c1f22 snr=0 region=* air=200 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> cli
+< ok on; rules 0/32; chans 1/32; ratelimit advert 48h; cache 1; limiter 1; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 1/32; ratelimit advert 48h; cache 1; limiter 1; aborted 0
+> cli deadpair
+< ok on; pairs 1/128; dead 1; refused req 1 anon 0; probes 0; timed out 0
+> dump
+< ok enabled=1 rl=48 lim=1 cache=1 abort=0 saved=400 eval=1900 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+! PARITY#13 ok enabled=0 rl=48 lim=1 cache=1 abort=0 saved=400 eval=800 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> more
+< ok dp=1 pairs=1 dead=1 refreq=1 refanon=0 probes=0 timedout=0 spam=2:80 scored=1 flagged=0 dropped=0 warm=21600
+# the same after a restart from each side's own file
+> flush
+< ok t=8103000 save=1
+> cfg get
+< ok hex=070100010030005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011 dp=1 spam=2:80
+! PARITY#13 ok hex=070000010030005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd720000000000000000000000000000000010114a46581a010700010101020202509eda
+> reboot
+< ok
+> cli
+< ok on; rules 0/32; chans 1/32; ratelimit advert 48h; cache 0; limiter 0; aborted 0
+! PARITY#13 ok off; rules 0/32; chans 1/32; ratelimit advert 48h; cache 0; limiter 0; aborted 0
+> more
+< ok dp=1 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:80 scored=0 flagged=0 dropped=0 warm=21600
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202 snr=0 region=* air=300 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303 snr=0 region=* air=300 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> rx hex=15013311ec670be0c5a0d2670466aae470b5c86592c1a10f37a224f5064d772354633c4c1f22 snr=0 region=* air=200 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> dump
+< ok enabled=1 rl=48 lim=1 cache=1 abort=0 saved=300 eval=800 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+! PARITY#13 ok enabled=0 rl=48 lim=1 cache=1 abort=0 saved=300 eval=800 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> wipe
+< ok

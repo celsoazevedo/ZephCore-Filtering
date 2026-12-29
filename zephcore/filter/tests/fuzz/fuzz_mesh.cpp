@@ -11,8 +11,8 @@
  *       [<rssi>]
  * Checks after every line: a console reply fits FILTER_CLI_REPLY_MAX; the hooks agree (a filter drop is
  * never relayed, a content drop never reaches the forwarding hook, a relay passed the hook, the forwarding
- * check returns the content verdict of the same packet, a filter that is off allows everything and offers no
- * keys); unsaved changes always have a save pending; a flush leaves nothing unsaved; a state that was saved
+ * check returns the content verdict of the same packet; with the rules off nothing is let through by a rule, with
+ * the scorer off too no key is offered, and without a window either everything is allowed); unsaved changes always have a save pending; a flush leaves nothing unsaved; a state that was saved
  * comes back unchanged after a reboot, and a second reboot finds what the first left; the state invariants
  * hold. FUZZ_TRACE=1 prints each line and response on stderr.
  */
@@ -63,8 +63,8 @@ std::string grpToRx(native::NativeDriver &d, const std::string &line)
 	       a[6] + " stock=" + a[7] + (a.size() == 9 ? " rssi=" + a[8] : "");
 }
 
-/* "ok relay=R hook=H check=C content=T cand=N dec=D" */
-void checkRx(const std::string &resp, bool was_on)
+/* "ok relay=R hook=H check=C content=T cand=N dec=D"; before: the filter the packet met. */
+void checkRx(const std::string &resp, bool rules, bool scores, bool idle)
 {
 	if (resp.compare(0, 9, "ok relay=") != 0) return;
 	char hook[8], check[8], content[8], cand[8], dec[8];
@@ -78,11 +78,9 @@ void checkRx(const std::string &resp, bool was_on)
 	if (h == "1") FUZZ_CHECK(c == "allow" || c == "forward");
 	if (t != "-" && t != "drop" && c != "-") FUZZ_CHECK(c == t);
 	if (e == "1") FUZZ_CHECK(n != "-" && n != "0");
-	if (!was_on) {
-		FUZZ_CHECK(c == "-" || c == "allow");
-		FUZZ_CHECK(t == "-" || t == "allow");
-		FUZZ_CHECK(n == "-" || n == "0");
-	}
+	if (!rules) FUZZ_CHECK(c != "forward" && t != "forward");
+	if (!rules && !scores) FUZZ_CHECK(t == "-" && (n == "-" || n == "0"));
+	if (idle) FUZZ_CHECK(c == "-" || c == "allow");
 }
 
 }
@@ -92,6 +90,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	native::RuleRegionTable regions;
 	std::unique_ptr<native::NativeDriver> d(new native::NativeDriver(regions));
 	fuzz::Input in(data, size);
+	bool refused_idle = false;   /* fuzz::checkState() */
 
 	for (int lines = 0; !in.empty() && lines < 512; lines++) {
 		std::string line = in.line('\n');
@@ -102,7 +101,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		}
 
 		const PacketFilter &before = d->mesh()._packet_filter;
-		const bool was_on = before.isEnabled();
+		const bool rules = before.isEnabled(), idle = fuzz::idle(before);
+		const bool scores = FILTER_SPAM && before.spamMode() != SpamScorer::MODE_OFF;
+		const uint64_t saved_ms = before.airSavedMs();
 		const std::vector<uint8_t> saved = fuzz::saveBytes(before);
 		const bool on_disk = d->store().exists && d->store().bytes == saved;
 
@@ -117,13 +118,15 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 			FUZZ_CHECK(native::unesc(resp.substr(3), reply));
 			FUZZ_CHECK(reply.size() < FILTER_CLI_REPLY_MAX);
 		} else if (verb == "rx") {
-			checkRx(resp, was_on);
+			checkRx(resp, rules, scores, idle);
+			if (idle && f.airSavedMs() != saved_ms) refused_idle = true;
 		} else if ((line == "flush" || line == "loop") && resp.compare(0, 3, "ok ") == 0) {
 			if (line == "flush") FUZZ_CHECK(!f.isDirty());
 			if (resp.find("save=1") != std::string::npos) {
 				FUZZ_CHECK(d->store().exists && d->store().bytes == fuzz::saveBytes(f));
 			}
 		} else if (line == "reboot") {
+			refused_idle = false;
 			if (on_disk) FUZZ_CHECK(fuzz::saveBytes(f) == saved);
 			/* a second boot finds what the first left */
 			const std::vector<uint8_t> booted = fuzz::saveBytes(f);
@@ -133,7 +136,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		/* a reboot above made a new mesh */
 		const filter_test::FilterMesh &now = d->mesh();
 		if (now._packet_filter.isDirty()) FUZZ_CHECK(now._packet_filter_save_at != 0);
-		fuzz::checkState(now._packet_filter);
+		fuzz::checkState(now._packet_filter, refused_idle);
 	}
 	fuzz::checkRoundTrip(d->mesh()._packet_filter);
 	return 0;

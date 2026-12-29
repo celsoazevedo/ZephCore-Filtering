@@ -406,6 +406,67 @@ def limiter_refused(o):
         eq((r["check"], g["cache"], g["lim"]), (want_check, want_cache, want_lim), "t=%d" % t)
 
 
+@case("AdvertLimiterRunsWhileRulesOff")
+def limiter_rules_off(o):
+    eq(o.cli("ratelimit advert 48"), "OK - advert ratelimit 48h", "ratelimit")
+    eq(o.cli("off"), "OK - filter off", "off")
+    pkt = advert([0x8A, 0x8B, 0x8C, 0x8D])
+    for t, want, lim in ((1000, "allow", "0"), (2000, "drop", "1")):
+        o.ok("time %d" % t)
+        eq(o.rx(pkt)["check"], want, "t=%d" % t)
+        g = dump(o)[0]
+        eq((g["enabled"], g["cache"], g["lim"]), ("0", "1", lim), "t=%d" % t)
+
+
+# ---------------------------------------------------------------- the rules switch
+
+def switches(o):
+    """The rules switch, then each rule's own."""
+    g, rs, _ = dump(o)
+    return g["enabled"] + ":" + "".join(r["en"] for r in rs)
+
+
+@case("RulesOffPreservesMixAndEnableAllEnablesEverything")
+def enable_all(o):
+    for i, t in enumerate(("advert", "txt", "data")):
+        eq(o.cli("add type=" + t), "OK - rule %d added" % i, "add")
+    eq(o.cli("disable 1"), "OK - rule 1 disabled", "disable")
+    for cmd, reply, want in (("off", "OK - filter off", "0:101"), ("on", "OK - filter on", "1:101"),
+                             ("off", "OK - filter off", "0:101"), ("enable all", "OK - all rules enabled", "1:111")):
+        eq((o.cli(cmd), switches(o)), (reply, want), cmd)
+    o.ok("flush")
+    o.ok("reboot")
+    eq(switches(o), "1:111", "restored")
+    eq(o.cli("disable 0"), "OK - rule 0 disabled", "disable")
+    eq(o.cli("off"), "OK - filter off", "off")
+    for cmd in ("disable all", "enable all junk", "disable all junk"):
+        refused(o, cmd, "usage")
+        eq(switches(o), "0:011", "unchanged by " + cmd)
+
+
+@case("NeedsAirtimeFollowsEachSubfeature (the airtime counted as evaluated)")
+def airtime_parts(o):
+    pkt = plain(ROUTE_FLOOD, T_GRP_DATA)
+    total = 0
+    for cmd, counted in (("off", False), ("spam shadow", True), ("spam off", False), ("deadpair on", False),
+                         ("deadpair off", False), ("ratelimit advert 48", True), ("ratelimit advert 0", False),
+                         ("on", True)):
+        starts(o.cli(cmd), "OK - ", cmd)
+        eq(o.rx(pkt, air=100)["check"], "allow", cmd)
+        total += 100 * counted
+        eq(dump(o)[0]["eval"], str(total), "evaluated after " + cmd)
+
+
+@case("SearchChannelsWithSpamOnWhileRulesOff")
+def keys_rules_off(o):
+    eq(o.cli("off"), "OK - filter off", "off")
+    for cmd, want in ((None, ("0", "0", "-")), ("spam shadow", ("1", "1", "allow")), ("spam off", ("0", "0", "-"))):
+        if cmd:
+            starts(o.cli(cmd), "OK - ", cmd)
+        r = grp(o, PUBLIC_PSK, "Alice", "hi")
+        eq((r["cand"], r["dec"], r["content"]), want, cmd or "scorer off")
+
+
 # ---------------------------------------------------------------- src= and rssi=
 
 @case("SrcPredicateMatchesApplicableTypes + SrcPredicateRequiresApplicableType")
@@ -561,13 +622,20 @@ def deadpair_reply(o):
     eq(request(o), "1", "relayed again")
 
 
-@case("DeadPairFilterOffAndDeadPairSwitchGateLearning")
-def deadpair_gates(o):
-    for before, want in ((("deadpair off",), 0), (("deadpair on", "off"), 0), (("on",), 1), (("deadpair off",), 1)):
+@case("DeadPairRunsWhileRulesOff (and it refuses then)")
+def deadpair_rules_off(o):
+    for src, (before, want) in enumerate(((("deadpair off",), 0), (("deadpair on", "off"), 1), (("on",), 2),
+                                          (("deadpair off",), 2), (("off", "deadpair on"), 3))):
         for cmd in before:
             starts(o.cli(cmd), "OK - ", cmd)
-        request(o)
+        request(o, src=src)
         eq(o.cli("deadpair").split("; ")[1], "pairs %d/128" % want, "after " + ", ".join(before))
+    for i in range(1, 9):
+        o.ok("time %d" % (i * 15 * MIN))
+        eq(request(o), "1", "request %d" % i)
+    o.ok("time %d" % (136 * MIN))
+    eq(request(o, air=250), "0" , "refused with the rules off")
+    eq((dump(o)[0]["saved"], dump(o)[0]["eval"]), ("250", "0"), "saved, though nothing counts as evaluated")
 
 
 # ---------------------------------------------------------------- spam
@@ -626,7 +694,7 @@ def spam_shadow_drop(o):
     eq((spam_counts(o)[2], len(dump(o)[1])), (1, 0), "dropped, with no rule")
 
 
-@case("SpamLosesToForwardRuleAndFilterOff")
+@case("SpamLosesToForwardRuleAndRunsWhileRulesOff")
 def spam_forward_and_off(o):
     t = warm_up(o)
     eq(o.cli("spam drop"), "OK - spam drop", "drop")
@@ -637,7 +705,11 @@ def spam_forward_and_off(o):
     eq(spam_counts(o)[2], 1, "dropped")
     eq(o.cli("off"), "OK - filter off", "off")
     before = spam_counts(o)
-    eq(say(o, t + 120, "EveNew", SPAM)[1], "1", "filter off")
+    eq(say(o, t + 120, "j7k9p2ab", SPAM), ("drop", "0"), "the rules are off, the scorer is not")
+    eq(spam_counts(o)[0], before[0] + 1, "scored")
+    eq(o.cli("spam off"), "OK - spam off", "spam off")
+    before = spam_counts(o)
+    eq(say(o, t + 150, "EveNew", SPAM), ("-", "1"), "scorer off")
     eq(spam_counts(o), before, "nothing scored")
 
 
@@ -732,7 +804,8 @@ def _verifies(secret32, src):
 def model_rx(wire, snr, region, stock, node, store, ours):
     """PROTOCOL.md section 5 for a filter with no rules (every verdict is allow).
     `store` lists the filter's channels in store order as (32-byte padded key, used length). ours: our core
-    refuses a login whose sender key is all zeros before it decrypts it (CORE#3)."""
+    refuses a login whose sender key is all zeros before it decrypts it (CORE#3), and does not relay a flood
+    that already names 63 hops (PARITY #28)."""
     hdr = wire[0]
     route, ptype = hdr & 3, (hdr >> 2) & 15
     i = 1 + (4 if route in (0, 3) else 0)
@@ -773,7 +846,8 @@ def model_rx(wire, snr, region, stock, node, store, ours):
                 not (ours and pay[1:33] == bytes(32))):
             consumed = True
         need = {3: 4, 8: 5, 0: 5, 1: 5, 2: 5, 7: 36, T_GRP_TXT: 4, T_GRP_DATA: 4, T_ADVERT: 100}
-        if flood and ptype in need and len(pay) >= need[ptype] and (cnt + 1) * hs <= 64 and not consumed:
+        if flood and ptype in need and len(pay) >= need[ptype] and (cnt + 1) * hs <= 64 and not consumed and not (
+                ours and cnt == 63):
             reach = not (ptype == T_ADVERT and pay[:32] == node)
     relay = 0
     if reach:
@@ -834,7 +908,7 @@ def core_model(o):
     o.ok("cli off")
     pl = group_payload(PUBLIC_PSK, group_text("A", "b"))
     eq(o.ok("rx hex=%s snr=0 region=* air=0 stock=1" % packet(ROUTE_FLOOD, T_GRP_TXT, pl).hex()),
-       "relay=1 hook=1 check=allow content=- cand=0 dec=0", "filter off offers no keys")
+       "relay=1 hook=1 check=allow content=- cand=0 dec=0", "rules off, scorer off: no keys")
 
 
 def run(exe, prelude=(), ours=False):

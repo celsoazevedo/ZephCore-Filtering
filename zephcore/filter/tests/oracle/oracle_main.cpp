@@ -301,7 +301,7 @@ protected:
 	/* MyMesh::allowPacketForward */
 	bool allowPacketForward(const mesh::Packet *packet) override
 	{
-		const uint32_t filter_air_ms = filter->isEnabled() ? air : 0;
+		const uint32_t filter_air_ms = filter->needsAirtime() ? air : 0;
 		check = filter->checkPacket(packet, millis(), region, filter_air_ms);
 		hook = 0;
 		if (check == FILTER_ACT_DROP) {
@@ -337,7 +337,7 @@ protected:
 			     uint8_t *data, size_t len) override
 	{
 		dec = 1;
-		const uint32_t filter_air_ms = filter->isEnabled() ? air : 0;
+		const uint32_t filter_air_ms = filter->needsAirtime() ? air : 0;
 		content = filter->checkContent(packet, type, channel, data, len, region, filter_air_ms);
 		if (content == FILTER_ACT_DROP) {
 			packet->markDoNotRetransmit();

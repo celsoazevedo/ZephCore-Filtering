@@ -15,7 +15,7 @@ his filter. They are not here, and their effect is not listed.
 | 3 | Old files | Imports `/filter_cfg`, versions 3 to 7 | Only this fork's own files, all version 7 | No ZephCore node wrote older ones |
 | 5 | Rules and channels | 32 of each | The same, but 8 of each on boards with 64 KB of RAM or less | RAM |
 | 6 | Ranges with both ends excluded and the wrong way round, such as `hops=(3,2)` | `filter add` accepts them, but the next boot loses that rule and every rule after it | Every rule loads. Such a range never matches | Upgrades must not lose rules |
-| 8 | `erase` | Keeps running, so a pending save writes the rules back | Cancels the pending save, then reboots | A factory reset must clear the rules |
+| 8 | `erase` | Keeps running, so a pending save writes the rules back | Cancels the pending save, empties the filter, then reboots | A factory reset must clear the rules |
 | 13 | Rules on or off at first | On when nothing is saved | Off until `filter on`. A saved configuration keeps its state | The owner's choice |
 | 14 | Command | `filter` | `filter`, and `jfilter` does the same | `1.19.1-zephcore-f1` used `jfilter` |
 | 15 | Errors | Short codes: `Err - not found` | Longer texts, as his filter had before: `Err - no such rule`. Other replies are the same | Clearer over a remote connection |
@@ -31,9 +31,9 @@ On #2: `reboot` loses his unsaved changes, those of the last 3 s. Ours are saved
 | 22 | `rssi=` | A reading of -100.5 dBm counts as -101 | It counts as -100, as ZephCore's radio drivers report whole dBm |
 | 23 | Airtime on LR1110 and LR1121 | At least 200 ms per packet | The estimate for the packet's length, as on other radios, so `air` is lower for short packets |
 | 24 | Damaged copies | Can be relayed | ZephCore's twin guard does not relay a damaged copy of a flood it has already relayed. The rules see the copy and can count a hit, but it uses no advert window and does not count for dead pairs, as with any packet that is refused after the rules |
-| 25 | Malformed and crafted packets | No such checks | A TRACE that is cut short never reaches the filter. One that names this node more than four times does, but is not relayed. The filter sees three kinds of packet for this node as passing traffic, because ZephCore does not accept them: a login request from a weak key, a message after too many failed decryptions from its source hash, and a path return with bad contents. [Details of the TRACE and weak-key cases](tests/differential/README.md#mesh-core-differences) |
+| 25 | Malformed and crafted packets | No such checks | A TRACE that is cut short never reaches the filter. A direct control packet without content is passing traffic. One that names this node more than four times does, but is not relayed. The filter sees three kinds of packet for this node as passing traffic, because ZephCore does not accept them: a login request from a weak key, a message after too many failed decryptions from its source hash, and a path return with bad contents. [Details of the TRACE and weak-key cases](tests/differential/README.md#mesh-core-differences) |
 | 26 | Long commands over USB | Cut at 158 characters and run. The rest becomes the next command | All 184 characters after `filter ` work, and a longer command is refused whole |
-| 28 | Floods with 63 one-byte hops | Checked by the filter, and relayed | Not relayed, and the filter never sees them |
+| 28 | Floods with 63 one-byte hops | Checked by the filter, and relayed | Not relayed. Content rules and the scorer still read a channel message, and an answer still revives a dead pair |
 | 29 | Low battery | His battery gate stops packets before the filter | In ZephCore's eco mode, the filter still checks and counts packets that are then not relayed, as with `set repeat off` |
 
 ## Storage and internals
@@ -91,6 +91,8 @@ Odd, but kept so that both filters decide the same.
 - The advert limit can hold back a node it has never relayed, and its window is up to about a seventh longer than set.
   Changing the window forgets the history.
 - `filter deadpair off` keeps what was learned; `filter spam off` forgets it.
+- With only the dead pairs on, `filter stats` counts airtime saved but none evaluated, so its percentage is 0%, or can be
+  over 100%.
 - The scorer also flags messages while it warms up and when a rule decides them, so `flagged` can be higher than what
   `drop` would drop.
 - The warm-up ends after 6 hours even if few names were heard. The scorer can then drop ordinary messages that arrive

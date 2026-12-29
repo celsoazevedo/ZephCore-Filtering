@@ -42,18 +42,22 @@ Rules (each names its source):
   CORE#4        Probe `core4`: a direct TRACE whose hash list names this node more than four times is
                 not forwarded on ZephCore (Mesh.cpp traceVisitsOk(), after the forward hook); the reference
                 forwards it. Both run the hook: the rx differs in `relay` alone, and no dump differs.
-  PARITY#13     A boot with no usable config file (none, or a header that is damaged or of an unknown
-                version) leaves the filter off here and on in the reference. Parity13 predicts each
-                side's on/off state from its own file, and every dump or status line compared must
-                show the prediction. Until both sides agree (a `cli on` or `cli off`), a dump may
-                differ in `enabled` alone and a status line in `on;`/`off;` alone. That on/off is an
-                edit on one side only: the extra save it causes is excused once, when the model of
-                both sides' save deadlines (no other edit since the boot or the last joint save)
-                predicts it, and so is the config file that differs, exactly as predicted, until both
-                files are known equal again. If that save overwrote a file put after the boot, the
-                next boot diverges until a resync. Probe `parity13`: at a fresh boot
-                ours reports `off;`, relays a Public message without decrypting it and bills
-                nothing; the reference reports `on;`, decrypts it and bills its airtime.
+  PARITY#13     A boot with no usable config file (none, or a header that is damaged or of an unknown version)
+                leaves the rules off here and on in the reference. There are no rules then, so it shows only in
+                what is said and counted: the advert limit, the dead pairs, and the scorer do the same. Parity13
+                predicts each side's on/off state from its own file, and every dump or status line compared must
+                show the prediction. Until both sides agree (`cli on`, `cli off`, or `cli enable all`), a dump
+                may differ in `enabled` alone and a status line in `on;`/`off;` alone. That on/off is an edit on
+                one side only (`enable all` is one on both): the extra save it causes is excused once, when the
+                model of both sides' save deadlines (no other edit since the boot or the last joint save)
+                predicts it, and so is the config file that differs, exactly as predicted, until both files are
+                known equal again. If that save overwrote a file put after the boot, the next boot diverges until
+                a resync. Probe `parity13`: at a fresh boot ours reports `off;`, relays a Public message without
+                decrypting it and bills nothing; the reference reports `on;`, decrypts it and bills its airtime.
+                Probe `parity13parts`: a fresh node whose parts are switched on and whose rules never are. Every
+                packet gets the same answer; a dump may differ in `enabled` and in the evaluated airtime alone,
+                and in the latter by exactly the airtime of the packets the reference's hook saw while ours had
+                neither a window nor the scorer.
   PARITY#15     Refused commands: the reference answers with one of a few short errors, ours with a text
                 that must belong to the same kind (../oracle/errkinds.py).
   PARITY#16     Stored bytes: ours keeps dead pairs, the spam settings, src= and rssi= in a block after the
@@ -67,11 +71,15 @@ Rules (each names its source):
   PARITY#20     Ours offers the core no channel keys while nothing could use the content: the scorer is off and
                 no enabled rule can match a group packet. The rx then says content=- cand=0 dec=0 where the
                 reference offered keys and, if one fitted, let the content pass; every other field must agree.
-                Only while the latest dump and more show that state, with no command since that could have
+                Only while the reference's rules are on (else it offers keys for the scorer alone, as ours does),
+                and while the latest dump and more show that state, with no command since that could have
                 changed it (a recording has no dumps: fuzz.states() gives them). selftest() pins what this
                 does not excuse.
-  PARITY#27     An `on` that switches the filter on starts our scorer afresh. Nothing is excused: the executor sends
-                the reference `spam off` and `spam <mode>` right after such an `on` (fuzz.restarts()).
+  PARITY#28     Probe `parity28`: a flood that names 63 one-byte hops never reaches the forward hook on ZephCore
+                (Mesh.cpp routeRecvPacket(): the count field is 6 bits); the reference runs it, and relays the
+                packet with a broken path length. The decrypt step before the hook is the same. Outside the probe
+                the generator takes the last hop off such a flood. Only when the rx differs, the first dump after
+                it may, and only in what that hook run moved.
 """
 
 import collections
@@ -260,15 +268,20 @@ class Parity13:
 
     # ---- cli
 
-    def cli(self, t, text, ref, ours, restarted=False):
-        """Update after a cli command both sides answered alike. restarted: PARITY#27's commands were further edits
-        in the reference."""
+    def cli(self, t, text, ref, ours):
+        """Update after a cli command both sides answered alike."""
+        if ref == ours == "ok OK - all rules enabled":   # always an edit on both sides
+            if None in self.en.values():
+                self.unmodelled = True
+            self.dl = {"ours": t + 3000, "ref": t + 3000}
+            self.en = {"ours": True, "ref": True}
+            return
         if ref in ("ok OK - filter on", "ok OK - filter off") and ref == ours:
             on = ref.endswith(" on")
             changed = [s for s in self.SIDES if self.en[s] != on]
             if None in self.en.values():
                 self.unmodelled = True
-            elif len(changed) == 2 or restarted:
+            elif len(changed) == 2:
                 self.dl = {"ours": t + 3000, "ref": t + 3000}   # an edit on both sides
             elif len(changed) == 1:
                 if self.maybe_edit:
@@ -530,6 +543,11 @@ def trace_too_many_visits(route, ptype, pl, payload, node_key):
     return sum(hashes[i:i + k] == node_key[:k] for i in range(0, len(hashes) - k + 1, k)) > 4
 
 
+def flood_path_full(route, pl):
+    """A flood whose path holds 63 one-byte hops (PARITY#28): the reference takes one more, ZephCore does not."""
+    return route in (0, 1) and pl == 63
+
+
 class Comparator:
     def __init__(self, scorer=True):
         """scorer: the native driver has the spam scorer (capacity.py's fifth number)."""
@@ -537,6 +555,8 @@ class Comparator:
         self.rules = []                        # those of the latest dump, None once they may have changed; a
         self.scoring = False                   # driver starts with none. Whether the latest more shows the
                                                # scorer on, likewise
+        self.window = 0                        # the advert window of the latest dump, likewise
+        self.idle_air = 0                      # probe parity13parts: the airtime only the reference evaluated
         self.excused = collections.Counter()   # rule tag -> differences excused
         self.skipped = 0                       # commands not compared while the states differ
         self.skipped_by = collections.Counter()  # the same, by the rule whose difference made them differ
@@ -601,10 +621,8 @@ class Comparator:
 
     # ---------------------------------------------------------------- one command
 
-    def feed(self, i, cmd, ref, ours, aux=False, restarted=False):
-        """One command and both responses. aux marks a dump or more the executor inserted, restarted an `on` after
-        which it told the reference to start its scorer afresh (PARITY#27)."""
-        self.restarted = restarted
+    def feed(self, i, cmd, ref, ours, aux=False):
+        """One command and both responses. aux marks a dump or more the executor inserted."""
         verb = cmd.split(" ", 1)[0]
         if verb == "jcli":   # the same command by its old name (PARITY #14)
             verb = "cli"
@@ -688,8 +706,9 @@ class Comparator:
 
     def keys_not_needed(self, ref, ours):
         """PARITY#20: an rx that differs only because ours offered no keys, in a state where no rule and no
-        scorer could have used the content."""
-        if self.rules is None or (self.scorer and self.scoring is not False):
+        scorer could have used the content. The rules are taken as if ours were on: a rule that is on there and
+        off here (PARITY#13) could have used it."""
+        if self.rules is None or (self.scorer and self.scoring is not False) or not self.p13.en["ref"]:
             return False
         for r in self.rules:
             types = int(r["type"], 16)
@@ -816,9 +835,10 @@ class Comparator:
         self.p13_after(i, cmd, verb, ref, ours)
 
     def learn_state(self, dump, more):
-        """Our rules, and whether the scorer is on (PARITY#20)."""
+        """Our rules, and whether the scorer (PARITY#20) and the advert window (PARITY#13) are on."""
         if dump is not None:
-            self.rules = parse_dump(dump)[1]
+            glob, self.rules, _ = parse_dump(dump)
+            self.window = int(glob.get("rl", 0))
         if more is not None:
             self.scoring = not parse_more(more)[0]["spam"].startswith("0:")
 
@@ -837,8 +857,11 @@ class Comparator:
                 self.rules = None
             if word == "spam":
                 self.scoring = None
+            if word == "ratelimit":
+                self.window = None
         if verb in ("reboot", "wipe"):
-            self.rules = self.scoring = None
+            self.rules = self.scoring = self.window = None
+            self.idle_air = 0
             self.dump_inverted = self.more_inverted = False
 
     def p13_after(self, i, cmd, verb, ref, ours):
@@ -846,7 +869,7 @@ class Comparator:
         m = self.p13
         m.learn(shown_enabled(verb, ref), shown_enabled(verb, ours))
         if verb == "cli" and ref.startswith("ok") and ours.startswith("ok"):
-            m.cli(self.t, cli_text(cmd), ref, ours, self.restarted)
+            m.cli(self.t, cli_text(cmd), ref, ours)
         elif verb in ("loop", "flush") and ref.startswith("ok") and ours.startswith("ok"):
             m.saved(self.t, ref.endswith("save=1"), ours.endswith("save=1"), self.excusals.get(i))
             if (not self.diverged and self.excusals.get(i) == "PARITY#4" and ref.endswith("save=1") and
@@ -889,8 +912,8 @@ class Comparator:
 
     def core_rx_differs(self, p, cmd, ref, ours):
         """True when an rx differs exactly as the mesh core difference of probe p predicts, for a packet that
-        meets the difference's condition: the hook ran on one side only (CORE#1 to #3), or the core forwards
-        on one side only (CORE#4)."""
+        meets the difference's condition: the hook ran on one side only (CORE#1 to #3, PARITY#28), or the core
+        forwards on one side only (CORE#4)."""
         ran = {"ref": rx_fields(ref).get("hook", "-") != "-", "ours": rx_fields(ours).get("hook", "-") != "-"}
         if p == "core1":
             w = parse_rx_wire(cmd)
@@ -914,6 +937,9 @@ class Comparator:
             a, b = rx_fields(ref), rx_fields(ours)
             return (trace_too_many_visits(route, ptype, pl, payload, self.node_key) and a.get("relay") == "1" and
                     b.get("relay") == "0" and dict(a, relay="0") == b)
+        if p == "parity28":
+            return flood_path_full(route, pl) and ran["ref"] and rx_fields(ours) == dict(
+                rx_fields(ref), relay="0", hook="-", check="-")
         return anon_req_small_order(route, ptype, payload, self.node_key) and ref == NO_HOOK and ran["ours"]
 
     def feed_probe(self, i, cmd, verb, ref, ours):
@@ -985,8 +1011,8 @@ class Comparator:
                     self.excuse(i, "PARITY#10")
                 return True
             return False
-        if p in ("core1", "core2", "core3", "core4"):
-            tag = "CORE#" + p[4]
+        if p in ("core1", "core2", "core3", "core4", "parity28"):
+            tag = "PARITY#28" if p == "parity28" else "CORE#" + p[4]
             if verb == "rx":
                 self.probe_args["dumps_at_rx"] = self.probe_step["dump"]
                 self.probe_args["rx_excused"] = False
@@ -1050,6 +1076,22 @@ class Comparator:
                     self.excuse(i, "PARITY#13")
                 return True
             return False
+        if p == "parity13parts":
+            if verb == "rx" and rx_fields(ref).get("check", "-") != "-":
+                if self.window is None or (self.scorer and self.scoring is None):
+                    raise ValueError("probe parity13parts: an rx needs a dump and a more since the last command")
+                if self.window == 0 and not (self.scorer and self.scoring):
+                    self.idle_air += int(rx_arg(cmd, "air"))
+            if verb == "dump" and self.probe_step["wipe"] < 2 and self.p13.en_differ():
+                glob, rules, _ = parse_dump(ref)
+                want = ref.replace("ok enabled=1 ", "ok enabled=0 ", 1).replace(
+                    " eval=%s " % glob["eval"], " eval=%d " % (int(glob["eval"]) - self.idle_air), 1)
+                if rules or not ref.startswith("ok enabled=1 ") or ours != want:
+                    self.fail(i, cmd, ref, ours, "PARITY#13 probe: expected the reference's state, with the rules off "
+                              "and %d ms less evaluated" % self.idle_air, "parity13parts:dump")
+                self.excuse(i, "PARITY#13")
+                return True
+            return False
         if p == "parity6load":
             if verb == "dump" and self.probe_step["reboot"] == 1:
                 k, n_all = int(self.probe_args["k"]), int(self.probe_args["n"])
@@ -1108,21 +1150,23 @@ class Comparator:
         return True
 
 
-# ---------------------------------------------------------------- self-test of PARITY#20
+# ---------------------------------------------------------------- self-tests
 
 def selftest():
-    """Problems found: PARITY#20 must excuse a decryption nothing could have used, and nothing more."""
+    """Problems found: PARITY#20 must excuse a decryption nothing could have used, and nothing more. The rules are on
+    in both, unless the case says so."""
     known, missing = "allow cand=1 dec=1", "- cand=0 dec=0"
     rx = "ok relay=1 hook=1 check=allow content="
     rule = "rule=0 en=%d act=drop type=%s route=0 hops=1:1:03"
 
-    def outcome(rules, ref=rx + known, ours=rx + missing, spam=0, scorer=True, late=None):
+    def outcome(rules, ref=rx + known, ours=rx + missing, spam=0, scorer=True, late=None, on=(1, 1)):
         c = Comparator(scorer=scorer)
-        steps = [("dump", " ".join(["ok enabled=1 rules=%d chans=0" % len(rules)] + rules)),
-                 ("more", "ok dp=0 spam=%d:80" % spam)]
         c.p13.check_shown = lambda *_: None   # no boot to predict here
-        for i, (cmd, resp) in enumerate(steps + ([late] if late else [])):
-            c.feed(i, cmd, resp, resp)
+        c.p13.en = {"ref": bool(on[0]), "ours": bool(on[1])}
+        dumps = [" ".join(["ok enabled=%d rules=%d chans=0" % (x, len(rules))] + rules) for x in on]
+        steps = [("dump", *dumps), ("more", "ok dp=0 spam=%d:80" % spam, "ok dp=0 spam=%d:80" % spam)]
+        for i, (cmd, a, b) in enumerate(steps + ([(late[0], late[1], late[1])] if late else [])):
+            c.feed(i, cmd, a, b)
         try:
             c.feed(9, "rx hex=15001100", ref, ours)
         except Mismatch as m:
@@ -1141,6 +1185,11 @@ def selftest():
         ("a rule for channel data", caught, outcome([rule % (1, "0050")])),
         ("the second rule", caught, outcome([rule % (1, "0010"), rule % (1, "0000")])),
         ("shadow mode", caught, outcome([], spam=1)),
+        ("the rules off here, without any", excused, outcome([], on=(1, 0))),
+        ("the rules off here, one for channel messages", caught, outcome([rule % (1, "0020")], on=(1, 0))),
+        ("the rules off in both", caught, outcome([], on=(0, 0))),
+        ("the rules off in both, shadow mode", caught, outcome([], spam=1, on=(0, 0))),
+        ("the rules switched off since", caught, outcome([], late=("cli off", "ok OK - filter off"))),
         ("drop mode", caught, outcome([], spam=2)),
         ("the reference dropped it", "rx:cand,check,content,dec,hook,relay",
          outcome([], ref="ok relay=0 hook=- check=- content=drop cand=1 dec=1")),

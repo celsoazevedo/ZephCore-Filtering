@@ -322,6 +322,7 @@ public:
 	mesh::Packet *getOutboundByIdx(int) override { return NULL; }
 	mesh::Packet *removeOutboundByIdx(int) override { return NULL; }
 	uint32_t getOutboundSchedule(int) const override { return 0; }
+	uint8_t getOutboundPriority(int) const override { return 0; }
 	uint8_t peekNextOutboundPriority(uint32_t) const override { return 0; }
 };
 

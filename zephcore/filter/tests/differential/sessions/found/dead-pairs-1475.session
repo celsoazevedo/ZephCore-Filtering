@@ -267,7 +267,7 @@
 > cli deadpair off
 < ok OK - deadpair off
 > more
-< ok dp=0 pairs=1 dead=1 refreq=4 refanon=0 probes=7 timedout=7 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
+< ok dp=0 pairs=2 dead=2 refreq=4 refanon=0 probes=7 timedout=6 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
 > cli on
 < ok OK - filter on
 > dump
@@ -275,7 +275,7 @@
 > cli deadpair on
 < ok OK - deadpair on
 > more
-< ok dp=1 pairs=1 dead=1 refreq=4 refanon=0 probes=7 timedout=7 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
+< ok dp=1 pairs=2 dead=2 refreq=4 refanon=0 probes=7 timedout=6 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
 > rx hex=1d0237fc5f5a341dd27950a7372e5ef17928cba0658c04b5cbae00802eca92f7d87fe02fe76e44bf51 snr=0 region=* air=300 stock=1 rssi=-258
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > adv 1227459
@@ -289,9 +289,9 @@
 > adv 1212451
 < ok t=1284891619
 > cli deadpair status
-< ok on; pairs 2/128; dead 0; refused req 4 anon 0; probes 7; timed out 8
+< ok on; pairs 2/128; dead 1; refused req 4 anon 0; probes 8; timed out 7
 > more
-< ok dp=1 pairs=2 dead=0 refreq=4 refanon=0 probes=7 timedout=8 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
+< ok dp=1 pairs=2 dead=1 refreq=4 refanon=0 probes=8 timedout=7 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
 > rx hex=00000000000278707a5e8c843349abc0413768ee8be81a258d57961abae117248c1c snr=0 region=* air=7 stock=0 rssi=-344
 < ok relay=0 hook=0 check=allow content=- cand=- dec=-
 > adv 1192701
@@ -305,7 +305,7 @@
 > cli deadpair on
 < ok OK - deadpair on
 > more
-< ok dp=1 pairs=2 dead=0 refreq=4 refanon=0 probes=7 timedout=8 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
+< ok dp=1 pairs=2 dead=1 refreq=4 refanon=0 probes=8 timedout=7 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
 > rx hex=0102725c83a0b8aa6149b297ec9f9a451724721aa3547781d39aac5da7 snr=0 region=* air=300 stock=0 rssi=-123
 < ok relay=0 hook=0 check=allow content=- cand=- dec=-
 > adv 3599999
@@ -331,9 +331,9 @@
 > adv 1170077
 < ok t=1295637297
 > cli deadpair
-< ok on; pairs 4/128; dead 0; refused req 4 anon 0; probes 7; timed out 8
+< ok on; pairs 4/128; dead 1; refused req 4 anon 0; probes 9; timed out 7
 > more
-< ok dp=1 pairs=4 dead=0 refreq=4 refanon=0 probes=7 timedout=8 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
+< ok dp=1 pairs=4 dead=1 refreq=4 refanon=0 probes=9 timedout=7 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
 > rx hex=0103c4718083a038eb7116126e1e12ea3f21f5a272777790a1 snr=0 region=* air=7 stock=1 rssi=-497
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > time 1296858310
@@ -355,7 +355,7 @@
 > adv 1197729
 < ok t=1301642097
 > more
-< ok dp=1 pairs=4 dead=0 refreq=4 refanon=0 probes=7 timedout=8 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
+< ok dp=1 pairs=4 dead=1 refreq=4 refanon=0 probes=10 timedout=7 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
 > dump
 < ok enabled=1 rl=0 lim=0 cache=0 abort=0 saved=314 eval=7061 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > flush

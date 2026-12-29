@@ -220,7 +220,7 @@
 > dump
 < ok enabled=1 rl=55 lim=0 cache=0 abort=0 saved=0 eval=6588403111 rules=0 chans=1 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > version
-< ok pin=06cfe8023bbf0e47cd45ae70303ea342d15d43ca cfgver=7
+< ok pin=72694598ca5bb90a79f5fa2a563121faa7785c5e cfgver=7
 > cfg bogus
 < err usage: cfg get|put [<hex>]|rm
 > rx hex=1540117a766aff03d13a54c3550420df97454fa6edbb0ef14e5e75d5c0f9509bddee45596f snr=31 region=* air=4294967295 stock=0

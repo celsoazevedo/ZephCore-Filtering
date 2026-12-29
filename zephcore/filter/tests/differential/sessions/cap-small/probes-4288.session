@@ -363,4 +363,4 @@
 < ok Err - not found
 ! PARITY#15 ok Err - no such rule
 > version
-< ok pin=06cfe8023bbf0e47cd45ae70303ea342d15d43ca cfgver=7
+< ok pin=72694598ca5bb90a79f5fa2a563121faa7785c5e cfgver=7

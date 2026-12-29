@@ -46,8 +46,7 @@ SAN_ENV = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=1:strict_memcmp=1",
            "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"}
 AUX_CLI = ("add", "insert", "replace", "del", "clear", "move", "enable", "disable", "on", "off", "chan", "ratelimit",
            "stats")
-AUX_MORE_CLI = ("deadpair", "spam", "on")
-SPAM_MODES = {"1": "shadow", "2": "drop"}   # the scorer's mode as a more shows it -> the word that sets it
+AUX_MORE_CLI = ("deadpair", "spam", "on", "off", "enable")
 # selfcheck.py cases this port fails by design: name -> (the failure it must show, the PARITY.md row).
 SELFCHECK_EXPECTED = {
     "backup_repair": ("Mismatch: canonical and backup: ", "PARITY #1: no backup file"),
@@ -123,7 +122,7 @@ def expand(items, aux=True):
     """[(kind, text)]: kind "dir" (comparator only), "cmd" or "aux" (an inserted dump or more). A dump follows
     every command that can change the rule list or the stored state, so the comparator always knows the rules
     (PARITY#6) and divergence shows where it starts; a more follows it once a command has named src= or rssi=,
-    and follows every boot, on, deadpair and spam command."""
+    and follows every boot and every on, off, enable, deadpair, and spam command."""
     out = []
     conditions = False
     for it in items:
@@ -177,43 +176,6 @@ def states(lines, native, env):
     return list(zip(out[0::3], out[1::3]))
 
 
-def switches(line):
-    """(filter on?, scorer mode) as far as a dump or a more shows them, else None for either."""
-    glob = fuzzcmp.parse_dump(line)[0] if line.startswith(("ok enabled=", "ok dp=")) else {}
-    return glob.get("enabled"), glob["spam"].partition(":")[0] if "spam" in glob else None
-
-
-def restarts(lines, ours, known=()):
-    """PARITY#27: {index of an `on` that switched ours on while the scorer was: the scorer's mode, as a word}.
-    ours: our responses; known: states(), for lines without the inserted dumps."""
-    out = {}
-    on, mode = "0", "0"   # a first boot
-    for j, (line, resp) in enumerate(zip(lines, ours)):
-        for shown in known[j] if j < len(known) else ():
-            on, mode = (new or old for new, old in zip(switches(shown), (on, mode)))
-        if resp == "ok OK - filter on" and on == "0" and mode in SPAM_MODES:
-            out[j] = SPAM_MODES[mode]
-        on, mode = (new or old for new, old in zip(switches(resp), (on, mode)))
-        on = {"ok OK - filter on": "1", "ok OK - filter off": "0"}.get(resp, on)
-    return out
-
-
-def run_oracle(exe, lines, restart, env=None):
-    """run_driver() on the reference. After each command of restart it also gets `spam off` and `spam <mode>`,
-    which do there what our `on` does by itself (PARITY#27); their responses are left out."""
-    sent = [[line] + (["cli spam off", "cli spam " + restart[j]] if j in restart else [])
-            for j, line in enumerate(lines)]
-    out, err, rc = run_driver(exe, [x for group in sent for x in group], env)
-    kept, k = [], 0
-    for group in sent:
-        kept += out[k:k + 1]
-        extra = out[k + 1:k + len(group)]
-        if any(not x.startswith("ok OK - ") for x in extra):
-            return kept, err + "\nthe reference refused %s: %s" % (group[1:], extra), 1
-        k += len(group)
-    return kept, err, rc
-
-
 def execute(items, oracle, native, env=None, aux=True, capacity=None):
     """Both drivers on one session. capacity, when given, is what both must report. Without the inserted dumps
     (aux) the comparator learns the rules from states()."""
@@ -221,8 +183,7 @@ def execute(items, oracle, native, env=None, aux=True, capacity=None):
     lines = [t for k, t in ex if k != "dir"]
     ours, our_err, our_rc = run_driver(native, lines, env)
     known = [] if aux else states(lines, native, env)
-    restart = restarts(lines, ours, known)
-    ref, ref_err, ref_rc = run_oracle(oracle, lines, restart, env)
+    ref, ref_err, ref_rc = run_driver(oracle, lines, env)
     o = Outcome()
     for name, err, rc in (("oracle", ref_err, ref_rc), ("native", our_err, our_rc)):
         if rc != 0 or sanitizer_report(err):
@@ -251,7 +212,7 @@ def execute(items, oracle, native, env=None, aux=True, capacity=None):
             try:
                 if j < len(known):
                     c.learn_state(*known[j])
-                c.feed(j, t, r, u, aux=k == "aux", restarted=j in restart)
+                c.feed(j, t, r, u, aux=k == "aux")
             except fuzzcmp.Mismatch as m:
                 o.mismatch = m
         j += 1
@@ -364,10 +325,13 @@ def safe(s):
 
 def collect(o):
     s = collections.Counter()
+    on = True   # our rules, as far as a dump or a reply has shown them
     for k, t, r, u in o.records:
         if k == "dir" or u is None:
             continue
         verb = t.split(" ", 1)[0]
+        on = {"ok enabled=0": False, "ok enabled=1": True, "ok OK - filter off": False, "ok OK - filter on": True,
+              "ok OK - all rules enabled": True}.get(u[:12] if u.startswith("ok enabled=") else u, on)
         s["commands"] += 1
         s["cmd:" + verb] += 1
         if k == "aux":
@@ -385,6 +349,13 @@ def collect(o):
             s["hook=" + f["hook"]] += 1
             s["check=" + f["check"]] += 1
             s["content=" + f["content"]] += 1
+            if not on:
+                s["rules off: packets"] += 1
+                s["rules off: adverts held back"] += f["check"] == "drop"
+                s["rules off: messages the scorer dropped"] += f["content"] == "drop"
+                s["rules off: messages scored"] += f["content"] == "allow"
+                s["rules off: requests refused"] += (f["hook"] == "0" and f["check"] == "allow" and
+                                                     " stock=1" in t and " region=none " not in t)
             if f["dec"] == "1":
                 s["decrypt: ok"] += 1
             elif f["dec"] == "0":
@@ -456,7 +427,7 @@ def summary(total, excused, skipped, found, n, secs, args):
     print("commands by verb: " + ", ".join("%s %d" % (k[4:], v) for k, v in sorted(total.items())
                                            if k.startswith("cmd:")))
     print("packets %d (rx %d, badpkt %d)" % (total["packets"], total["cmd:rx"], total["rx badpkt"]))
-    for group in ("check=", "content=", "relay=", "hook=", "decrypt: "):
+    for group in ("check=", "content=", "relay=", "hook=", "decrypt: ", "rules off: "):
         print("  " + ", ".join("%s %d" % (k, v) for k, v in sorted(total.items()) if k.startswith(group)))
     print("native: " + ", ".join("%s %d" % (k[7:], v) for k, v in sorted(total.items()) if k.startswith("native:")))
     print("saves seen %d" % total["saves"])
@@ -615,8 +586,7 @@ def replay_file(path, native, oracle=None, env=None):
             problems.append("command %d `%s`: want %s, ours %s" % (j, e.text[:120], want[:300], u))
             break
     if oracle:
-        lines = [e.text for e in cmds]
-        refs, _, _ = run_oracle(oracle, lines, restarts(lines, ours, states(lines, native, env)), env)
+        refs, _, _ = run_driver(oracle, [e.text for e in cmds], env)
         for j, e in enumerate(cmds):
             if (refs[j] if j < len(refs) else None) != e.ref and e.text.split(" ")[0] != "fs":
                 problems.append("command %d: the oracle now answers %r (recorded %r)" % (j, refs[j] if j < len(refs)
@@ -673,38 +643,11 @@ def cmd_keep(args):
     return 0
 
 
-def restart_selftest(oracle):
-    """Problems found: PARITY#27's restart must be demanded after an `on` that switches the filter on, and
-    refused after any other. The reference plays both sides, ours with the restarts of each version."""
-    rx = "rx hex=%s snr=0 region=* air=0 stock=1" % fuzzgen.packet(
-        fuzzgen.R_FLOOD, fuzzgen.T_GRP_TXT, fuzzgen.group_payload(fuzzgen.PUBLIC_PSK, fuzzgen.group_text("Ana", "hi")),
-        path=b"\x10").hex()
-    items = ["cli on", "cli spam drop", "adv 3600000", rx, "cli on", "more", "adv 3600000", "cli off", "adv 3600000",
-             "cli on", "more", rx, "more"]
-    lines = [t for _, t in expand(items)]
-    ons = [j for j, t in enumerate(lines) if t == "cli on"]
-    problems = []
-    for name, restart, want in (("as it should be", ons[2:], None), ("no restart", [], "more:warm"),
-                                ("a restart at every `on`", ons[1:], "more:warm")):
-        ours = run_oracle(oracle, lines, {j: "drop" for j in restart})[0]
-        needed = restarts(lines, ours)
-        ref = run_oracle(oracle, lines, needed)[0]
-        c, got = fuzzcmp.Comparator(), None
-        try:
-            for j, t in enumerate(lines):
-                c.feed(j, t, ref[j], ours[j], restarted=j in needed)
-        except fuzzcmp.Mismatch as m:
-            got = m.signature
-        if got != want or c.excused:
-            problems.append("scorer restart: %s: %s, expected %s; excused %s" % (name, got, want, dict(c.excused)))
-    return problems
-
-
 def cmd_selfcheck(args):
-    """The self-tests of the comparator and of PARITY#27's restart, then the oracle's self-check on the native
-    driver: exit 0 when the only failures are SELFCHECK_EXPECTED."""
-    oracle, native = executables(args)
-    wrong = fuzzcmp.selftest() + restart_selftest(oracle)
+    """The comparator's self-tests, then the oracle's self-check on the native driver: exit 0 when the only failures
+    are SELFCHECK_EXPECTED."""
+    _, native = executables(args, need_oracle=False)
+    wrong = fuzzcmp.selftest()
     for problem in wrong:
         print("UNEXPECTED: " + problem)
     import selfcheck

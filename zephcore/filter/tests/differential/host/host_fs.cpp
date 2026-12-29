@@ -6,7 +6,12 @@
 
 #include <ZephyrFS.h>
 
-bool File::openPath(const char *, fs_mode_t)
+bool File::openRead(const char *)
+{
+	return false;
+}
+
+bool File::openReplace(const char *)
 {
 	return false;
 }

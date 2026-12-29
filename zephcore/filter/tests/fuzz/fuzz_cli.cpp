@@ -170,6 +170,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 			FUZZ_CHECK(after == before);
 		} else if (checkRuleReply(reply, rules, f, regions)) {
 			FUZZ_CHECK(edited && f.numChannels() >= chans);
+		} else if (reply == "OK - all rules enabled") {
+			std::vector<FilterRule> want = rules;
+			for (FilterRule &r : want) r.enabled = true;
+			FUZZ_CHECK(edited && f.isEnabled() && f.numChannels() == chans && sameRules(want, rulesOf(f)));
 		} else if (startsWith(reply, "OK - rules cleared")) {
 			FUZZ_CHECK(f.numRules() == 0 && f.numChannels() == chans);
 		} else if (startsWith(reply, "OK - chan ")) {

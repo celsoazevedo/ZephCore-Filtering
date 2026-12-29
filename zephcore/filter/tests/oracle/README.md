@@ -115,8 +115,8 @@ bytes), and the clock restarts at 0 on `reboot`.
 
 ## Self-check
 
-`selfcheck.py` runs 47 cases in fresh oracle processes: CLI replies, packet verdicts, content rules on really
-encrypted group texts, the advert limiter, `src=` and `rssi=`, `insert` and `replace`, dead pairs, the spam scorer,
+`selfcheck.py` runs 51 cases in fresh oracle processes: CLI replies, packet verdicts, content rules on really
+encrypted group texts, the advert limiter, the rules switch and what it leaves alone, `src=` and `rssi=`, `insert` and `replace`, dead pairs, the spam scorer,
 persistence (among them recovery from the backup file), and two core-path cases (TRACE next hop, and the section 5
 model). Each case names the reference test it reproduces and says where the
 packet had to change to pass through the core (adverts of 100+ bytes, a direct packet addressed to this node,

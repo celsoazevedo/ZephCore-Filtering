@@ -207,7 +207,7 @@ const char *const CURATED[] = {
 	"05-shadow-mode-airtime", "06-advert-limiter", "07-throttle-prob", "08-channels",
 	"09-list-pagination", "10-persistence", "11-damaged-files", "12-deliberate-differences",
 	"13-core-path", "14-default-off", "15-src-rssi", "16-insert-replace",
-	"17-dead-pairs", "18-dead-pair-clock", "19-spam",
+	"17-dead-pairs", "18-dead-pair-clock", "19-spam", "20-rules-switch",
 };
 
 }
@@ -277,7 +277,7 @@ TEST(vectors_core_path, "FILT-VECTORS-013", "Recorded session: what the mesh cor
 	replay(CURATED[12]);
 }
 
-TEST(vectors_default_off, "FILT-VECTORS-018", "Recorded session: the filter off with no usable config file, filter on saved, against the reference's on (PARITY #13)")
+TEST(vectors_default_off, "FILT-VECTORS-018", "Recorded session: the rules off with no usable config file, filter on saved, and the parts that need no filter on, against the reference's on (PARITY #13)")
 {
 	replay(CURATED[13]);
 }
@@ -305,6 +305,11 @@ TEST(vectors_dead_pair_clock, "FILT-VECTORS-022", "Recorded session: a dead pair
 TEST(vectors_spam, "FILT-VECTORS-023", "Recorded session: what reaches the spam scorer, and what its verdict does")
 {
 	replay(CURATED[18]);
+}
+
+TEST(vectors_rules_switch, "FILT-VECTORS-024", "Recorded session: filter off and enable all switch the rules alone, over a restart too, and what counts as evaluated airtime")
+{
+	replay(CURATED[19]);
 }
 
 TEST(vectors_found_sessions, "FILT-VECTORS-014", "Every fuzz-found session in sessions/found/ replays")

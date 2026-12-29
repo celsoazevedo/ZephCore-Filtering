@@ -695,15 +695,15 @@
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
 > cli spam
 < ok spam drop; threshold 80; scored 144; flagged 11; dropped 8; warmed up
-# The filter off, or spam off: nothing is scored.
+# With the rules off messages are scored and dropped all the same; with spam off nothing is scored.
 > cli off
 < ok OK - filter off
 > adv 20000
 < ok t=54478211
 > rx hex=1501331151d48fc0b61be8ce79a31961250a8eb8cdf710791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=0 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
 > cli spam
-< ok spam drop; threshold 80; scored 144; flagged 11; dropped 8; warmed up
+< ok spam drop; threshold 80; scored 145; flagged 12; dropped 9; warmed up
 > cli on
 < ok OK - filter on
 > cli spam off
@@ -714,7 +714,7 @@
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
 ! PARITY#20 ok relay=1 hook=1 check=allow content=- cand=0 dec=0
 > cli spam
-< ok spam off; threshold 80; scored 144; flagged 11; dropped 8
+< ok spam off; threshold 80; scored 145; flagged 12; dropped 9
 # Switched on again it starts to learn again.
 > cli spam drop
 < ok OK - spam drop
@@ -723,7 +723,7 @@
 > rx hex=1501331154351fed090320920d6b9bb7ed18656ddc8510791469100f5d308cf81895c1ccabe36fdbd2c67910be904cc116b4403bea0051647640871134154fdddad8f10ead1d snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
 > cli spam
-< ok spam drop; threshold 80; scored 145; flagged 11; dropped 8; warming up 6h
+< ok spam drop; threshold 80; scored 146; flagged 12; dropped 9; warming up 6h
 > cli spam reset
 < ok OK - spam counters reset
 > cli spam
@@ -756,8 +756,7 @@
 < ok
 > cli spam
 < ok spam off; threshold 80; scored 0; flagged 0; dropped 0
-# `filter on` with the filter off starts the scorer afresh (PARITY.md #27), with it on it changes nothing. The
-# reference never restarts: fuzz.py sends it `spam off` and `spam drop` after the second `on` below, and there alone.
+# `filter off` and `filter on` leave the scorer alone: its warm-up goes on.
 > cli spam drop
 < ok OK - spam drop
 > rx hex=150133115548c531d0e080313a5c94cb155a18f2c35cb87e2fc8e579d19e81bbce8288b0e27a snr=0 region=* air=0 stock=1
@@ -777,6 +776,6 @@
 > cli on
 < ok OK - filter on
 > cli spam
-< ok spam drop; threshold 80; scored 1; flagged 0; dropped 0; warming up 6h
+< ok spam drop; threshold 80; scored 1; flagged 0; dropped 0; warmed up
 > more
-< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:80 scored=1 flagged=0 dropped=0 warm=21600
+< ok dp=0 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:80 scored=1 flagged=0 dropped=0 warm=0

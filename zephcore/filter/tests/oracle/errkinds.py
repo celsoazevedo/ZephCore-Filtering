@@ -109,12 +109,13 @@ def tokens(command):
 
 
 def _usage_ok(command, ours):
-    """A usage reply names the command's own verb; the general one answers a verb that does not exist."""
+    """A usage reply names the command's own verb, at its start or after a comma (`enable <idx>|all, disable <idx>`);
+    the general one answers a verb that does not exist."""
     toks = tokens(command)
     if ours == GENERAL_USAGE:
         return bool(toks) and toks[0] not in VERBS
-    m = re.fullmatch(r"Err - usage: (?:filter )?(\S+).*", ours, re.S)
-    return m is not None and bool(toks) and toks[0] in m.group(1).split("|")
+    m = re.fullmatch(r"Err - usage: (?:filter )?(\S.*)", ours, re.S)
+    return m is not None and bool(toks) and any(toks[0] in part.split(" ")[0].split("|") for part in m.group(1).split(", "))
 
 
 def same_kind(command, ref, ours):
