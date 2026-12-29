@@ -259,7 +259,7 @@ put 1.18.3-zephcore-f1 ws190 zephcore-f183
 put 1.19.1-zephcore-f2 ws191 zephcore
 put 1.19.1-zephcore-f1 ws191 zephcore-f191
 put 1.19.1-zephcore ws191 zephcore-up191
-put 1.19.2-zephcore-f1 ws zephcore-f192
+put 1e24729f ws zephcore-f192              # 1.19.2-zephcore-f1, whose tag is deleted
 put 1.19.2-zephcore ws zephcore-up           # the unmodified tree below
 for w in ws182 ws190 ws191; do
   docker exec <container> sh -c "cd /work/$w && west init -l zephcore && west update --narrow -o=--depth=1"

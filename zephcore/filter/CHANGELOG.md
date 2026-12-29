@@ -17,7 +17,7 @@ revision on that base (see [DESIGN.md](DESIGN.md) §7).
 - `filter on` restarts the scorer again. [PARITY.md](PARITY.md) #27.
 - `filter enable all` stays. It enables every rule, and turns the whole filter on.
 
-## 1.19.2-zephcore-f1 (released 2026-12-29, pre-release)
+## 1.19.2-zephcore-f1 (released 2026-12-29, pre-release, since deleted)
 
 | | |
 |---|---|
