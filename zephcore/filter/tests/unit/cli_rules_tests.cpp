@@ -1,8 +1,8 @@
 /*
  * SPDX-License-Identifier: MIT
  * FilterCli and PacketFilter: src=, rssi=, insert and replace, which the reference has since 06cfe802
- * (test/test_packet_filter/test_packet_filter.cpp there; a case that transcribes its tests names them). Error
- * texts are this firmware's (PARITY #15).
+ * (test/test_packet_filter/test_packet_filter.cpp there; a case that transcribes its tests names them), and
+ * enable all, which it has since 72694598. Error texts are this firmware's (PARITY #15).
  */
 
 #include "test.h"
@@ -472,4 +472,67 @@ TEST(CliListRange, "FILT-CLI-151", "list starts at any rule of a full list, and 
 	const std::string last = std::to_string(FILTER_MAX_RULES - 1);
 	n.expect("list " + last, last + ": drop hops=[" + last + "," + last + "]");
 	n.expect("list " + std::to_string(FILTER_MAX_RULES), "Err - usage: list [<start-idx>]");
+}
+
+TEST(CliEnableAll, "FILT-CLI-152",
+     "enable all is always an edit: rules enabled and on, their counters, throttle windows, and all other settings kept; its refused forms change nothing")
+{
+	const char USAGE[] = "Err - usage: enable <idx>|all, disable <idx>";
+	const char OK[] = "OK - all rules enabled";
+
+	/* no rules: it turns the rules on, and leaves the reference's first-boot file */
+	CliNode n;
+	n.expect("off", "OK - filter off");
+	n.saved();
+	n.expect("enable all", OK);
+	CHECK(n.f.isEnabled() && n.f.numRules() == 0 && n.f.isDirty() && n.f.takeEdited());
+	CHECK(toHex(saveBytes(n.f)) ==
+	      "070100010000005075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011");
+
+	/* on, with every rule enabled: the same bytes, but an edit all the same, as `enable <idx>` is */
+	n.saved();
+	n.expect("enable all", OK);
+	CHECK(n.f.isDirty() && n.f.takeEdited());
+
+	/* two rules, one with conditions the file's block holds; hits, airtime, and a throttle window half gone */
+	n.add("type=msg throttle=60");
+	n.add("src=A7 rssi=[*,-70]");
+	n.expect("ratelimit advert 5", "OK - advert ratelimit 5h");
+	n.expect("deadpair on", "OK - deadpair on");
+	const mesh::Packet msg = packet(PAYLOAD_TYPE_TXT_MSG, { 1, 2 });
+	CHECK(n.check(msg, 100) == ALLOW && n.check(msg, 100) == DROP);
+	CliNode one = n;
+	for (const char *state : { "on", "off" }) {
+		for (const char *rule : { "disable 0", "disable 1", "disable 0" }) {
+			n.expect(rule, std::string("OK - rule ") + rule[8] + " disabled");
+			n.expect(state, std::string("OK - filter ") + state);
+			n.saved();
+			for (const char *c : { "disable all", "disable all 0", "enable all junk", "enable all all", "enable 0 all" }) {
+				n.refused(c, USAGE);
+			}
+			CHECK(!n.f.isDirty() && !n.f.takeEdited());
+			n.expect("enable all", OK);
+			CHECK(n.f.isEnabled() && n.f.isDirty() && n.f.takeEdited());
+			/* the file is the one from before either rule was disabled */
+			CHECK(saveBytes(n.f) == saveBytes(one.f));
+		}
+	}
+	CHECK(n.f.ruleStats(0).hits == 1 && n.f.ruleStats(0).air_ms == 100 && n.f.ruleStats(0).throttle_pass == 1);
+	CHECK(n.f.advertRatelimit() == 5 && n.f.deadPairEnabled());
+	n.now_ms = 59000;
+	CHECK(n.check(msg) == DROP);
+	n.now_ms = 60000;
+	CHECK(n.check(msg) == ALLOW);
+	CliNode back;
+	CHECK(loadBytes(back.f, saveBytes(n.f)) == FilterLoadResult::Loaded && back.f.isEnabled());
+	back.expect("list", "0: drop type=msg throttle=60\n1: drop src=A7 rssi=[*,-70]");
+
+	/* a full list, every rule disabled */
+	CliNode full;
+	for (int i = 0; i < FILTER_MAX_RULES; i++) full.add("hops=" + std::to_string(i));
+	const std::vector<uint8_t> enabled = saveBytes(full.f);
+	for (int i = 0; i < FILTER_MAX_RULES; i++) full.cli("disable " + std::to_string(i));
+	CHECK(saveBytes(full.f) != enabled);
+	full.expect("enable all", OK);
+	CHECK(full.f.numRules() == FILTER_MAX_RULES && saveBytes(full.f) == enabled);
 }

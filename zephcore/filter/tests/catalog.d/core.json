@@ -289,7 +289,7 @@
     },
     {
       "id": "FILT-CORE-091",
-      "name": "Property: a disabled filter allows everything, offers no channels and counts nothing",
+      "name": "Property: with the rules, the advert limit, and the scorer off, everything is allowed, no channel is offered, and nothing is counted",
       "source": "zephcore/filter/tests/unit/core_property_tests.cpp"
     },
     {
@@ -310,6 +310,11 @@
     {
       "id": "FILT-CORE-095",
       "name": "Property: with no key offered, as when nothing reads content, everything comes out as with the message decrypted",
+      "source": "zephcore/filter/tests/unit/core_property_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-096",
+      "name": "Property: with the rules off, every verdict, counter, and offered key is that of the same filter with no rules",
       "source": "zephcore/filter/tests/unit/core_property_tests.cpp"
     },
     {
@@ -464,7 +469,7 @@
     },
     {
       "id": "FILT-CORE-133",
-      "name": "While off: no channel is offered, every packet is allowed, nothing is counted, billed or remembered",
+      "name": "With the rules, the advert limit, and the scorer off: no channel is offered, every packet is allowed, nothing is counted, billed, or remembered",
       "source": "zephcore/filter/tests/unit/core_default_tests.cpp"
     },
     {
@@ -474,7 +479,7 @@
     },
     {
       "id": "FILT-CORE-135",
-      "name": "Switching off stops the advert limit, also for an origin already cached, and starts no window; switched on again, the old window still holds and ends on time",
+      "name": "Switching the rules off leaves the advert limit as it is: a held origin is refused, counted, and billed, a new one starts its window, and each window ends on time",
       "source": "zephcore/filter/tests/unit/core_default_tests.cpp"
     },
     {
@@ -534,7 +539,7 @@
     },
     {
       "id": "FILT-CORE-180",
-      "name": "Dead pairs in PacketFilter: off at first, gated by both switches, refusals billed, counters reset with the stats",
+      "name": "Dead pairs in PacketFilter: off at first, gated by their own switch alone, refusals billed, counters reset with the stats",
       "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
     },
     {

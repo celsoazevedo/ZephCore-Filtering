@@ -4,9 +4,10 @@
  * back-off as PacketFilter gates and bills it (the table itself: deadpair_*_tests.cpp).
  *
  * Expectations are transcribed from the reference's test/test_packet_filter/test_packet_filter.cpp
- * (jhuebert/MeshCore v1.19.0-dev.6 @ 06cfe802) or follow from its AdvertRateLimiter.h: a ring of 8 buckets,
- * one per slice of the window, so an origin admitted in slice k is held to the end of slice k + 7. The
- * reference's 32-bit millis() fold is not ported: its wrap tests run on the equivalent 64-bit times.
+ * (jhuebert/MeshCore v1.19.0-dev.6 @ 06cfe802; those with the rules off: v1.19.0-r3 @ 72694598) or follow
+ * from its AdvertRateLimiter.h: a ring of 8 buckets, one per slice of the window, so an origin admitted in
+ * slice k is held to the end of slice k + 7. The reference's 32-bit millis() fold is not ported: its wrap
+ * tests run on the equivalent 64-bit times.
  */
 
 #include "test.h"
@@ -310,7 +311,7 @@ TEST(limiterCommit, "FILT-CORE-051", "Only a relayed flood advert starts a windo
 		CHECK(forward(f, p, 2000) == FILTER_ACT_DROP);
 		CHECK(f.limiterDrops() == 1 && f.ruleStats(0).hits == 2);
 	}
-	/* DisabledFilterKeepsNoAdvertHistory */
+	/* AdvertLimiterRunsWhileRulesOff */
 	{
 		PacketFilter f;
 		fixture(f);
@@ -319,8 +320,12 @@ TEST(limiterCommit, "FILT-CORE-051", "Only a relayed flood advert starts a windo
 		mesh::Packet p = advert(key);
 		f.setEnabled(false);
 		CHECK(f.checkPacket(&p, 1000, NULL, 0) == FILTER_ACT_ALLOW);
-		f.onForwardAllowed(&p, 1000);
 		CHECK(f.advertCacheCount(1000) == 0);
+		f.onForwardAllowed(&p, 1000);
+		CHECK(f.advertCacheCount(1000) == 1);
+		p.transport_codes[0] = 9;
+		CHECK(f.checkPacket(&p, 2000, NULL, 0) == FILTER_ACT_DROP);
+		CHECK(f.limiterDrops() == 1);
 	}
 	/* CheckAloneRepeatedlyNeverSpendsTheBudget */
 	{
@@ -460,16 +465,18 @@ TEST(limiterHistory, "FILT-CORE-052", "The history clears without touching count
 		CHECK(f.advertCacheCount(2000) == 0);
 		CHECK(forward(f, origin(1), 3000) == FILTER_ACT_ALLOW);
 	}
-	/* a switched-off filter keeps the history it has, as time goes on */
+	/* the rules' switch changes neither the history nor what it decides */
 	{
 		PacketFilter f;
 		fixture(f);
 		f.setAdvertRatelimit(1);
 		CHECK(forward(f, origin(1), 0) == FILTER_ACT_ALLOW);
 		f.setEnabled(false);
-		CHECK(forward(f, origin(1), 10 * MIN) == FILTER_ACT_ALLOW);
-		CHECK(f.limiterDrops() == 0 && f.advertCacheCount(10 * MIN) == 1);
+		CHECK(f.advertCacheCount(0) == 1);
+		CHECK(forward(f, origin(1), 10 * MIN) == FILTER_ACT_DROP);
+		CHECK(f.limiterDrops() == 1 && f.advertCacheCount(10 * MIN) == 1);
 		f.setEnabled(true);
+		CHECK(f.advertCacheCount(10 * MIN) == 1);
 		CHECK(forward(f, origin(1), 72 * MIN - 1) == FILTER_ACT_DROP);
 		CHECK(forward(f, origin(1), 72 * MIN) == FILTER_ACT_ALLOW);
 	}
@@ -1073,7 +1080,7 @@ static mesh::Packet deadPairReq(uint8_t dst, uint8_t src)
 	return p;
 }
 
-TEST(filterDeadPairs, "FILT-CORE-180", "Dead pairs in PacketFilter: off at first, gated by both switches, refusals billed, counters reset with the stats")
+TEST(filterDeadPairs, "FILT-CORE-180", "Dead pairs in PacketFilter: off at first, gated by their own switch alone, refusals billed, counters reset with the stats")
 {
 	const mesh::Packet p = deadPairReq(0x80, 0xB1);
 	mesh::Packet r = pkt(ROUTE_TYPE_DIRECT, PAYLOAD_TYPE_RESPONSE, 20);
@@ -1133,7 +1140,7 @@ TEST(filterDeadPairs, "FILT-CORE-180", "Dead pairs in PacketFilter: off at first
 		CHECK(f.deadPairs(170 * MIN).numDead() == 0);
 		CHECK(!f.refusesRequest(&p, 170 * MIN, 0x42, 0));
 	}
-	/* DeadPairFilterOffAndDeadPairSwitchGateLearning */
+	/* DeadPairRunsWhileRulesOff */
 	{
 		PacketFilter f;
 		fixture(f);
@@ -1141,16 +1148,19 @@ TEST(filterDeadPairs, "FILT-CORE-180", "Dead pairs in PacketFilter: off at first
 		CHECK(f.deadPairs(135 * MIN).numUsed() == 0);
 		f.setDeadPairEnabled(true);
 		f.setEnabled(false);
-		for (int i = 0; i < 10; i++) CHECK(!f.refusesRequest(&p, i * 15 * MIN, 0x42, 0));
-		CHECK(f.deadPairs(135 * MIN).numUsed() == 0);
+		CHECK(f.deadPairEnabled());
+		for (int i = 0; i < 10; i++) f.refusesRequest(&p, (200 + i * 15) * MIN, 0x42, 0);
+		CHECK(f.deadPairs(335 * MIN).numUsed() == 1);
 		f.setEnabled(true);
-		CHECK(!f.refusesRequest(&p, 0, 0x42, 0));
-		CHECK(f.deadPairs(0).numUsed() == 1);
+		CHECK(f.deadPairEnabled());
 		f.setDeadPairEnabled(false);
-		CHECK(!f.refusesRequest(&p, 15 * MIN, 0x42, 0));
-		CHECK(f.deadPairs(15 * MIN).numUsed() == 1 && f.deadPairs(15 * MIN).slot(0).streak == 1);
+		const uint8_t streak = f.deadPairs(335 * MIN).slot(0).streak;
+		CHECK(streak == 8);
+		CHECK(!f.refusesRequest(&p, 400 * MIN, 0x42, 0));
+		CHECK(f.deadPairs(400 * MIN).slot(0).streak == streak);
 	}
-	/* a dead pair is neither refused nor revived while either switch is off, and is still dead after */
+	/* The rules' switch changes nothing: a dead pair stays refused, billed, and revived by a reply. While the pairs'
+	 * own switch is off it is neither refused nor revived, and is still dead after. */
 	{
 		PacketFilter f;
 		fixture(f);
@@ -1158,10 +1168,13 @@ TEST(filterDeadPairs, "FILT-CORE-180", "Dead pairs in PacketFilter: off at first
 		for (int i = 0; i < 8; i++) CHECK(!f.refusesRequest(&p, i * 15 * MIN, 0x42, 0));
 		CHECK(f.refusesRequest(&p, 121 * MIN, 0x42, 10));
 		f.setEnabled(false);
-		CHECK(!f.refusesRequest(&p, 122 * MIN, 0x42, 10));
-		f.noteReply(&r, 123 * MIN);
+		CHECK(f.refusesRequest(&p, 122 * MIN, 0x42, 10));
+		CHECK(f.airSavedMs() == 20);
+		PacketFilter revived = f;
+		revived.noteReply(&r, 123 * MIN);
+		CHECK(!revived.refusesRequest(&p, 124 * MIN, 0x42, 10));
 		f.setEnabled(true);
-		CHECK(f.refusesRequest(&p, 124 * MIN, 0x42, 10));
+		CHECK(f.deadPairs(124 * MIN).numDead() == 1);
 		f.setDeadPairEnabled(false);
 		CHECK(!f.refusesRequest(&p, 125 * MIN, 0x42, 10));
 		f.noteReply(&r, 126 * MIN);
@@ -1173,18 +1186,19 @@ TEST(filterDeadPairs, "FILT-CORE-180", "Dead pairs in PacketFilter: off at first
 		CHECK(f.deadPairs(127 * MIN + 7 * DAY + HOUR).numUsed() == 0);
 		CHECK(f.deadPairs(127 * MIN + 7 * DAY + HOUR).timedOut() == 1);
 	}
-	/* from a file with both switches on, the hours that forget a pair count from the boot; with either off,
-	 * from when both are on */
-	for (int off = 0; off < 3; off++) {
+	/* from a file with the dead pairs on, the hours that forget a pair count from the boot, the rules on or off;
+	 * with them off, from when they are switched on */
+	for (int i = 0; i < 4; i++) {
+		const bool rules = i & 1, on = i & 2;
 		PacketFilter saved, f;
 		fixture(saved);
-		saved.setDeadPairEnabled(off != 1);
-		saved.setEnabled(off != 2);
+		saved.setDeadPairEnabled(on);
+		saved.setEnabled(rules);
 		CHECK(loadBytes(f, saveBytes(saved)) == FilterLoadResult::Loaded);
-		const uint64_t start = off ? 20 * MIN : 0;
-		if (off) {
+		CHECK(f.deadPairEnabled() == on && f.isEnabled() == rules);
+		const uint64_t start = on ? 0 : 20 * MIN;
+		if (!on) {
 			f.setDeadPairEnabled(true);
-			f.setEnabled(true);
 			f.resumeDeadPairs(start);
 		}
 		CHECK(!f.refusesRequest(&p, 30 * MIN, 0x42, 0));

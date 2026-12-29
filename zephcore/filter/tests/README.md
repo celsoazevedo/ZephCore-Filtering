@@ -139,7 +139,7 @@ Helpers in `support/`:
   - the file store is in memory: `jfilter`, `filter_cfg` of 1.18.3-f1 to 1.19.0-f1, and the old `filter` of
     f1 and f2, each with fault switches for the fs calls the firmware makes (stat, open, read, atomic write,
     and unlink); its unlink aborts on any name but `filter_cfg`.
-- That the repeater asks the radio for no airtime estimate while the filter is off (`RepeaterFilter.cpp`
-  passes 0, and so does `filter_mesh.h`) is not observable: `checkPacket` and `checkContent` return
+- That the repeater asks the radio for no airtime estimate while the rules, the advert limit, the dead pairs,
+  and the scorer are all off (`RepeaterFilter.cpp` passes 0, and so does `filter_mesh.h`) is not observable: `checkPacket` and `checkContent` return
   before they use the value, so a test passing the real estimate instead gets the same results.
 - The firmware-side check is in [device/](device/README.md).

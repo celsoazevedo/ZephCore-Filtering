@@ -1,6 +1,7 @@
 /*
  * SPDX-License-Identifier: MIT
- * PacketFilter: a node with no saved configuration has the filter off (PARITY.md #13).
+ * PacketFilter: a node with no saved configuration has the filter off (PARITY.md #13), and what still works with
+ * the rules off.
  *
  * Pins a deliberate difference from the reference, whose empty and fresh states are on. The persisted bytes
  * are the reference's recorded files (tests/differential/sessions/10-persistence.session: a first boot saves
@@ -147,12 +148,12 @@ TEST(defaultLoadFlag, "FILT-CORE-132", "load(): a whole or salvaged file keeps i
 	}
 }
 
-TEST(defaultOffJudgesNothing, "FILT-CORE-133", "While off: no channel is offered, every packet is allowed, nothing is counted, billed or remembered")
+TEST(defaultOffJudgesNothing, "FILT-CORE-133", "With the rules, the advert limit, and the scorer off: no channel is offered, every packet is allowed, nothing is counted, billed, or remembered")
 {
 	PacketFilter f;
 	f.resetFresh();
 	CHECK(f.addRule() == 0);   /* drop, matching everything */
-	f.setAdvertRatelimit(1);
+	CHECK(!f.isEnabled() && f.advertRatelimit() == 0 && f.spamMode() == SpamScorer::MODE_OFF && !f.isActive());
 	uint8_t key[PUB_KEY_SIZE];
 	memset(key, 0x33, sizeof(key));
 	const mesh::Packet adv = makeAdvert(key);
@@ -162,6 +163,7 @@ TEST(defaultOffJudgesNothing, "FILT-CORE-133", "While off: no channel is offered
 	mesh::GroupChannel dest[4];
 
 	for (int i = 0; i < 2; i++) {
+		f.setDeadPairEnabled(i == 1);   /* they judge requests only, in refusesRequest() */
 		CHECK(f.searchChannelsByHash(&pub_hash, dest, 4) == 0);
 		CHECK(f.checkPacket(&adv, (uint64_t)i * 1000, "unscoped", 50) == FILTER_ACT_ALLOW);
 		f.onForwardAllowed(&adv, (uint64_t)i * 1000);
@@ -175,6 +177,7 @@ TEST(defaultOffJudgesNothing, "FILT-CORE-133", "While off: no channel is offered
 
 	/* switched on, the same calls are judged: Public is offered and the catch-all drops */
 	f.setEnabled(true);
+	f.setAdvertRatelimit(1);
 	CHECK(f.searchChannelsByHash(&pub_hash, dest, 4) == 1);
 	CHECK(memcmp(dest[0].secret, publicChannel().secret, PUB_KEY_SIZE) == 0);
 	CHECK(f.checkPacket(&adv, 2000, "unscoped", 50) == FILTER_ACT_DROP);
@@ -213,7 +216,7 @@ TEST(defaultSwitchOnIsEdit, "FILT-CORE-134", "From the default, setEnabled(true)
 	CHECK(saveBytes(f) == empty_on);
 }
 
-TEST(defaultOffStopsLimiter, "FILT-CORE-135", "Switching off stops the advert limit, also for an origin already cached, and starts no window; switched on again, the old window still holds and ends on time")
+TEST(defaultOffKeepsLimiter, "FILT-CORE-135", "Switching the rules off leaves the advert limit as it is: a held origin is refused, counted, and billed, a new one starts its window, and each window ends on time")
 {
 	const uint64_t MIN = 60000;
 	PacketFilter f;
@@ -223,18 +226,29 @@ TEST(defaultOffStopsLimiter, "FILT-CORE-135", "Switching off stops the advert li
 	uint8_t key[PUB_KEY_SIZE];
 	memset(key, 0x44, sizeof(key));
 	const mesh::Packet adv = makeAdvert(key);
+	memset(key, 0x55, sizeof(key));
+	const mesh::Packet other = makeAdvert(key);
 	CHECK(f.checkPacket(&adv, 0, "unscoped", 50) == FILTER_ACT_ALLOW);
 	f.onForwardAllowed(&adv, 0);   /* held for the hour, as 7 slices of 9 minutes, and one slice more: minutes 0 to 71 */
 	CHECK(f.advertCacheCount(0) == 1);
 
 	f.setEnabled(false);
-	CHECK(f.checkPacket(&adv, 30 * MIN, "unscoped", 50) == FILTER_ACT_ALLOW);
-	f.onForwardAllowed(&adv, 30 * MIN);
-	CHECK(f.limiterDrops() == 0 && f.advertCacheCount(30 * MIN) == 1 && f.airSavedMs() == 0);
+	CHECK(f.addRule() == 0);   /* drop, matching everything: not while off */
+	CHECK(f.checkPacket(&adv, 30 * MIN, "unscoped", 50) == FILTER_ACT_DROP);
+	CHECK(f.limiterDrops() == 1 && f.airSavedMs() == 50 && f.airEvaluatedMs() == 100);
+	CHECK(f.checkPacket(&other, 36 * MIN, "unscoped", 50) == FILTER_ACT_ALLOW);   /* slice 4: minutes 36 to 107 */
+	CHECK(f.advertCacheCount(36 * MIN) == 1);
+	f.onForwardAllowed(&other, 36 * MIN);
+	CHECK(f.advertCacheCount(36 * MIN) == 2 && f.ruleStats(0).hits == 0);
 
+	f.delRule(0);
 	f.setEnabled(true);
 	CHECK(f.checkPacket(&adv, 45 * MIN, "unscoped", 50) == FILTER_ACT_DROP);
-	CHECK(f.limiterDrops() == 1);
+	CHECK(f.checkPacket(&other, 45 * MIN, "unscoped", 50) == FILTER_ACT_DROP);
+	CHECK(f.limiterDrops() == 3);
+	f.setEnabled(false);
 	CHECK(f.checkPacket(&adv, 71 * MIN, "unscoped", 50) == FILTER_ACT_DROP);
-	CHECK(f.checkPacket(&adv, 72 * MIN, "unscoped", 50) == FILTER_ACT_ALLOW);   /* not restarted at 30 */
+	CHECK(f.checkPacket(&adv, 72 * MIN, "unscoped", 50) == FILTER_ACT_ALLOW);
+	CHECK(f.checkPacket(&other, 107 * MIN, "unscoped", 50) == FILTER_ACT_DROP);
+	CHECK(f.checkPacket(&other, 108 * MIN, "unscoped", 50) == FILTER_ACT_ALLOW);
 }

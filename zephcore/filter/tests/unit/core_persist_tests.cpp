@@ -1743,13 +1743,13 @@ TEST(persistDirty, "FILT-CORE-079", "Edits mark the config dirty exactly where t
 	enum Op {
 		ADD_RULE, ADD_RULE_FULL, UPDATE, UPDATE_BAD, DEL_RULE, DEL_RULE_BAD, MOVE, MOVE_SAME, MOVE_BAD,
 		CLEAR_RULES, CLEAR_EMPTY, ADD_CHAN, ADD_CHAN_BAD, DEL_CHAN, DEL_CHAN_BAD, ENABLE_SAME, ENABLE_CHANGE,
-		RATELIMIT, RATELIMIT_SAME, CLEAR_CACHE, RESET_STATS, CHECK_PACKET, CHECK_CONTENT, FORWARDED, SEARCH,
+		ENABLE_ALL, ENABLE_ALL_EMPTY, RATELIMIT, RATELIMIT_SAME, CLEAR_CACHE, RESET_STATS, CHECK_PACKET, CHECK_CONTENT, FORWARDED, SEARCH,
 		SAVE, CLEAR_STASH, OP_COUNT
 	};
 	const bool edits[OP_COUNT] = {
 		true, false, true, false, true, false, true, false, false,
 		true, true, true, false, true, false, false, true,
-		true, true, false, false, false, false, false, false,
+		true, true, true, true, false, false, false, false, false, false,
 		false, false,
 	};
 	for (int op = 0; op < OP_COUNT; op++) {
@@ -1764,7 +1764,7 @@ TEST(persistDirty, "FILT-CORE-079", "Edits mark the config dirty exactly where t
 		if (op == ADD_RULE_FULL) {
 			while (f.addRule() >= 0) {}
 		}
-		if (op == CLEAR_EMPTY) f.clearRules();
+		if (op == CLEAR_EMPTY || op == ENABLE_ALL_EMPTY) f.clearRules();
 		f.setAdvertRatelimit(4);
 		f.markSaved();
 		f.takeEdited();
@@ -1790,6 +1790,7 @@ TEST(persistDirty, "FILT-CORE-079", "Edits mark the config dirty exactly where t
 		case DEL_CHAN_BAD: f.delChannel(2); break;
 		case ENABLE_SAME: f.setEnabled(true); break;
 		case ENABLE_CHANGE: f.setEnabled(false); break;
+		case ENABLE_ALL: case ENABLE_ALL_EMPTY: f.enableAll(); break;   /* all of it enabled already */
 		case RATELIMIT: f.setAdvertRatelimit(5); break;
 		case RATELIMIT_SAME: f.setAdvertRatelimit(4); break;
 		case CLEAR_CACHE: f.clearAdvertCache(); break;

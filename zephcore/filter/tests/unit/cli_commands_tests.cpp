@@ -6,7 +6,8 @@
  * same commands, starting from a first boot (Public stored) with the listed regions defined; "@flush" is
  * whether the reference then wrote its config (an edit happened), "@cfg" the bytes it wrote. The
  * exhaustive tests compare against the reference's own formulas (strtol, strtof + lroundf, "%.2f").
- * `cache <n>` and the list of commands in the usage reply are those of the reference @ 06cfe802.
+ * `cache <n>` and the list of commands in the usage reply are those of the reference @ 06cfe802, and
+ * `enable all` is that of 72694598, its usage line in the longer form kept here (PARITY #15).
  */
 
 #include "test.h"
@@ -703,8 +704,17 @@ static const Step REPLIES[] = {
 	{ "get 0 junk", "Err - usage: get <idx>" },
 	{ "enable", "Err - rule index required" },
 	{ "enable 99", "Err - no such rule" },
-	{ "enable 0 junk", "Err - usage: enable|disable <idx>" },
-	{ "disable 0 junk", "Err - usage: enable|disable <idx>" },
+	{ "enable 0 junk", "Err - usage: enable <idx>|all, disable <idx>" },
+	{ "disable 0 junk", "Err - usage: enable <idx>|all, disable <idx>" },
+	{ "enable all", "OK - all rules enabled" },
+	{ "enable \"all\"", "OK - all rules enabled" },
+	{ "enable all junk", "Err - usage: enable <idx>|all, disable <idx>" },
+	{ "enable all 0", "Err - usage: enable <idx>|all, disable <idx>" },
+	{ "disable all", "Err - usage: enable <idx>|all, disable <idx>" },
+	{ "disable all junk", "Err - usage: enable <idx>|all, disable <idx>" },
+	{ "enable ALL", "Err - rule index required" },
+	{ "enable alls", "Err - rule index required" },
+	{ "disable", "Err - rule index required" },
 	{ "move", "Err - rule index required" },
 	{ "move 0", "Err - rule index required" },
 	{ "move 0 0", "Err - move: source and target are the same rule" },
@@ -1198,11 +1208,19 @@ static const Step EDITS[] = {
 	{ "@flush", "save=1" },
 	{ "enable 0", "OK - rule 0 enabled" },
 	{ "@flush", "save=1" },
-	{ "disable 0", "OK - rule 0 disabled" },
+	{ "enable all", "OK - all rules enabled" },
+	{ "@flush", "save=1" },
+	{ "enable all", "OK - all rules enabled" },
 	{ "@flush", "save=1" },
 	{ "disable 0", "OK - rule 0 disabled" },
 	{ "@flush", "save=1" },
-	{ "enable 0 junk", "Err - usage: enable|disable <idx>" },
+	{ "disable 0", "OK - rule 0 disabled" },
+	{ "@flush", "save=1" },
+	{ "enable 0 junk", "Err - usage: enable <idx>|all, disable <idx>" },
+	{ "@flush", "save=0" },
+	{ "enable all junk", "Err - usage: enable <idx>|all, disable <idx>" },
+	{ "@flush", "save=0" },
+	{ "disable all", "Err - usage: enable <idx>|all, disable <idx>" },
 	{ "@flush", "save=0" },
 	{ "move 0 0", "Err - move: source and target are the same rule" },
 	{ "@flush", "save=0" },

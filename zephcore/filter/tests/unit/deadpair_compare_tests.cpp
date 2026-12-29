@@ -1,7 +1,8 @@
 /*
  * SPDX-License-Identifier: MIT
  * DeadPairs against two others, over months of the same random traffic: a model of the documented rule on a 64-bit
- * clock, and ZephCore's own FwdFilter, which the rule comes from.
+ * clock, and ZephCore's own FwdFilter, which the rule comes from. Since ZephCore 1.19.2 that has two rules more, which
+ * the reference does not and this filter leaves out: see "ZephCore's own filter" below.
  */
 
 #include "test.h"
@@ -399,9 +400,35 @@ TEST(modelFull, "FILT-DEADPAIR-041", "Months of random traffic agree with a 64-b
 
 /* ---------------------------------------------------------------- ZephCore's own filter */
 
+/* FwdFilter's two further rules, both kept out of the comparison:
+ * - The sweeper rule, for one requester asking many targets, is switched off: onRequest(..., sweep = false).
+ * - A pair that was once answered (F_ANSWERED) dies only after 7 days without a reply, not 2 h. forgetAnswers() takes
+ *   the flag off after every reply, which leaves such a pair to the 2 h of any other. The runs without replies need
+ *   none of that and compare FwdFilter as it is.
+ * FILT-DEADPAIR-053 shows what each of the two changes. */
+
+static_assert(D::F_USED == FwdFilter::F_USED && D::F_ANON == FwdFilter::F_ANON && D::F_DEAD == FwdFilter::F_DEAD,
+	      "the flags compared as they are; F_SPAN has another bit");
+static_assert(D::DEAD_AFTER == FwdFilter::DEAD_AFTER && D::SPAN_MIN == FwdFilter::SPAN_MIN &&
+	      D::HOLD_MIN == FwdFilter::HOLD_MIN && D::TIMEOUT_MIN == FwdFilter::TIMEOUT_MIN &&
+	      D::KEEP_DEAD_MIN == FwdFilter::KEEP_DEAD_MIN && D::STREAK_MAX == FwdFilter::STREAK_MAX,
+	      "the same numbers");
+
 static uint16_t minuteOf(uint64_t ms)
 {
 	return (uint16_t)(ms / MIN);
+}
+
+static bool upstreamRefuses(FwdFilter &f, const mesh::Packet &p, uint64_t ms)
+{
+	return f.onRequest(&p, minuteOf(ms), true, SELF, false);
+}
+
+static void forgetAnswers(FwdFilter &f)
+{
+	for (int i = 0; i < FwdFilter::SLOTS; i++) {
+		const_cast<FwdFilter::Slot &>(f.slot(i)).flags &= (uint8_t)~FwdFilter::F_ANSWERED;
+	}
 }
 
 static void compareSlots(const D &d, const FwdFilter &f)
@@ -409,7 +436,10 @@ static void compareSlots(const D &d, const FwdFilter &f)
 	for (int i = 0; i < std::min(D::SLOTS, FwdFilter::SLOTS); i++) {
 		const D::Slot &a = d.slot(i);
 		const FwdFilter::Slot &b = f.slot(i);
-		CHECK(a.flags == b.flags && memcmp(a.key, b.key, 4) == 0 && a.dst == b.dst);
+		CHECK(!(b.flags & FwdFilter::F_ANSWERED));
+		const uint8_t flags = (uint8_t)((b.flags & (D::F_USED | D::F_ANON | D::F_DEAD)) |
+						(b.flags & FwdFilter::F_SPAN ? D::F_SPAN : 0));
+		CHECK(a.flags == flags && memcmp(a.key, b.key, 4) == 0 && a.dst == b.dst);
 		CHECK(a.streak == b.streak && a.rate == b.rate);
 		CHECK(a.t_streak == b.t_streak && a.t_fwd == b.t_fwd && a.t_use == b.t_use);
 	}
@@ -420,11 +450,13 @@ static void compareCounts(const D &d, const FwdFilter &f)
 	CHECK(d.numUsed() == f.numUsed() && d.numDead() == f.numDead());
 	CHECK(d.refusedReq() == f.refusedReq() && d.refusedAnon() == f.refusedAnon());
 	CHECK(d.probes() == f.probes() && d.timedOut() == f.timedOut());
+	CHECK(f.refusedSweep() == 0);
 }
 
 /* The same packets through DeadPairs and FwdFilter, whose hourly() the harness calls as RepeaterMesh's
- * filterTick() does. Returns how many packets found a pair unheard for a week and not yet forgotten. */
-static int againstUpstream(uint32_t seed, uint64_t start, int regular, int once, int events)
+ * filterTick() does; without `replies` those are left out of the traffic, and FwdFilter is not touched. Returns how
+ * many packets found a pair unheard for a week and not yet forgotten. */
+static int againstUpstream(uint32_t seed, uint64_t start, int regular, int once, int events, bool replies)
 {
 	Traffic traffic(seed, start, regular, once);
 	D d;
@@ -436,6 +468,7 @@ static int againstUpstream(uint32_t seed, uint64_t start, int regular, int once,
 	int overdue = 0;
 	for (int i = 0; i < events; i++) {
 		const Event e = traffic.next();
+		if (e.kind == Event::REPLY && !replies) continue;
 		if (e.kind != Event::OTHER) {
 			/* The hours of both count from the first packet here. */
 			if (!started) tick = e.ms + HOUR;
@@ -450,8 +483,9 @@ static int againstUpstream(uint32_t seed, uint64_t start, int regular, int once,
 			}
 		}
 		f.noteReply(&e.pkt, minuteOf(e.ms));
+		if (replies) forgetAnswers(f);
 		d.noteReply(&e.pkt, e.ms);
-		const bool want = f.onRequest(&e.pkt, minuteOf(e.ms), true, SELF);
+		const bool want = upstreamRefuses(f, e.pkt, e.ms);
 		const bool got = d.refusesRequest(&e.pkt, e.ms, SELF);
 		if (got != want) {
 			fprintf(stderr, "seed %u, packet %d at %llu ms: %srefused, FwdFilter differs\n", (unsigned)seed, i,
@@ -470,27 +504,32 @@ static int againstUpstream(uint32_t seed, uint64_t start, int regular, int once,
 	return overdue;
 }
 
-TEST(upstreamRoom, "FILT-DEADPAIR-050", "The same decisions, slots, and counters as ZephCore's own filter over months: a table with room")
+TEST(upstreamRoom, "FILT-DEADPAIR-050", "The same decisions, slots, and counters as ZephCore's own filter, less its two further rules, over months: a table with room")
 {
 	int overdue = 0;
 	for (uint32_t seed = 101; seed <= 120; seed++) {
-		overdue += againstUpstream(seed, seed % 2 ? 0 : 65536 * MIN - DAY, std::min(D::SLOTS, 40), 0, 15000);
+		overdue += againstUpstream(seed, seed % 2 ? 0 : 65536 * MIN - DAY, std::min(D::SLOTS, 40), 0, 15000, true);
+	}
+	for (uint32_t seed = 121; seed <= 126; seed++) {
+		againstUpstream(seed, seed % 2 ? 0 : 65536 * MIN - DAY, std::min(D::SLOTS, 40), 0, 15000, false);
 	}
 	CHECK(overdue > 0);   /* the hour between the 7 days and the upkeep did occur */
 }
 
-TEST(upstreamFull, "FILT-DEADPAIR-051", "The same decisions, slots, and counters as ZephCore's own filter over months: a table that overflows")
+TEST(upstreamFull, "FILT-DEADPAIR-051", "The same decisions, slots, and counters as ZephCore's own filter, less its two further rules, over months: a table that overflows")
 {
 	if (D::SLOTS != FwdFilter::SLOTS) {
 		fprintf(stderr, "note: ZephCore's table has %d slots, this build %d: what each evicts is not compared\n",
 			FwdFilter::SLOTS, D::SLOTS);
 		return;
 	}
-	againstUpstream(31, 0, 60, 10, 20000);
-	againstUpstream(32, (1ull << 32) - 5 * DAY, 30, 40, 20000);
-	againstUpstream(33, 2 * 65536 * MIN - HOUR, 256, 5, 20000);
-	againstUpstream(34, 777, 5, 90, 20000);
-	againstUpstream(35, 1ull << 40, 129, 0, 20000);
+	againstUpstream(31, 0, 60, 10, 20000, true);
+	againstUpstream(32, (1ull << 32) - 5 * DAY, 30, 40, 20000, true);
+	againstUpstream(33, 2 * 65536 * MIN - HOUR, 256, 5, 20000, true);
+	againstUpstream(34, 777, 5, 90, 20000, true);
+	againstUpstream(35, 1ull << 40, 129, 0, 20000, true);
+	againstUpstream(36, 0, 60, 10, 20000, false);
+	againstUpstream(37, 777, 5, 90, 20000, false);
 }
 
 /* With room for every pair, the phase of FwdFilter's hours is seen only in the rates and in the last hour before a
@@ -528,8 +567,9 @@ static void anyPhase(uint32_t seed, int events)
 			tick += late + HOUR;
 		}
 		f.noteReply(&e.pkt, minuteOf(e.ms));
+		forgetAnswers(f);
 		d.noteReply(&e.pkt, e.ms);
-		const bool want = f.onRequest(&e.pkt, minuteOf(e.ms), true, SELF);
+		const bool want = upstreamRefuses(f, e.pkt, e.ms);
 		CHECK(d.refusesRequest(&e.pkt, e.ms, SELF) == want);
 		refused += want ? 1 : 0;
 		CHECK(d.refusedReq() == f.refusedReq() && d.refusedAnon() == f.refusedAnon() && d.probes() == f.probes());
@@ -545,7 +585,54 @@ static void anyPhase(uint32_t seed, int events)
 	CHECK(refused > 0 && forgotten > 0 && skipped < (uint32_t)events / 20);
 }
 
-TEST(upstreamPhase, "FILT-DEADPAIR-052", "The hour ZephCore's filter happens to tick at changes no decision, short of a full table and a pair's last hour")
+TEST(upstreamPhase, "FILT-DEADPAIR-052", "The hour ZephCore's filter happens to tick at changes no decision, less its two further rules, and short of a full table and a pair's last hour")
 {
 	for (uint32_t seed = 41; seed <= 50; seed++) anyPhase(seed, 10000);
+}
+
+TEST(upstreamFurtherRules, "FILT-DEADPAIR-053", "What the comparison leaves out of ZephCore's own filter: its 7 days for a pair that was once answered, and its sweeper rule")
+{
+	const auto request = [](uint8_t dst) {
+		return makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_REQ, Bytes{ dst, 0xB1, 1, 2 });
+	};
+
+	/* Answered at minute 0, then asked every 30 minutes: dead at the ninth request, or after 7 days from the first. */
+	const mesh::Packet ask = request(0x80);
+	const mesh::Packet reply = makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_RESPONSE, Bytes{ 0xB1, 0x80, 1, 2 });
+	D d;
+	d.setEnabled(true);
+	FwdFilter as_is, compared;
+	uint64_t d_first = 0, as_is_first = 0, compared_first = 0;
+	for (uint64_t t = 0; t <= 8 * DAY; t += 30 * MIN) {
+		if (t % HOUR == 0) {
+			as_is.hourly(minuteOf(t));
+			compared.hourly(minuteOf(t));
+		}
+		if (d.refusesRequest(&ask, t, SELF) && !d_first) d_first = t;
+		if (upstreamRefuses(as_is, ask, t) && !as_is_first) as_is_first = t;
+		if (upstreamRefuses(compared, ask, t) && !compared_first) compared_first = t;
+		if (t == 0) {
+			d.noteReply(&reply, t);
+			as_is.noteReply(&reply, minuteOf(t));
+			compared.noteReply(&reply, minuteOf(t));
+			forgetAnswers(compared);
+		}
+	}
+	CHECK(d_first == 270 * MIN && compared_first == d_first);
+	CHECK(as_is_first == 30 * MIN + WEEK);
+
+	/* One requester, another target every 10 minutes, no answer: a sweeper from the seventeenth on. */
+	D e;
+	e.setEnabled(true);
+	FwdFilter with, without;
+	int swept = 0;
+	for (int i = 0; i < 20; i++) {
+		const uint64_t t = i * 10 * MIN;
+		const mesh::Packet p = request((uint8_t)(0x80 + i));
+		const bool refused = with.onRequest(&p, minuteOf(t), true, SELF, true);
+		CHECK(refused == (i >= 16));
+		swept += refused;
+		CHECK(!upstreamRefuses(without, p, t) && !e.refusesRequest(&p, t, SELF));
+	}
+	CHECK(with.refusedSweep() == (uint32_t)swept && without.refusedSweep() == 0);
 }

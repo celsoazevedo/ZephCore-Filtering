@@ -3,10 +3,11 @@
  * FilterCli: the reference's CLI-surface tests, transcribed.
  *
  * Expectations are the reference's test/test_packet_filter/test_packet_filter.cpp (jhuebert/MeshCore
- * repeater-filter @ 602d3f4b); each block names its reference test. The reference fixture boots a filter
- * on an empty store (Public provisioned) and clears the rules; its region stub resolves a prefix to the
- * first of TestNorth, TestSouth, TestNorthEast. Where the reference sets a counter directly (hits,
- * throttle_pass), the counter is produced here by evaluating packets, which this engine's API requires.
+ * repeater-filter @ 602d3f4b; FILT-CLI-033 and -034: @ 72694598); each block names its reference test. The
+ * reference fixture boots a filter on an empty store (Public provisioned) and clears the rules; its region
+ * stub resolves a prefix to the first of TestNorth, TestSouth, TestNorthEast. Where the reference sets a
+ * counter directly (hits, throttle_pass), the counter is produced here by evaluating packets, which this
+ * engine's API requires.
  * Channel hashes are the real SHA-256 values (the reference suite builds with fake SHA-256); where a
  * test printed one, the value is the oracle's (tests/oracle).
  */
@@ -1392,7 +1393,7 @@ TEST(cliExtraTokens, "FILT-CLI-030", "Reference: a trailing token is refused wit
 			{ "list junk", "Err - usage: list [<start-idx>]" },
 			{ "clear junk", "Err - usage: clear" },
 			{ "get 0 junk", "Err - usage: get <idx>" },
-			{ "enable 0 junk", "Err - usage: enable|disable <idx>" },
+			{ "enable 0 junk", "Err - usage: enable <idx>|all, disable <idx>" },
 			{ "del 0 junk", "Err - usage: del <idx>" },
 			{ "move 0 1 junk", "Err - usage: move <from> <to>" },
 			{ "ratelimit advert 48 junk", "Err - usage: ratelimit advert <hours>" },
@@ -1542,4 +1543,63 @@ TEST(cliMove, "FILT-CLI-032", "Reference: move puts a rule at the target index w
 			CHECK(content(t.f, foo, "Alice", "hi") == FILTER_ACT_DROP);
 		}
 	}
+}
+
+TEST(cliRulesSwitchKeepsMix, "FILT-CLI-033", "Reference: off and on keep each rule's own state; enable all enables every rule, turns the rules on, and is saved")
+{
+	/* RulesOffPreservesMixAndEnableAllEnablesEverything */
+	if (!fitsCli("RulesOffPreservesMixAndEnableAllEnablesEverything", 3, 1)) return;
+	Fixture t;
+	const auto mix = [&](bool a, bool b, bool c) {
+		return t.f.rule(0).enabled == a && t.f.rule(1).enabled == b && t.f.rule(2).enabled == c;
+	};
+	t.ok("add type=advert");
+	t.ok("add type=txt");
+	t.ok("add type=data");
+	expectReply(t.cli("disable 1"), "OK - rule 1 disabled");
+	expectReply(t.cli("off"), "OK - filter off");
+	CHECK(!t.f.isEnabled() && mix(true, false, true));
+	expectReply(t.cli("on"), "OK - filter on");
+	CHECK(t.f.isEnabled() && mix(true, false, true));
+
+	expectReply(t.cli("off"), "OK - filter off");
+	t.f.takeEdited();
+	expectReply(t.cli("enable all"), "OK - all rules enabled");
+	CHECK(t.f.isEnabled() && mix(true, true, true) && t.f.takeEdited());
+	PacketFilter restored;
+	CHECK(loadBytes(restored, saveBytes(t.f)) == FilterLoadResult::Loaded);
+	CHECK(restored.isEnabled() && restored.numRules() == 3 && restored.rule(1).enabled);
+
+	/* the reference's reply is "Err - usage" (PARITY #15) */
+	expectReply(t.cli("disable all"), "Err - usage: enable <idx>|all, disable <idx>");
+	expectReply(t.cli("enable all junk"), "Err - usage: enable <idx>|all, disable <idx>");
+	CHECK(t.f.isEnabled() && mix(true, true, true));
+}
+
+TEST(cliActive, "FILT-CLI-034", "Reference: the filter is active, and wants an airtime estimate, while the rules, the scorer, dead pairs, or the advert limit is on")
+{
+	/* NeedsAirtimeFollowsEachSubfeature */
+	Fixture t;
+	t.f.setEnabled(false);
+	CHECK(!t.f.isActive());
+#if FILTER_SPAM
+	expectReply(t.cli("spam shadow"), "OK - spam shadow");
+	CHECK(t.f.isActive());
+	expectReply(t.cli("spam off"), "OK - spam off");
+	CHECK(!t.f.isActive());
+#else
+	/* a mode saved by a build with the scorer */
+	t.f.setSpamMode(SpamScorer::MODE_DROP, 0);
+	CHECK(!t.f.isActive());
+#endif
+	expectReply(t.cli("deadpair on"), "OK - deadpair on");
+	CHECK(t.f.isActive());
+	expectReply(t.cli("deadpair off"), "OK - deadpair off");
+	CHECK(!t.f.isActive());
+	expectReply(t.cli("ratelimit advert 48"), "OK - advert ratelimit 48h");
+	CHECK(t.f.isActive());
+	expectReply(t.cli("ratelimit advert 0"), "OK - advert ratelimit 0h");
+	CHECK(!t.f.isActive());
+	expectReply(t.cli("on"), "OK - filter on");
+	CHECK(t.f.isActive());
 }

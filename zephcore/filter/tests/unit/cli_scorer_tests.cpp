@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: MIT
  * FilterCli and PacketFilter: the `deadpair` and `spam` commands, and how the dead-pair back-off and the spam
  * scorer work together with the switches, the rules and the counters. The vectors are the reference's
- * (DeadPair* and Spam* in its test_packet_filter.cpp @ 06cfe802); DeadPairs and SpamScorer have tests of their
- * own in the areas deadpair and spam.
+ * (DeadPair* and Spam* in its test_packet_filter.cpp @ 06cfe802, and @ 72694598 for what goes on while the rules
+ * are off); DeadPairs and SpamScorer have tests of their own in the areas deadpair and spam.
  */
 
 #include "test.h"
@@ -162,31 +162,43 @@ TEST(CliDeadPairRefuses, "FILT-CLI-143",
 }
 
 TEST(CliDeadPairSwitches, "FILT-CLI-144",
-     "Dead pairs are followed and refused only while the filter and deadpair are both on; what was learned stays")
+     "Dead pairs are followed and refused while deadpair is on, the rules on or off; deadpair off keeps what was learned")
 {
-	/* DeadPairFilterOffAndDeadPairSwitchGateLearning */
+	/* DeadPairRunsWhileRulesOff */
 	CliNode n;
 	const mesh::Packet p = request(0x80, 0xB1);
 	for (int i = 0; i < 10; i++) CHECK(!refuses(n, p, i * 15 * MIN));
 	n.expect("deadpair", "off; " + pairs(0, 0, 0, 0, 0, 0));
 	n.expect("deadpair on", "OK - deadpair on");
 	n.expect("off", "OK - filter off");
-	n.expect("deadpair", "on; " + pairs(0, 0, 0, 0, 0, 0));
-	for (int i = 0; i < 10; i++) CHECK(!refuses(n, p, i * 15 * MIN));
-	n.expect("deadpair", "on; " + pairs(0, 0, 0, 0, 0, 0));
+	/* the tenth and the one before it are refused */
+	for (int i = 0; i < 10; i++) CHECK(refuses(n, p, (200 + i * 15) * MIN) == (i >= 8));
+	n.expect("deadpair", "on; " + pairs(1, 1, 2, 0, 0, 0));
 	n.expect("on", "OK - filter on");
+	n.expect("deadpair", "on; " + pairs(1, 1, 2, 0, 0, 0));
+	n.expect("deadpair off", "OK - deadpair off");
+	const uint8_t streak = n.f.deadPairs(n.now_ms).slot(0).streak;
+	CHECK(!refuses(n, p, 400 * MIN));
+	CHECK(n.f.deadPairs(n.now_ms).slot(0).streak == streak);
 
+	/* the rules off: refused, billed, and revived as ever */
 	CliNode m;
 	m.expect("deadpair on", "OK - deadpair on");
 	killPair(m);
 	mesh::Packet response = request(0xB1, 0x80);
 	response.header = (uint8_t)((PAYLOAD_TYPE_RESPONSE << PH_TYPE_SHIFT) | ROUTE_TYPE_FLOOD);
-	for (const char *word : { "", "deadpair " }) {
-		m.expect(std::string(word) + "off", std::string("OK - ") + (*word ? word : "filter ") + "off");
-		CHECK(!refuses(m, p, 136 * MIN, 50) && m.f.airSavedMs() == 0);
-		m.f.noteReply(&response, 136 * MIN);
-		m.expect(std::string(word) + "on", std::string("OK - ") + (*word ? word : "filter ") + "on");
-	}
+	m.expect("off", "OK - filter off");
+	CHECK(refuses(m, p, 136 * MIN, 50) && m.f.airSavedMs() == 50);
+	CliNode revived = m;
+	revived.f.noteReply(&response, 136 * MIN);
+	CHECK(!refuses(revived, p, 137 * MIN));
+	m.expect("on", "OK - filter on");
+
+	/* deadpair off: neither refused nor revived, and still dead after */
+	m.expect("deadpair off", "OK - deadpair off");
+	CHECK(!refuses(m, p, 136 * MIN, 50) && m.f.airSavedMs() == 50);
+	m.f.noteReply(&response, 136 * MIN);
+	m.expect("deadpair on", "OK - deadpair on");
 	CHECK(refuses(m, p, 137 * MIN));
 
 	/* the decision is the request's alone: rules do not hold it back, and it leaves them alone */
@@ -196,7 +208,7 @@ TEST(CliDeadPairSwitches, "FILT-CLI-144",
 }
 
 TEST(CliDeadPairIdle, "FILT-CLI-145",
-     "After an idle week every command finds the old pairs timed out already, unless dead pairs were switched off")
+     "After an idle week every command finds the old pairs timed out already, the rules on or off, unless dead pairs were switched off")
 {
 	const uint64_t LATER = 135 * MIN + 8 * DAY;
 	const struct {
@@ -220,7 +232,7 @@ TEST(CliDeadPairIdle, "FILT-CLI-145",
 		n.expect("deadpair", c.state + c.left);
 	}
 
-	/* off before the week began: the table does not age, and shows what it held */
+	/* off before the week began: the table does not age, and shows what it held; with only the rules off it does */
 	for (const char *word : { "", "deadpair " }) {
 		CliNode n;
 		n.expect("deadpair on", "OK - deadpair on");
@@ -228,15 +240,18 @@ TEST(CliDeadPairIdle, "FILT-CLI-145",
 		n.f.resetStats();
 		n.cli(std::string(word) + "off");
 		n.now_ms = LATER;
-		n.expect("deadpair", (*word ? "off; " : "on; ") + pairs(1, 1, 0, 0, 0, 0));
+		n.expect("deadpair", *word ? "off; " + pairs(1, 1, 0, 0, 0, 0) : "on; " + pairs(0, 0, 0, 0, 0, 1));
+		n.cli(std::string(word) + "off");   /* off already */
+		n.expect("deadpair", *word ? "off; " + pairs(1, 1, 0, 0, 0, 0) : "on; " + pairs(0, 0, 0, 0, 0, 1));
 		n.cli(std::string(word) + "on");
 		n.expect("deadpair", "on; " + pairs(0, 0, 0, 0, 0, 1));
 	}
 
 	/* switched on after 7 days off, the pair goes there and then; `on` again to one that was on all the time
-	 * changes nothing, and the pair goes on the hour */
+	 * changes nothing, nor does the rules' switch, and the pair goes on the hour */
 	for (const char *word : { "", "deadpair " }) {
 		for (bool off : { true, false }) {
+			const bool stopped = off && *word;
 			CliNode n;
 			n.expect("deadpair on", "OK - deadpair on");
 			killPair(n);
@@ -248,9 +263,9 @@ TEST(CliDeadPairIdle, "FILT-CLI-145",
 			early.expect("deadpair", "on; " + pairs(1, 1, 0, 0, 0, 0));
 			n.now_ms = 135 * MIN + 7 * DAY;
 			n.cli(std::string(word) + "on");
-			n.expect("deadpair", "on; " + (off ? pairs(0, 0, 0, 0, 0, 1) : pairs(1, 1, 0, 0, 0, 0)));
+			n.expect("deadpair", "on; " + (stopped ? pairs(0, 0, 0, 0, 0, 1) : pairs(1, 1, 0, 0, 0, 0)));
 			n.now_ms = 180 * MIN + 7 * DAY - 1;
-			n.expect("deadpair", "on; " + (off ? pairs(0, 0, 0, 0, 0, 1) : pairs(1, 1, 0, 0, 0, 0)));
+			n.expect("deadpair", "on; " + (stopped ? pairs(0, 0, 0, 0, 0, 1) : pairs(1, 1, 0, 0, 0, 0)));
 			n.now_ms++;
 			n.expect("deadpair", "on; " + pairs(0, 0, 0, 0, 0, 1));
 		}
@@ -378,10 +393,10 @@ TEST(CliSpamDrops, "FILT-CLI-147",
 }
 
 TEST(CliSpamAndRules, "FILT-CLI-148",
-     "A rule that decides a message wins over the scorer, which still scores it; one that lets it pass does not")
+     "A rule that decides a message wins over the scorer, which still scores it; one that lets it pass does not, nor one while the rules are off")
 {
 #if FILTER_SPAM
-	/* SpamLosesToForwardRuleAndFilterOff */
+	/* SpamLosesToForwardRuleAndRunsWhileRulesOff */
 	const uint32_t T0 = 3000000;
 	CliNode n;
 	warm(n, T0);
@@ -418,10 +433,23 @@ TEST(CliSpamAndRules, "FILT-CLI-148",
 	CHECK(n.check(p) == DROP);
 	CHECK(n.check(p) == ALLOW);
 
-	/* the filter off: content rules and the scorer do not run */
+	/* the rules off: a forward rule no longer keeps a message, a drop rule no longer takes one, and the scorer goes on */
+	n.add("sender=^HalNew$ action=forward");
+	CliNode on = n;
+	CHECK(textAt(on, T0 + 310, "HalNew", LINE) == FORWARD);
 	n.expect("off", "OK - filter off");
-	const uint32_t scored = n.f.spam().scored();
-	CHECK(textAt(n, T0 + 310, "HalNew", LINE) == ALLOW && n.f.spam().scored() == scored);
+	uint32_t scored = n.f.spam().scored();
+	const uint32_t dropped = n.f.spam().dropped();
+	CHECK(textAt(n, T0 + 310, "HalNew", LINE) == DROP);
+	CHECK(n.f.spam().scored() == scored + 1 && n.f.spam().dropped() == dropped + 1 && n.f.ruleStats(0).hits == 0);
+	n.expect("replace 0 sender=^Warm001$", "OK - rule 0 replaced");
+	CHECK(textAt(n, T0 + 320, "Warm001", "Good morning, how is the mesh today?") == ALLOW);
+	CHECK(n.f.ruleStats(0).hits == 0);
+
+	/* the scorer's own switch stops it */
+	n.expect("spam off", "OK - spam off");
+	scored = n.f.spam().scored();
+	CHECK(textAt(n, T0 + 340, "QuietName", LINE) == ALLOW && n.f.spam().scored() == scored);
 #else
 	noteNoScorer();
 #endif
@@ -516,53 +544,27 @@ TEST(CliSpamInput, "FILT-CLI-149",
 #endif
 }
 
-TEST(CliSpamSwitchedOn, "FILT-CLI-150",
-     "filter on starts the scorer afresh, as spam off and its mode do; filter on while on does not touch it")
+TEST(CliSpamRulesSwitch, "FILT-CLI-150",
+     "filter on and filter off do not touch the scorer: its warm-up, history, counters, and verdicts go on")
 {
 #if FILTER_SPAM
 	const uint32_t T0 = 500000;
 	const uint32_t H = 3600;
 
-	/* The scorer switched on first, the filter hours later: nobody was heard in between, so the first messages of
-	 * twelve people over one first hop are a warming-up mesh, not a flood of new names. */
-	for (const bool was_on : { false, true }) {
-		CliNode n;
-		n.now_ms = T0 * 1000ull;
-		if (was_on) n.expect("spam drop", "OK - spam drop");
-		n.expect("off", "OK - filter off");
-		if (!was_on) n.expect("spam drop", "OK - spam drop");
-		n.now_ms = (T0 + 7 * H) * 1000ull;
-		n.expect("on", "OK - filter on");
-		n.expect("spam", spamLine("drop", 80, 0, 0, 0, "; warming up 6h"));
-		for (int i = 0; i < 12; i++) {
-			const std::string who = "Person" + std::to_string(i);
-			CHECK(textAt(n, T0 + 7 * H + 60 * i, who.c_str(), "Good morning all") == ALLOW);
-		}
-		CHECK(n.f.spam().scored() == 12);
-		n.now_ms = (T0 + 13 * H - 1) * 1000ull;
-		n.expect("spam", spamLine("drop", 80, 12, n.f.spam().flagged(), 0, "; warming up 1h"));
-	}
-
-	/* on while on: what was learned stays, the warm-up included */
+	/* the warm-up runs on while the rules are off, and `on` does not start it again */
 	CliNode n;
-	warm(n, T0);
-	n.expect("spam drop", "OK - spam drop");
-	n.expect("spam threshold 70", "OK - spam threshold 70");
-	for (const char *who : { "AliceNew", "BobNew", "CaraNew" }) textAt(n, T0 + 100, who, LINE);
-	CHECK(n.f.spam().dropped() > 0);
-	n.saved();
-	n.expect("on", "OK - filter on");
-	CHECK(!n.f.isDirty());
-	const unsigned flagged = n.f.spam().flagged(), dropped = n.f.spam().dropped();
-	n.expect("spam", spamLine("drop", 70, 3, flagged, dropped, "; warmed up"));
-	CHECK(textAt(n, T0 + 120, "DanNew", LINE) == DROP);
-
-	/* off and on: the history goes; mode, threshold and counters stay */
+	n.now_ms = T0 * 1000ull;
 	n.expect("off", "OK - filter off");
-	n.expect("spam", spamLine("drop", 70, 4, flagged + 1, dropped + 1, "; warmed up"));
+	n.expect("spam drop", "OK - spam drop");
+	n.now_ms = (T0 + 5 * H) * 1000ull;
+	n.expect("spam", spamLine("drop", 80, 0, 0, 0, "; warming up 1h"));
 	n.expect("on", "OK - filter on");
-	n.expect("spam", spamLine("drop", 70, 4, flagged + 1, dropped + 1, "; warming up 6h"));
-	CHECK(textAt(n, T0 + 130, "EveNew", LINE) == ALLOW);
+	n.expect("spam", spamLine("drop", 80, 0, 0, 0, "; warming up 1h"));
+	n.expect("off", "OK - filter off");
+	n.now_ms = (T0 + 6 * H) * 1000ull;
+	n.expect("spam", spamLine("drop", 80, 0, 0, 0, "; warmed up"));
+	n.expect("on", "OK - filter on");
+	n.expect("spam", spamLine("drop", 80, 0, 0, 0, "; warmed up"));
 
 	/* a scorer that is off stays off */
 	CliNode o;
@@ -570,9 +572,9 @@ TEST(CliSpamSwitchedOn, "FILT-CLI-150",
 	o.expect("on", "OK - filter on");
 	o.expect("spam", spamLine("off", 80, 0, 0, 0, ""));
 
-	/* the same, message by message, as `spam off` and the mode given just after `on` */
+	/* message by message, a node whose rules are switched off and on as one whose rules stay on, with none stored */
 	uint32_t rng = 0x150;
-	int drops = 0;
+	int drops = 0, drops_off = 0;
 	for (const char *mode : { "shadow", "drop" }) {
 		CliNode a, b;
 		uint32_t at = T0;
@@ -581,30 +583,27 @@ TEST(CliSpamSwitchedOn, "FILT-CLI-150",
 		for (CliNode *x : { &a, &b }) x->expect(std::string("spam ") + mode, std::string("OK - spam ") + mode);
 		for (int i = 0; i < 3000; i++) {
 			at += (nextRandom(rng) >> 16) % 60;
-			if (i % 1000 == 500) {
-				for (CliNode *x : { &a, &b }) {
-					x->now_ms = at * 1000ull;
-					x->expect("off", "OK - filter off");
-				}
-				at += 100 + (nextRandom(rng) >> 16);
-				a.now_ms = b.now_ms = at * 1000ull;
-				a.expect("on", "OK - filter on");
-				b.expect("on", "OK - filter on");
-				b.expect("spam off", "OK - spam off");
-				b.expect(std::string("spam ") + mode, std::string("OK - spam ") + mode);
+			if (i % 500 == 250) {
+				if (i % 1000 == 750) at += 100 + (nextRandom(rng) >> 16);
+				a.now_ms = at * 1000ull;
+				const bool on = a.f.isEnabled();
+				a.expect(on ? "off" : "on", on ? "OK - filter off" : "OK - filter on");
 			}
+			if (i % 1000 == 100 && a.f.isEnabled()) a.expect("on", "OK - filter on");   /* as it was */
 			const std::string who = "User" + std::to_string((nextRandom(rng) >> 16) % 300);
 			const std::string line = "Message number " + std::to_string((nextRandom(rng) >> 16) % 20) + " of the day";
 			const uint8_t got = textAt(a, at, who.c_str(), line.c_str());
 			CHECK(textAt(b, at, who.c_str(), line.c_str()) == got);
 			drops += got == DROP;
+			drops_off += got == DROP && !a.f.isEnabled();
 			CHECK(a.cli("spam") == b.cli("spam"));
 		}
+		a.expect("on", "OK - filter on");
 		CHECK(saveBytes(a.f) == saveBytes(b.f));
 	}
-	CHECK(drops > 50);
+	CHECK(drops > 50 && drops_off > 10);
 #else
-	/* the switch has no scorer to restart, and keeps the saved settings */
+	/* no scorer to go on, and the saved settings stay */
 	CliNode n;
 	n.f.setSpamMode(SpamScorer::MODE_DROP, 0);
 	n.expect("off", "OK - filter off");
@@ -612,4 +611,55 @@ TEST(CliSpamSwitchedOn, "FILT-CLI-150",
 	CHECK(n.f.spamMode() == SpamScorer::MODE_DROP);
 	noteNoScorer();
 #endif
+}
+
+TEST(CliRulesOffOthersOn, "FILT-CLI-153",
+     "With the rules off, the advert limit, dead pairs, and the scorer each work on their own setting, alone or together")
+{
+	Bytes origin(64, 0x33);
+	const mesh::Packet adv = makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_ADVERT, origin);
+	const mesh::Packet req = request(0x80, 0xB1);
+	for (int which = 0; which < 8; which++) {
+		const bool limit = which & 1, pairs_on = which & 2, spam = which & 4;
+		CliNode n;
+		n.add("");   /* drops everything while the rules are on */
+		n.expect("off", "OK - filter off");
+		if (limit) n.expect("ratelimit advert 5", "OK - advert ratelimit 5h");
+		if (pairs_on) n.expect("deadpair on", "OK - deadpair on");
+#if FILTER_SPAM
+		if (spam) n.expect("spam drop", "OK - spam drop");
+		const bool scores = spam;
+#else
+		if (spam) n.f.setSpamMode(SpamScorer::MODE_DROP, 0);   /* saved by a build with the scorer */
+		const bool scores = false;
+#endif
+		CHECK(!n.f.isEnabled() && n.f.isActive() == (limit || pairs_on || scores));
+		mesh::GroupChannel keys[4];
+		CHECK(n.f.searchChannelsByHash(&n.f.channel(0).hash, keys, 4) == (scores ? 1 : 0));
+
+		n.now_ms = 1000;
+		CHECK(n.check(adv, 10) == ALLOW);
+		n.f.onForwardAllowed(&adv, n.now_ms);
+		CHECK(n.f.advertCacheCount(n.now_ms) == (limit ? 1 : 0));
+		CHECK(n.check(adv, 10) == (limit ? DROP : ALLOW));
+		CHECK(n.f.limiterDrops() == (limit ? 1u : 0u));
+
+		for (int i = 0; i < 9; i++) CHECK(refuses(n, req, i * 16 * MIN, 5) == (pairs_on && i == 8));
+		CHECK(n.f.deadPairs(n.now_ms).refusedReq() == (pairs_on ? 1u : 0u));
+
+		int spam_drops = 0;
+		n.now_ms = 7 * 60 * MIN;   /* warmed up by the clock */
+		for (const char *who : { "AliceNew", "BobNew", "CaraNew", "DanNew" }) {
+			spam_drops += n.text(who, "Free solar panel quote today visit example.com now", 7) == DROP;
+		}
+		CHECK(scores ? spam_drops > 0 : spam_drops == 0);
+
+		CHECK(n.f.airSavedMs() == (limit ? 10u : 0u) + (pairs_on ? 5u : 0u) + 7u * (unsigned)spam_drops);
+		CHECK(n.f.airEvaluatedMs() == (limit || scores ? 20u : 0u) + 7u * (unsigned)spam_drops);
+		CHECK(n.f.ruleStats(0).hits == 0 && n.f.ruleStats(0).air_ms == 0);
+
+		/* the rules on again: the rule is as it was, and takes the lot */
+		n.expect("on", "OK - filter on");
+		CHECK(n.f.rule(0).enabled && n.check(req) == DROP && n.f.ruleStats(0).hits == 1);
+	}
 }

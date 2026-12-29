@@ -1499,7 +1499,7 @@ TEST(evalStashMutations, "FILT-CORE-031", "Every config change drops the stash; 
 	}
 	enum Op {
 		OP_SET_ENABLED_SAME, OP_TOGGLE, OP_ADD_RULE, OP_UPDATE, OP_DEL_OTHER, OP_MOVE, OP_CLEAR, OP_ADD_CHAN,
-		OP_DEL_CHAN, OP_RATELIMIT, OP_LOAD, OP_RESET_EMPTY,
+		OP_DEL_CHAN, OP_RATELIMIT, OP_ENABLE_ALL, OP_LOAD, OP_RESET_EMPTY,
 		/* not config changes: the stash survives */
 		OP_RESET_STATS, OP_CLEAR_CACHE, OP_SAVE, OP_TAKE_EDITED, OP_MARK_SAVED, OP_SEARCH, OP_COUNT
 	};
@@ -1534,6 +1534,7 @@ TEST(evalStashMutations, "FILT-CORE-031", "Every config change drops the stash; 
 		case OP_ADD_CHAN: CHECK(f.addChannel("#more", NULL) == (chan_spare ? 2 : 1)); break;
 		case OP_DEL_CHAN: f.delChannel(1); break;
 		case OP_RATELIMIT: f.setAdvertRatelimit(f.advertRatelimit()); break;
+		case OP_ENABLE_ALL: f.enableAll(); break;
 		case OP_LOAD: CHECK(loadBytes(f, saved) == FilterLoadResult::Loaded); break;
 		case OP_RESET_EMPTY: f.resetEmpty(); break;
 		case OP_RESET_STATS: f.resetStats(); break;

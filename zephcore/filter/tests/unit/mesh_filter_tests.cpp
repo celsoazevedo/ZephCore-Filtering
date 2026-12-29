@@ -190,9 +190,10 @@ TEST(mesh_filter_verdict_scope, "FILT-MESH-008", "A content verdict never carrie
 	CHECK(n.filter().ruleStats(0).hits == 1);
 }
 
-TEST(mesh_filter_off, "FILT-MESH-009", "With the filter off nothing is decrypted, nothing is evaluated and everything is relayed")
+TEST(mesh_filter_off, "FILT-MESH-009", "With the rules, the advert limit, dead pairs, and the scorer off, nothing is decrypted, nothing is evaluated, and everything is relayed")
 {
-	/* FILTER.md: "filter off" disables the whole filter; the reference offers no channel keys while off */
+	/* FILTER.md: "filter off" stops the rules; the other three are off on a fresh node. The reference offers no channel
+	 * keys while the rules and the scorer are off. */
 	Node n;
 	CHECK(n.cli("add") == "OK - rule 0 added");
 	CHECK(n.cli("off") == "OK - filter off");
@@ -302,6 +303,7 @@ TEST(mesh_filter_deferred_save, "FILT-MESH-012", "An edit is saved once, 3 s aft
 	n.store.format_fails = true;
 	CHECK(!n.mesh.formatFileSystem());
 	CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
+	CHECK(n.filter().numRules() == 0 && n.filter().advertRatelimit() == 0);   /* what an erase leaves in RAM */
 	n.mesh.uptime_ms = 18000;
 	n.mesh.runPacketFilterSave();
 	CHECK(n.store.save_attempts == 2 && n.store.exists);

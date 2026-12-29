@@ -94,17 +94,22 @@
     },
     {
       "id": "FILT-DEADPAIR-050",
-      "name": "The same decisions, slots, and counters as ZephCore's own filter over months: a table with room",
+      "name": "The same decisions, slots, and counters as ZephCore's own filter, less its two further rules, over months: a table with room",
       "source": "zephcore/filter/tests/unit/deadpair_compare_tests.cpp"
     },
     {
       "id": "FILT-DEADPAIR-051",
-      "name": "The same decisions, slots, and counters as ZephCore's own filter over months: a table that overflows",
+      "name": "The same decisions, slots, and counters as ZephCore's own filter, less its two further rules, over months: a table that overflows",
       "source": "zephcore/filter/tests/unit/deadpair_compare_tests.cpp"
     },
     {
       "id": "FILT-DEADPAIR-052",
-      "name": "The hour ZephCore's filter happens to tick at changes no decision, short of a full table and a pair's last hour",
+      "name": "The hour ZephCore's filter happens to tick at changes no decision, less its two further rules, and short of a full table and a pair's last hour",
+      "source": "zephcore/filter/tests/unit/deadpair_compare_tests.cpp"
+    },
+    {
+      "id": "FILT-DEADPAIR-053",
+      "name": "What the comparison leaves out of ZephCore's own filter: its 7 days for a pair that was once answered, and its sweeper rule",
       "source": "zephcore/filter/tests/unit/deadpair_compare_tests.cpp"
     }
   ]

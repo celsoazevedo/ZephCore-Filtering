@@ -43,7 +43,7 @@
     },
     {
       "id": "FILT-MESH-009",
-      "name": "With the filter off nothing is decrypted, nothing is evaluated and everything is relayed",
+      "name": "With the rules, the advert limit, dead pairs, and the scorer off, nothing is decrypted, nothing is evaluated, and everything is relayed",
       "source": "zephcore/filter/tests/unit/mesh_filter_tests.cpp"
     },
     {
@@ -175,6 +175,26 @@
       "id": "FILT-MESH-035",
       "name": "Upgraded from any release or from plain ZephCore, then given dead pairs, the scorer and a src= rule: all of it is there after a reboot, and after a trip to 1.19.1-f1 the old settings are",
       "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-036",
+      "name": "With the rules off, the advert limit, dead pairs, and the scorer each still refuse a packet and bill its airtime, one at a time",
+      "source": "zephcore/filter/tests/unit/mesh_hooks_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-037",
+      "name": "Upgraded with the filter off and an advert window, dead pairs, or the scorer set: the rules stay off, and each of the others works from the first boot on",
+      "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-038",
+      "name": "A clean reboot writes a pending save at once and only once, writes nothing when none is pending, and does not repeat one that failed",
+      "source": "zephcore/filter/tests/unit/mesh_default_tests.cpp"
+    },
+    {
+      "id": "FILT-MESH-039",
+      "name": "After an erase, neither the save before the reboot nor an edit made before it brings back a rule, a channel, or a setting",
+      "source": "zephcore/filter/tests/unit/mesh_default_tests.cpp"
     }
   ]
 }

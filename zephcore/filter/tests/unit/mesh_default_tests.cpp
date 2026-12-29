@@ -1,7 +1,8 @@
 /*
  * SPDX-License-Identifier: MIT
  * A node with no saved filter configuration, through ZephCore's real receive path and the repeater's load and
- * save decisions (support/filter_mesh.h): the filter is off until `filter on` (PARITY.md #13).
+ * save decisions (support/filter_mesh.h): the filter is off until `filter on` (PARITY.md #13). And what a clean
+ * reboot and an erase do to a pending save.
  *
  * Pins a deliberate difference from the reference, whose fresh node is on and decrypts Public. The saved files
  * are the reference's recorded first-boot file (tests/differential/sessions/10-persistence.session) and the
@@ -232,4 +233,105 @@ TEST(mesh_command_word, "FILT-MESH-025", "The hook takes filter, and jfilter as 
 	}
 	CHECK(n.cli("chan add") == "Err - usage: filter chan add <name> [<psk-hex>]");
 	CHECK(n.cli("chan del") == "Err - usage: filter chan del <name>");
+}
+
+TEST(mesh_flush, "FILT-MESH-038",
+     "A clean reboot writes a pending save at once and only once, writes nothing when none is pending, and does not repeat one that failed")
+{
+	/* RepeaterMesh::flushPendingWrites() calls flushPacketFilterSave() */
+	FilterFileStore store;
+	Boot n(store);
+	n.mesh.flushPacketFilterSave();   /* the first boot's own save */
+	CHECK(store.save_attempts == 1 && toHex(store.bytes) == FRESH_OFF_HEX && !n.mesh._packet_filter.isDirty());
+	CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
+	n.mesh.flushPacketFilterSave();
+	n.loopAt(3000);
+	CHECK(store.save_attempts == 1);
+
+	n.mesh.uptime_ms = 5000;
+	CHECK(n.cli("on") == "OK - filter on");
+	n.mesh.uptime_ms = 5001;
+	n.mesh.flushPacketFilterSave();
+	CHECK(store.save_attempts == 2 && toHex(store.bytes) == FRESH_ON_HEX);
+	n.loopAt(8000);
+	n.mesh.flushPacketFilterSave();
+	CHECK(store.save_attempts == 2);
+
+	/* commands that change nothing leave nothing to write */
+	for (const char *c : { "", "on", "list", "stats reset", "deadpair clear", "disable all" }) n.cli(c);
+	n.mesh.flushPacketFilterSave();
+	CHECK(store.save_attempts == 2);
+
+	/* a failed write keeps the old file and the edit; the next edit's save has both (PARITY #2) */
+	store.write_fails = true;
+	CHECK(n.cli("ratelimit advert 5") == "OK - advert ratelimit 5h");
+	n.mesh.flushPacketFilterSave();
+	CHECK(store.save_attempts == 3 && toHex(store.bytes) == FRESH_ON_HEX && n.mesh._packet_filter.isDirty());
+	CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
+	store.write_fails = false;
+	n.mesh.flushPacketFilterSave();
+	n.loopAt(20000);
+	CHECK(store.save_attempts == 3);
+	CHECK(n.cli("off") == "OK - filter off");
+	n.mesh.flushPacketFilterSave();
+	Bytes want = fromHex(FRESH_OFF_HEX);
+	want[5] = 5;
+	CHECK(store.save_attempts == 4 && store.bytes == want && !n.mesh._packet_filter.isDirty());
+
+	/* the edit is there after the reboot */
+	Boot next(store);
+	CHECK(store.last_load == FilterLoadResult::Loaded && next.mesh._packet_filter.advertRatelimit() == 5);
+	next.mesh.flushPacketFilterSave();
+	CHECK(store.save_attempts == 4);
+}
+
+TEST(mesh_erase_then_edit, "FILT-MESH-039",
+     "After an erase, neither the save before the reboot nor an edit made before it brings back a rule, a channel, or a setting")
+{
+	FilterFileStore full;
+	{
+		Boot n(full);
+		CHECK(n.cli("on") == "OK - filter on");
+		CHECK(n.cli("add chan=#memes") == "OK - rule 0 added");
+		CHECK(n.cli("ratelimit advert 5") == "OK - advert ratelimit 5h");
+		CHECK(n.cli("deadpair on") == "OK - deadpair on");
+		n.mesh._packet_filter.setSpamMode(SpamScorer::MODE_DROP, 0);
+		n.mesh._packet_filter.setSpamThreshold(65);
+		n.mesh.flushPacketFilterSave();
+		CHECK(full.save_attempts == 1 && full.bytes.size() == 7 + 190 + 2 * 50 + 7 + 7 + 2);
+	}
+	/* the edit after the erase, and the header it leaves */
+	const struct {
+		const char *cmd;
+		Bytes header;
+	} edits[] = {
+		{ NULL, {} },
+		{ "on", { 7, 1, 0, 0, 0, 0, 0 } },
+		{ "enable all", { 7, 1, 0, 0, 0, 0, 0 } },
+		{ "add type=advert", { 7, 0, 1, 0, 0, 0, 0 } },
+		{ "ratelimit advert 2", { 7, 0, 0, 0, 0, 2, 0 } },
+	};
+	for (const auto &e : edits) {
+		for (int i = 0; i < 4; i++) {
+			const bool pending = i & 1, by_loop = i & 2;
+			FilterFileStore store = full;
+			Boot n(store);
+			CHECK(n.mesh._packet_filter.numRules() == 1 && n.mesh._packet_filter.numChannels() == 2);
+			n.mesh.uptime_ms = 10000;
+			if (pending) CHECK(n.cli("disable 0") == "OK - rule 0 disabled");
+			CHECK(n.mesh.formatFileSystem() && !store.exists);
+			CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
+			n.mesh.uptime_ms = 11000;
+			if (e.cmd) {
+				CHECK(n.cli(e.cmd).compare(0, 5, "OK - ") == 0);
+				CHECK(n.mesh.msUntilPacketFilterSave() == 3000);
+			}
+			if (by_loop) n.loopAt(14000);
+			else n.mesh.flushPacketFilterSave();
+			CHECK(store.save_attempts == (e.cmd ? 2u : 1u) && store.exists == (e.cmd != NULL));
+			if (!e.cmd) continue;
+			CHECK(Bytes(store.bytes.begin(), store.bytes.begin() + 7) == e.header);
+			CHECK(store.bytes.size() == 7u + 190u * e.header[2]);   /* no channel, no dead pairs, no scorer */
+		}
+	}
 }

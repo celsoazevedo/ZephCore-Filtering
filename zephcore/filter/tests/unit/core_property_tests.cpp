@@ -1,7 +1,8 @@
 /*
  * SPDX-License-Identifier: MIT
  * PacketFilter properties over generated rule sets and packet sequences: an empty list forwards
- * everything, a disabled filter is inert, and the persisted form carries every verdict.
+ * everything, one with every part off is inert, one with the rules off is one without rules, and the persisted
+ * form carries every verdict.
  */
 
 #include "test.h"
@@ -198,13 +199,14 @@ TEST(propEmpty, "FILT-CORE-090", "Property: with no rules every packet is allowe
 	CHECK(f.airEvaluatedMs() > 0);
 }
 
-TEST(propDisabled, "FILT-CORE-091", "Property: a disabled filter allows everything, offers no channels and counts nothing")
+TEST(propDisabled, "FILT-CORE-091", "Property: with the rules, the advert limit, and the scorer off, everything is allowed, no channel is offered, and nothing is counted")
 {
 	uint32_t seed = 0xBEEF;
 	for (int cfg = 0; cfg < 40; cfg++) {
 		PacketFilter f;
 		randomConfig(f, seed);
-		f.setAdvertRatelimit(1);
+		f.setAdvertRatelimit(0);
+		f.setSpamMode(SpamScorer::MODE_OFF, 0);
 		f.setEnabled(false);
 		for (int i = 0; i < 100; i++) {
 			Step s = randomStep(seed, (uint64_t)i * 500, f.numChannels());
@@ -215,11 +217,55 @@ TEST(propDisabled, "FILT-CORE-091", "Property: a disabled filter allows everythi
 			}
 		}
 		CHECK(f.airSavedMs() == 0 && f.airEvaluatedMs() == 0 && f.limiterDrops() == 0);
-		CHECK(f.budgetAborts() == 0 && f.advertCacheCount(0) == 0);
+		CHECK(f.budgetAborts() == 0);
+#if FILTER_SPAM
+		CHECK(f.spam().scored() == 0);
+#endif
 		for (int r = 0; r < f.numRules(); r++) {
 			CHECK(f.ruleStats(r).hits == 0 && f.ruleStats(r).throttle_pass == 0 && f.ruleStats(r).air_ms == 0);
 		}
 	}
+}
+
+TEST(propRulesOff, "FILT-CORE-096", "Property: with the rules off, every verdict, counter, and offered key is that of the same filter with no rules")
+{
+	uint32_t seed = 0x72694598;
+	int dropped = 0, limited = 0, idle = 0;
+	for (int cfg = 0; cfg < 120; cfg++) {
+		PacketFilter off;
+		randomConfig(off, seed);
+		PacketFilter none = off;
+		off.setEnabled(false);
+		none.clearRules();
+		const bool active = off.advertRatelimit() != 0 || (FILTER_SPAM && off.spamMode() != SpamScorer::MODE_OFF);
+		idle += !active;
+		CHECK(off.isActive() == active && none.isActive());
+		for (int i = 0; i < 200; i++) {
+			Step s = randomStep(seed, (uint64_t)(i < 100 ? i : i + 40000) * 500, off.numChannels());
+			if (s.pkt.getPayloadType() == PAYLOAD_TYPE_ADVERT) memset(s.pkt.payload, (int)pick(seed, 9), PUB_KEY_SIZE);
+			mesh::GroupChannel a[4], b[4];
+			for (int c = 0; c < off.numChannels(); c++) {
+				CHECK(off.searchChannelsByHash(&off.channel(c).hash, a, 4) ==
+				      none.searchChannelsByHash(&off.channel(c).hash, b, 4));
+			}
+			const uint8_t v = receive(off, s);
+			CHECK(v == receive(none, s));
+			dropped += v == FILTER_ACT_DROP;
+			CHECK(off.advertCacheCount(s.now) == none.advertCacheCount(s.now));
+		}
+		limited += (int)off.limiterDrops();
+		CHECK(off.limiterDrops() == none.limiterDrops() && off.budgetAborts() == 0);
+		CHECK(off.airSavedMs() == none.airSavedMs());
+		CHECK(off.airEvaluatedMs() == (active ? none.airEvaluatedMs() : 0));
+#if FILTER_SPAM
+		CHECK(off.spam().scored() == none.spam().scored() && off.spam().flagged() == none.spam().flagged());
+		CHECK(off.spam().dropped() == none.spam().dropped());
+#endif
+		for (int r = 0; r < off.numRules(); r++) {
+			CHECK(off.ruleStats(r).hits == 0 && off.ruleStats(r).throttle_pass == 0 && off.ruleStats(r).air_ms == 0);
+		}
+	}
+	CHECK(limited > 100 && dropped >= limited && idle > 0 && idle < 120);
 }
 
 TEST(propPersist, "FILT-CORE-092", "Property: save then load preserves every verdict and counter over a packet sequence")

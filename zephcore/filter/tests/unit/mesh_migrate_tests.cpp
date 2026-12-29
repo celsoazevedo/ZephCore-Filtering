@@ -647,3 +647,91 @@ TEST(mesh_upgrade_new_settings, "FILT-MESH-035",
 		if (ours) CHECK(n.cli("get 2") == RULE1);
 	}
 }
+
+TEST(mesh_upgrade_rules_off, "FILT-MESH-037",
+     "Upgraded with the filter off and an advert window, dead pairs, or the scorer set: the rules stay off, and each of the others works from the first boot on")
+{
+	/* off, one rule that drops everything, Public, then the block of 1.19.1-f2 (CRC: Python's binascii.crc_hqx) */
+	const char *const PAIRS_BLOCK = "4a46581a010300 010101 6aac";
+	const char *const SPAM_BLOCK = "4a46581a010400 02020250 0d1b";
+	const char *const BOTH_BLOCK = "4a46581a010700 010101 02020250 9eda";
+	enum Name { JFILTER, FILTER_CFG, FILTER };
+	const struct {
+		Name name;   /* the file of 1.19.1-f1 and -f2, of 1.18.3-f1 to 1.19.0-f1, or of 1.18.2-f1 and -f2 */
+		uint8_t hours;
+		bool pairs, spam;
+		const char *block;
+	} cases[] = {
+		{ JFILTER, 0, false, false, "" }, { JFILTER, 5, false, false, "" }, { JFILTER, 0, true, false, PAIRS_BLOCK },
+		{ JFILTER, 0, false, true, SPAM_BLOCK }, { JFILTER, 5, true, true, BOTH_BLOCK },
+		{ FILTER_CFG, 5, false, false, "" }, { FILTER, 5, false, false, "" },
+	};
+	FilterRule rule;
+	memset(&rule, 0, sizeof(rule));
+	rule.enabled = true;
+	rule.action = FILTER_ACT_DROP;
+	uint8_t rec[FILTER_RULE_RECORD_BYTES];
+	filterEncodeRule(rule, rec);
+	const Bytes fresh = fromHex(FRESH_OFF_HEX);
+	const int64_t MIN = 60000;
+	for (const auto &c : cases) {
+		Bytes file = { 7, 0, 1, 1, 0, c.hours, 0 };
+		file.insert(file.end(), rec, rec + sizeof(rec));
+		file.insert(file.end(), fresh.begin() + (long)HDR, fresh.end());
+		const Bytes block = fromHex(c.block);
+		file.insert(file.end(), block.begin(), block.end());
+		FilterFileStore store;
+		if (c.name == FILTER_CFG) store = prevNode(file);
+		if (c.name == FILTER) store = oldNode(file);
+		if (c.name == JFILTER) {
+			store.exists = true;
+			store.bytes = file;
+		}
+		/* the boot after the upgrade, and the one after that */
+		for (int boot = 0; boot < 2; boot++) {
+			Boot n(store);
+			FilterMeshRegion wildcard{0, "*"};
+			n.mesh.recv_pkt_region = &wildcard;
+			CHECK(store.last_load == FilterLoadResult::Loaded && store.exists && store.bytes == file);
+			CHECK(store.save_attempts == (c.name == JFILTER ? 0u : 1u));
+			CHECK(n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
+			CHECK(n.cli("") == status("off", 1, 1, c.hours));
+			CHECK(n.filter().deadPairEnabled() == c.pairs);
+			CHECK(n.filter().spamMode() == (c.spam ? SpamScorer::MODE_DROP : SpamScorer::MODE_OFF));
+
+			uint32_t ts = 1700000000;
+			PacketSpec spec;
+			spec.hops = 1;
+			const auto relays = [&](const mesh::Packet &p, int64_t at) {
+				n.mesh.uptime_ms = at;
+				n.receive(p);
+				return n.transmitAll().size() == 1;
+			};
+			for (int i = 0; i < 2; i++) {
+				const mesh::Packet adv = makeSignedAdvert(identityFromSeed(0x33), ts++, fromHex("81"), spec);
+				CHECK(relays(adv, 1000) == (i == 0 || c.hours == 0));
+			}
+			for (int i = 0; i < 9; i++) {
+				Bytes payload(20, (uint8_t)(i + 1));
+				payload[0] = 0x80;
+				payload[1] = 0xB1;
+				const mesh::Packet req = makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_REQ, payload);
+				CHECK(relays(req, i * 16 * MIN) == (i < 8 || !c.pairs));
+			}
+			/* the warm-up counts from the boot: over after six hours */
+			int refused = 0;
+			for (int64_t at : { 6 * 60 * MIN - 1000, 6 * 60 * MIN }) {
+				for (const char *who : { "AliceNew", "BobNew", "CaraNew", "DanNew" }) {
+					refused += !relays(makeGroupText(publicChannel(), ts++, who,
+									 "Free solar panel quote today visit example.com now", spec), at);
+				}
+				if (at < 6 * 60 * MIN || !c.spam || !FILTER_SPAM) CHECK(refused == 0);
+				else CHECK(refused > 0);
+			}
+			CHECK(n.filter().ruleStats(0).hits == 0);
+			CHECK(store.bytes == file && n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
+			FilterFileStore again;
+			CHECK(filterFileSave(n.filter(), again) && again.bytes == file);
+		}
+	}
+}
