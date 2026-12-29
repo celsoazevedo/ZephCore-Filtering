@@ -4,7 +4,8 @@
 This fork's releases are built by upstream's release pipeline with these changes:
 it runs only when started by hand, it has its own name, it marks the release as a
 pre-release (which in upstream's pipeline also skips publishing the catalog
-branch), and it builds and publishes repeater firmware only. One job is added
+branch), and it builds and publishes repeater firmware only: upstream's builds of
+roles that nobody publishes are left out too. One job is added
 after upstream's: it puts a downloads table in the release body. Everything
 else is upstream's text.
 
@@ -12,6 +13,7 @@ Run it after every merge of upstream. With --check it changes nothing and fails
 if the committed file is out of date.
 """
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -42,6 +44,12 @@ CHANGES = [
 # Jobs removed whole: (first line of the job, first line of the job after it).
 DROP_JOBS = [
     ("  build-esp32-companions:\n", "  create-release:\n"),
+]
+
+# Steps removed whole, comments above them included: they compile roles that no release publishes, and one that
+# fails would stop ours. (step name, how many there are)
+DROP_STEPS = [
+    ("compile-only roles", 2),
 ]
 
 # Jobs added after upstream's last job.
@@ -82,6 +90,11 @@ def generate():
             sys.exit("release_workflow.py: cannot find job %r before %r in build.yml; "
                      "upstream changed it, update DROP_JOBS" % (start, end))
         text = text[:text.index(start)] + text[text.index(end):]
+    for name, count in DROP_STEPS:
+        text, found = re.subn(r"(?:    #.*\n)*    - name: %s\n(?:      .*\n)+\n" % re.escape(name), "", text)
+        if found != count:
+            sys.exit("release_workflow.py: expected %d steps %r in build.yml, found %d; "
+                     "upstream changed it, update DROP_STEPS" % (count, name, found))
     for old, new in CHANGES:
         if text.count(old) != 1:
             sys.exit("release_workflow.py: expected exactly one %r in build.yml, found %d; "

@@ -376,7 +376,7 @@ version 7 cannot hold goes into the extension block, under its safety rule (§3)
 
 **A release.** Releases are built on GitHub by `.github/workflows/filter-release.yml`, which is upstream's
 release pipeline started by hand (`gh workflow run filter-release.yml --ref filter`, or the Actions tab), cut
-down to repeater firmware: it builds every published board in the repeater role only, names the GitHub release
+down to repeater firmware: it builds every published board in the repeater role only, without upstream's compile-only builds of other roles, names the GitHub release
 after the version string, and attaches the release notes. A last job (`tools/release_downloads.py`) replaces
 the notes' `<!-- downloads -->` line with a table of each device's install and update files. It marks the release as a pre-release, which in
 upstream's pipeline also means no `firmware-dist` catalogue branch is published. Once it has run on a real repeater,
