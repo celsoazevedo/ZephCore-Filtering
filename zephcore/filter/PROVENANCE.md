@@ -53,8 +53,9 @@ documents and in test comments; `git grep` for it when changing the pin.
 
 Everything else in the reference fork: battery gate, chat bot, fleet management, ham mode, mesh clock, MQTT
 observer, OTA, second radio, power saving, CLI scripts, and the shared configuration file `/fork_cfg`. They are out of
-scope for this directory. Nor are changes he has not merged at the pinned commit: his pull request
-[#71](https://github.com/jhuebert/MeshCore/pull/71), on what `filter off` stops, and his `repeater-filter-*` branches.
+scope for this directory. Nor are his unmerged `repeater-filter-*` branches. Of his pull
+request [#71](https://github.com/jhuebert/MeshCore/pull/71), only `filter enable all` is ported: here, `filter off`
+still turns off all filters ([PARITY.md](PARITY.md) #30).
 
 ## Updating the pin
 
@@ -73,8 +74,8 @@ at commit `72694598`. Changes:
   code are left out.
 - **Removed:** features not ported (prebuilt firmware, chat bot, fleet replies, battery gate, his shared configuration
   file), and history that never applied here.
-- **Added:** what the replies mean, upgrading and going back, limits on boards with 64 KB of RAM or less, failed saves,
-  factory reset, and what `filter spam drop` gets wrong.
+- **Added:** how `filter on` and `filter off` differ from his, what the replies mean, upgrading and going back, limits on
+  boards with 64 KB of RAM or less, failed saves, factory reset, and what `filter spam drop` gets wrong.
 - **Setups:** alternatives are in separate blocks, so that pasting one does not add both.
 - **Examples:** command blocks have no `# comments` (pasted, they are refused), and replies are quoted as the
   repeater prints them.

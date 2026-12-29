@@ -8,7 +8,7 @@ filter](https://github.com/jhuebert/MeshCore/blob/72694598ca5bb90a79f5fa2a563121
 follows his. The port is 100% AI-written: see [how it is tested](../README.md#testing).
 
 **Everything is off at first.** `filter on` starts your rules. The rate limiter, the dead-pair backoff, and the spam
-scorer each have their own command, and work with or without `filter on`.
+scorer also need their own command. `filter off` turns off all filters, [unlike in jhuebert's](#filter-on-and-filter-off).
 
 **Quick navigation:** [Quick start](#quick-start) · [Common setups](#common-setups) · [Command
 reference](#command-reference) · [Examples for every condition](#examples-for-every-condition) · [Writing sender/text
@@ -146,7 +146,7 @@ Anyone can send under any name, so these rules reduce noise. They are not securi
 
 ## Cutting advert noise (rate limiter)
 
-Relays each node's flood advert at most once every N hours:
+Relays each node's flood advert at most once every N hours. Needs `filter on`.
 
 ```text
 filter ratelimit advert 48
@@ -164,7 +164,7 @@ The first command sets the window, from 0 (off) to 720 hours. The second shows i
 
 ## Dead-pair backoff (unanswered requests)
 
-Holds back flood requests to a node that never answers:
+Holds back flood requests to a node that never answers. Needs `filter on`.
 
 ```text
 filter deadpair on
@@ -183,7 +183,7 @@ This is ZephCore's own filter, adapted by jhuebert.
 ## Spam scorer
 
 Scores group messages by how they are sent, not by what they say: repeated lines, bursts, and many new or random-looking
-names. Boards with 64 KB of RAM or less do not have it.
+names. Needs `filter on`. Boards with 64 KB of RAM or less do not have it.
 
 | Mode | Behaviour |
 |---|---|
@@ -212,14 +212,13 @@ plus messages that a rule already decided. `drop` also discards genuine messages
 - everything after a person's 31st message in 10 minutes;
 - the first message of regulars, about every 14 days, or after a reboot followed by a quiet night.
 
-To exempt someone, add a `forward` rule. It only counts while the rules are on:
+To exempt someone, add a `forward` rule:
 
 ```text
 filter add chan=#test sender=^WeatherBot$ action=forward
-filter on
 ```
 
-After a reboot, or when you switch the scorer on, it warms up for 6 hours or until it has learned 128
+After a reboot, or when you switch the filter or the scorer on, it warms up for 6 hours or until it has learned 128
 names, and drops nothing. Send `filter spam reset` after that, as the first counts mean little. It only sees channels in
 the store. Scoring details are in jhuebert's
 [SPAM.md](https://github.com/jhuebert/MeshCore/blob/72694598ca5bb90a79f5fa2a563121faa7785c5e/SPAM.md).
@@ -231,14 +230,14 @@ the store. Scoring details are in jhuebert's
 | Command | Effect |
 |---|---|
 | `filter` | Status line |
-| `filter on` / `filter off` | Switch the rules on or off; each rule keeps its own state. The rate limiter, dead pairs, and spam scorer are not affected |
+| `filter on` / `filter off` | `on` turns on your rules and any other filter you have set. `off` turns off all filters. Your rules and settings are kept |
 | `filter add <cond>=<val> ...` | Add a rule at the end |
 | `filter insert <idx> <cond>=<val> ...` | Add a rule at index `<idx>`; the rules from there on shift up one |
 | `filter replace <idx> <cond>=<val> ...` | Overwrite rule `<idx>`. Repeat every condition you want to keep |
 | `filter list [<start-idx>]` | One line per rule |
 | `filter get <idx>` | One rule with its counters |
 | `filter enable <idx>` / `filter disable <idx>` | Toggle a single rule |
-| `filter enable all` | Enable every rule, and switch the rules on |
+| `filter enable all` | Enable every rule, and turn the filter on |
 | `filter move <from> <to>` | Move a rule to index `<to>` |
 | `filter del <idx>` | Delete a rule; later rules shift down one |
 | `filter clear` | Delete all rules (channels and settings are kept) |
@@ -258,11 +257,26 @@ the store. Scoring details are in jhuebert's
 | `filter spam threshold <1-100>` | Set the threshold (default 80) |
 | `filter spam reset` | Zero the counters |
 
+### `filter on` and `filter off`
+
+This is different from jhuebert's filter. We changed it so that `filter off` turns off all filters:
+
+| Command | jhuebert's | Ours |
+|---|---|---|
+| `filter off` | Turns off your rules | Turns off all filters |
+| `filter on` | Turns on your rules | Turns on your rules, and any other filter you have set |
+| `filter enable all` | Enables every rule, and turns on your rules | Enables every rule, and does the same as `filter on` |
+| `filter ratelimit advert <hours>` | Works with or without `filter on` | Needs `filter on` |
+| `filter deadpair on` | Works with or without `filter on` | Needs `filter on` |
+| `filter spam shadow` / `filter spam drop` | Works with or without `filter on` | Needs `filter on` |
+
+`filter off` keeps your rules and settings, so `filter on` brings everything back.
+
 ### Reading the replies
 
 | Command | Reply | Meaning |
 |---|---|---|
-| `filter` | `on; rules 1/32; chans 2/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0` | Rules on; 1 of 32 rules, 2 of 32 channels; advert window, adverts remembered, adverts held back; patterns that gave up |
+| `filter` | `on; rules 1/32; chans 2/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0` | Filter on; 1 of 32 rules, 2 of 32 channels; advert window, adverts remembered, adverts held back; patterns that gave up |
 | `filter list` | `0: drop type=advert` | Index, action, and conditions |
 | `filter list` | `2: disabled drop chan=#test sender=^Bob` | A disabled rule |
 | `filter get 0` | `drop chan=#test sender=^Bob throttle=60 hits=5 pass=12 air=2s` | 5 dropped, 12 let through by `throttle`, 2 seconds of airtime saved |
@@ -275,6 +289,8 @@ the store. Scoring details are in jhuebert's
   send `filter chan list N`.
 - A rule that ends with `..` is too long for its line: `filter get <idx>` shows more.
 - To type a listed `forward` rule again, leave `forward` out and add `action=forward`.
+- `filter deadpair` and `filter spam` only show their own setting. They can say `on` or `warmed up` while the filter is
+  off and they do nothing: check `filter` too.
 - Airtime is an estimate, and an upper bound.
 
 ## Common setups
@@ -619,18 +635,19 @@ filter insert 0 type=anonreq,req,response,msg,path,ack action=forward
 **Upgrading keeps your rules, channels, and settings**, from every earlier release of this fork. The exception is a node
 that went from a 1.18.2 release to ZephCore 1.19.1 or 1.19.2, and then here: its filter starts empty.
 
-- **From any earlier release of this fork:** `filter off` used to stop everything, and now stops only the rules. If your
-  filter is off but you had set a rate limit, dead pairs, or the spam scorer, they start working. To stop them, send
-  `filter ratelimit advert 0`, `filter deadpair off`, and `filter spam off`.
-- **From ZephCore 1.19.1 or later, or `1.19.1-zephcore-f1`:** `filter` used to control ZephCore's own filter, which is not in this
-  firmware. Now `filter on` switches your stored rules on, and `filter clear` deletes them. ZephCore held back
-  unanswered requests by default: here, send `filter deadpair on`.
-- **From `1.18.2-zephcore-f1`:** the rules may already be on. Send `filter` to check.
+- **From ZephCore 1.19.1 or later, or `1.19.1-zephcore-f1`:** `filter` used to control ZephCore's own filter, which is
+  not in this firmware. Now `filter on` switches your stored rules on, and `filter clear` deletes them. ZephCore held
+  back unanswered requests by default: here, send `filter on`, then `filter deadpair on`.
+- **From `1.19.2-zephcore-f1`:** there, the rate limiter, dead pairs, and the spam scorer worked with the filter off. Now
+  they need `filter on`, which also turns on your rules. Check them with `filter list`, and send `filter disable <idx>`
+  for any you don't want.
+- **From `1.18.2-zephcore-f1`:** the filter may already be on. Send `filter` to check.
 
 | Going back to | What you get |
 |---|---|
 | ZephCore | ZephCore's own filter, with the settings it had |
-| `1.19.1-zephcore-f2` | Everything, but there `filter off` stops all of it |
+| `1.19.2-zephcore-f1` | Everything, but there `filter off` only turns off your rules |
+| `1.19.1-zephcore-f2` | Everything |
 | `1.19.1-zephcore-f1` | Your rules, channels, and settings; the command is `jfilter`. Rules with `src=` or `rssi=` are switched off and have lost that condition: **do not switch them on there**, or they match far too much |
 | Older releases of this fork | An empty filter. If the node once ran a 1.18.2 release, the rules it had then can come back, and the filter may be on: send `filter` and `filter list` |
 
@@ -711,7 +728,7 @@ filter add chan=#test sender=^BotA$|^WeatherBot$
 
 | Symptom | Check |
 |---|---|
-| Nothing gets any hits | Are the rules on? The `filter` status line starts with `on` or `off` |
+| Nothing gets any hits | Is the filter on? The `filter` status line starts with `on` or `off` |
 | One rule gets no hits | Is it enabled? Did an earlier rule match first? |
 | Sender/text never matches | Is the channel stored? Is it group text? Right field (sender without colon, text without name), right case? |
 | Matches too broadly | Add `^`/`$` anchors. `sender=Bot` also matches `MyBot2` |
@@ -722,7 +739,7 @@ filter add chan=#test sender=^BotA$|^WeatherBot$
 | `Err - bad/long sender regex` or `text regex` | Pattern too long (see [Limits](#limits-and-good-to-knows)) or broken, such as a `[` without `]` |
 | `Err - rule list full` or `Err - chan store full` | Delete a rule or a channel |
 | `aborted` counter grows | A pattern is too complex. It does not match when it gives up: simplify it |
-| `filter deadpair` holds back nothing | It needs 8 unanswered requests over at least 2 hours since the last reboot |
+| `filter deadpair` holds back nothing | It needs `filter on` too, and 8 unanswered requests over at least 2 hours since the last reboot |
 | `filter spam` flags but drops nothing | The mode is `shadow`, it is warming up, or a rule decided those messages |
 | Changes vanished after a reboot | The power was cut within 3 seconds of the last command, or the save failed |
 

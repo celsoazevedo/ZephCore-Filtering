@@ -4,7 +4,7 @@ Lets a repeater choose what it relays. Rules match on packet type, route, hop co
 channel, sender, and text. A `drop` rule stops a packet; a `forward` rule counts it, and exempts it from the later rules
 and from the spam scorer. Three more parts limit how often each node's advert is relayed, hold back requests nobody
 answers, and spot message floods. Everything is set with `filter ...` commands, over serial or as a remote admin, and
-survives reboots. It is all off at first.
+survives reboots. The filter is off until `filter on`, and `filter off` turns off all filters.
 
 `jfilter`, the command of `1.19.1-zephcore-f1`, still works. ZephCore's own request filter is left out of these builds;
 `filter deadpair` does the same job.

@@ -22,9 +22,9 @@ It is a native rewrite of the filter in [jhuebert/MeshCore](https://github.com/j
 5. **ZephCore invariants hold** (`AGENTS.md`): no heap in the filter, main thread only, no polling, bounded work per
    packet, and no retries or read-back checks added to make a symptom go away.
 6. **Off until an operator switches it on.** A node with no loadable filter configuration starts with the
-   rules off, unlike the reference, and `filter on` is saved like any other setting
-   ([PARITY.md](PARITY.md) #13). The advert window, dead pairs, and the scorer have their own switches, off by default
-   as in the reference.
+   filter off, unlike the reference, and `filter on` is saved like any other setting
+   ([PARITY.md](PARITY.md) #13). The advert window, dead pairs, and the scorer also have their own settings, off by
+   default as in the reference.
 7. **An upgrade loses nothing.** Every release loads the settings of every earlier one, and never deletes the old copy
    before the new one is written (§3, "Storage"). Out of our hands: ZephCore 1.19.1 replaces the file of a 1.18.2
    release.
@@ -112,10 +112,10 @@ Decisions that shape the code:
   2 s before its reboot, can bring the erased config back.
 - **Default state.** `resetEmpty()` leaves everything off, so first boot, `erase`, a damaged header, and an
   unknown version all start off, and the first-boot save writes that; a file that loads keeps the on/off flag
-  in its header. That flag switches the rules only, as in the reference since `v1.19.0-r3`: the advert window, dead
-  pairs, and the scorer each work on their own setting. With all four off, the filter offers no channel keys and
-  evaluates, counts, or remembers nothing. Up to 1.19.1-f2 the flag switched all of it, so a node saved with it off and
-  one of the others set starts using that one after an upgrade; the release notes say so.
+  in its header. While off, the filter offers no channel keys and evaluates, counts, scores, or remembers nothing,
+  whatever its other settings say. Switching it on starts the scorer afresh, with a new warm-up (#27). The reference's
+  flag also switched all of it, until `v1.19.0-r3` made it switch the rules only (#30). We followed that in 1.19.2-f1, a
+  pre-release, and went back in 1.19.2-f2: the owner wants `filter off` to turn off all filters.
 - **Storage: names and boot order.** The file has had three names, each release moving to the next:
 
   | Releases | File in `<repeater base>` |
@@ -148,9 +148,9 @@ Decisions that shape the code:
   rule list once and stashes the verdict, and `allowPacketForward` consumes it. The stash is cleared before each
   received packet, which is what tells apart two packets in one pool slot: it holds no packet hash. The scorer runs in
   the same call, after the rules: it always learns from the message, and drops it only when no rule decided. Keys are
-  offered only while the scorer is on, or the rules are and an enabled one has no `type=` or a group type in it; otherwise nothing can
-  read the message, and it is not decrypted. Every such rule counts, not only those with a content condition:
-  `onGroupDataRecv` also counts hits and spends throttle budget for messages that never reach `allowPacketForward`.
+  offered only while the filter is on, and the scorer is too or an enabled rule has no `type=` or a group type in it;
+  otherwise nothing can read the message, and it is not decrypted. Every such rule counts, not only those with a
+  content condition: `onGroupDataRecv` also counts hits and spends throttle budget for messages that never reach `allowPacketForward`.
 - **Dead pairs come last.** A request is counted only if everything else would relay it, and one that is refused leaves
   no record in upstream's twin guard: the check sits where upstream asks its own filter, before
   `TwinGuard::noteForward()`. Replies are noted before the seen table, flood or direct, since any copy proves the target

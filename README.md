@@ -22,8 +22,8 @@ This repository forks a ZephCore release and changes only the filter. A repeater
 
 For more, see the [filter guide](zephcore/filter/docs/FILTER.md).
 
-Everything is set with `filter ...` commands, over serial or as a remote admin, and survives reboots. It is all off at
-first.
+Everything is set with `filter ...` commands, over serial or as a remote admin, and survives reboots. The filter is off
+until `filter on`, and `filter off` turns off all filters.
 
 ## ZephCore's own filter
 
@@ -31,7 +31,7 @@ Since 1.19.1, ZephCore has a filter of its own that is on by default. It's still
 jhuebert's instead. Using `filter` here controls our own implementation of jhuebert's filtering.
 
 jhuebert did port Zeph's first filter feature though (it holds back requests to nodes that never answer). You can switch
-it on here with `filter deadpair on`. The rules ZephCore 1.19.2 added to its filter are not included.
+it on here with `filter on`, then `filter deadpair on`. The rules ZephCore 1.19.2 added to its filter are not included.
 
 If you go back to official ZephCore, its filter will be used instead, but with their features and any settings you used
 to have.
@@ -49,7 +49,7 @@ For the filter, see the [guide](zephcore/filter/docs/FILTER.md), the
 - Do not use the ZephCore web flasher or the Mesh America configurator: they install ZephCore without the filter.
 - Updates keep your filter settings. See
   [Upgrading and going back](zephcore/filter/docs/FILTER.md#upgrading-and-going-back).
-- Versions read `1.19.2-zephcore-f1`: the ZephCore base, then this fork's revision.
+- Versions read `1.19.2-zephcore-f2`: the ZephCore base, then this fork's revision.
 - The filter costs about 17 KB of RAM and 24 KB of flash more than ZephCore's repeater, less on
   small-RAM boards.
 - To build it, follow ZephCore's [build guide](https://github.com/liquidraver/ZephCore/blob/master/docs/BUILDING.md)
