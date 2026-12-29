@@ -1,8 +1,8 @@
-# `filter on` and `filter off` switch the rules alone; the advert limit, the dead pairs, and the spam scorer follow
-# their own settings (jhuebert's v1.19.0-r3).
-# The same in a build without the scorer: with the rules off no key is offered (PARITY.md #18).
+# `filter off` is the switch of the whole filter here, and of the rules alone in the reference (PARITY.md #30). The
+# reference's own behaviour is on the '<' lines: this file has no `switch whole` (../../../oracle/PROTOCOL.md).
+# The same as 20-rules-switch in a build without the scorer (PARITY.md #18).
 #! capacity 8 8 64 128 0
-# The rules start off here and on in the reference (PARITY.md #13): switch them on.
+# The filter starts off here and on in the reference (PARITY.md #13): switch it on.
 > cli on
 < ok OK - filter on
 
@@ -34,7 +34,7 @@
 > rx hex=150133114c0b66ec853a729a732b58af51a15e3fcd21a10f37a224f5064d772354633c4c1f22 snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
 
-# `enable all` enables every rule and turns the rules on.
+# `enable all` enables every rule and switches the filter on.
 > cli enable all
 < ok OK - all rules enabled
 > cli
@@ -92,7 +92,9 @@
 > cfg get
 < ok hex=07010301000000010110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000018e50101200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005e416c6963652400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a9f60101400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a4cc5075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011
 
-# The rules off and every other part on: the parts work, and no rule decides, though these would drop all of it.
+# off with every part on: there the parts go on, and the rules alone stop. Here nothing works, and nothing is
+# counted. From the first difference the two hold different things, until the wipe.
+#! parity30 len=50
 > cli off
 < ok OK - filter off
 > cli stats reset
@@ -101,77 +103,81 @@
 < ok OK - advert ratelimit 48h
 > cli deadpair on
 < ok OK - deadpair on
-# the first advert of an origin passes, the next one is held back
-> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202 snr=0 region=* air=300 stock=1
+# the first advert of an origin passes; the next one is held back there
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202 snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
-> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303 snr=0 region=* air=300 stock=1
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303 snr=0 region=* air=0 stock=1
 < ok relay=0 hook=0 check=drop content=- cand=- dec=-
-# Alice: no scorer in this build, so not even decrypted
-> rx hex=15013311f10a0be0c5a0d2670466aae470b5c86592c11491a4e6a966708f648b36a3d3035861 snr=0 region=* air=300 stock=1
+! PARITY#30 ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# Alice: there is no scorer to read it
+> rx hex=15013311be0e067f9bdc39c8188f47baab74c33bf535a10f37a224f5064d772354633c4c1f22 snr=0 region=* air=300 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=0 dec=0
-> rx hex=19013311c0358d63b72f329a92fe0e4a76d79df23b10c2366b4204c139f660df5346450d375f snr=0 region=* air=300 stock=1
+# group data: rule 2 would drop it
+> rx hex=19013311779d83afb85ec01951d2c16bc99b62ee56d6a10f37a224f5064d772354633c4c1f22 snr=0 region=* air=300 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=0 dec=0
-# a request nobody answers: eight pass, and two hours after the first it is refused, until an answer comes
+# a request nobody answers: refused there from the ninth on, until an answer comes
 > adv 900000
 < ok t=906000
-> rx hex=01013380b100000000 snr=0 region=* air=100 stock=1
+> rx hex=010080b100000000 snr=0 region=* air=100 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > adv 900000
 < ok t=1806000
-> rx hex=01013380b100000001 snr=0 region=* air=100 stock=1
+> rx hex=010080b100000001 snr=0 region=* air=100 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > adv 900000
 < ok t=2706000
-> rx hex=01013380b100000002 snr=0 region=* air=100 stock=1
+> rx hex=010080b100000002 snr=0 region=* air=100 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > adv 900000
 < ok t=3606000
-> rx hex=01013380b100000003 snr=0 region=* air=100 stock=1
+> rx hex=010080b100000003 snr=0 region=* air=100 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > adv 900000
 < ok t=4506000
-> rx hex=01013380b100000004 snr=0 region=* air=100 stock=1
+> rx hex=010080b100000004 snr=0 region=* air=100 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > adv 900000
 < ok t=5406000
-> rx hex=01013380b100000005 snr=0 region=* air=100 stock=1
+> rx hex=010080b100000005 snr=0 region=* air=100 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > adv 900000
 < ok t=6306000
-> rx hex=01013380b100000006 snr=0 region=* air=100 stock=1
+> rx hex=010080b100000006 snr=0 region=* air=100 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > adv 900000
 < ok t=7206000
-> rx hex=01013380b100000007 snr=0 region=* air=100 stock=1
+> rx hex=010080b100000007 snr=0 region=* air=100 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > adv 900000
 < ok t=8106000
-> rx hex=01013380b100000008 snr=0 region=* air=100 stock=1
+> rx hex=010080b100000008 snr=0 region=* air=100 stock=1
 < ok relay=0 hook=0 check=allow content=- cand=- dec=-
-> adv 60000
-< ok t=8166000
-> rx hex=01013380b100000009 snr=0 region=* air=100 stock=1
-< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+! PARITY#30 ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli deadpair
-< ok on; pairs 1/128; dead 1; refused req 2 anon 0; probes 0; timed out 0
-> rx hex=060142b1800000000000000000 snr=0 region=none air=0 stock=1
+< ok on; pairs 1/128; dead 1; refused req 1 anon 0; probes 0; timed out 0
+! PARITY#30 ok on; pairs 0/128; dead 0; refused req 0 anon 0; probes 0; timed out 0
+> rx hex=060142b18000000000000000 snr=0 region=none air=0 stock=1
 < ok relay=0 hook=- check=- content=- cand=- dec=-
-> rx hex=01013380b10000000a snr=0 region=* air=100 stock=1
+> rx hex=010080b10000000a snr=0 region=* air=100 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli deadpair
-< ok on; pairs 1/128; dead 0; refused req 2 anon 0; probes 0; timed out 0
+< ok on; pairs 1/128; dead 0; refused req 1 anon 0; probes 0; timed out 0
+! PARITY#30 ok on; pairs 0/128; dead 0; refused req 0 anon 0; probes 0; timed out 0
 > cli
 < ok off; rules 3/8; chans 1/8; ratelimit advert 48h; cache 1; limiter 1; aborted 0
+! PARITY#30 ok off; rules 3/8; chans 1/8; ratelimit advert 48h; cache 0; limiter 0; aborted 0
 > cli stats
-< ok lim:1 abort:0 air:0s:22%; hits: 0:0 1:0 2:0
+< ok lim:1 abort:0 air:0s:6%; hits: 0:0 1:0 2:0
+! PARITY#30 ok lim:0 abort:0 air:0s:0%; hits: 0:0 1:0 2:0
 > dump
-< ok enabled=0 rl=48 lim=1 cache=1 abort=0 saved=500 eval=2300 rules=3 chans=1 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0020 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender=^Alice$ text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=0040 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+< ok enabled=0 rl=48 lim=1 cache=1 abort=0 saved=100 eval=1600 rules=3 chans=1 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0020 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender=^Alice$ text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=0040 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+! PARITY#30 ok enabled=0 rl=48 lim=0 cache=0 abort=0 saved=0 eval=0 rules=3 chans=1 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0020 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender=^Alice$ text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=0040 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
 > more
-< ok dp=1 pairs=1 dead=0 refreq=2 refanon=0 probes=0 timedout=0 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
-
-# All of it is kept over a restart: the rules off, the parts on. What the parts learned is not.
+< ok dp=1 pairs=1 dead=0 refreq=1 refanon=0 probes=0 timedout=0 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
+! PARITY#30 ok dp=1 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
+# Every setting is kept over a restart, off too. What was learned is not.
 > flush
-< ok t=8169000 save=1
+< ok t=8109000 save=1
 > cfg get
 < ok hex=07000301003000010110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000018e50101200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005e416c6963652400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a9f60101400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a4cc5075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011 dp=1 spam=0:80
 ! PARITY#16 ok hex=07000301003000010110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000018e50101200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005e416c6963652400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a9f60101400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a4cc5075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd720000000000000000000000000000000010114a46581a0103000101016aac
@@ -181,107 +187,29 @@
 < ok off; rules 3/8; chans 1/8; ratelimit advert 48h; cache 0; limiter 0; aborted 0
 > more
 < ok dp=1 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=0:80 scored=0 flagged=0 dropped=0 warm=21600
-> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404 snr=0 region=* air=300 stock=1
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404 snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
-> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505 snr=0 region=* air=300 stock=1
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505 snr=0 region=* air=0 stock=1
 < ok relay=0 hook=0 check=drop content=- cand=- dec=-
-> rx hex=15013311272d31da559ab9b52042cb0e35304471823ba10f37a224f5064d772354633c4c1f22 snr=0 region=* air=0 stock=1
+! PARITY#30 ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=15013311743a0255e241ff90f06dc7d8aa00988eea11a10f37a224f5064d772354633c4c1f22 snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=0 dec=0
-> rx hex=01013380b10000000b snr=0 region=* air=0 stock=1
+> rx hex=010080b10000000b snr=0 region=* air=0 stock=1
 < ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli deadpair
 < ok on; pairs 1/128; dead 0; refused req 0 anon 0; probes 0; timed out 0
+! PARITY#30 ok on; pairs 0/128; dead 0; refused req 0 anon 0; probes 0; timed out 0
+# on: here the parts start to work, and rule 0 drops an advert
 > cli on
 < ok OK - filter on
-# on: rule 0 drops an advert of another origin
-> rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606 snr=0 region=* air=300 stock=1
+> rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606 snr=0 region=* air=0 stock=1
 < ok relay=0 hook=0 check=drop content=- cand=- dec=-
-
-# What counts as evaluated airtime with the rules off: nothing at all, unless there is a window.
-> cli off
-< ok OK - filter off
-> cli ratelimit advert 0
-< ok OK - advert ratelimit 0h
-> cli deadpair off
-< ok OK - deadpair off
-> cli stats reset
-< ok OK - filter stats reset
-> rx hex=1901331105372c625bae500d23b69ba0dd2ff1c21c91cb4ec30fa71ce6276d38b6d119258c23 snr=0 region=* air=100 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> rx hex=010080b10000000c snr=0 region=* air=0 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> cli deadpair
+< ok on; pairs 1/128; dead 0; refused req 0 anon 0; probes 0; timed out 0
 > cli stats
-< ok lim:0 abort:0 air:0s:0%; hits: 0:0 1:0 2:0
-> dump
-< ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=0 eval=0 rules=3 chans=1 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0020 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender=^Alice$ text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=0040 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
-> cli ratelimit advert 1
-< ok OK - advert ratelimit 1h
-> rx hex=1901331116cb82008ef072400008b911801d007815c7a416b9c6feba1ea98048cac41dbece5e snr=0 region=* air=100 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
-> dump
-< ok enabled=0 rl=1 lim=0 cache=0 abort=0 saved=0 eval=100 rules=3 chans=1 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0020 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender=^Alice$ text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=0040 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
-> cli ratelimit advert 0
-< ok OK - advert ratelimit 0h
-# the dead pairs alone: a refused request counts as saved, yet nothing counts as evaluated, so the percentage
-# can be 0, or over 100
-> cli stats reset
-< ok OK - filter stats reset
-> cli deadpair on
-< ok OK - deadpair on
-> cli deadpair clear
-< ok OK - deadpair cleared
-> adv 900000
-< ok t=900000
-> rx hex=01013380b100000014 snr=0 region=* air=5000 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
-> adv 900000
-< ok t=1800000
-> rx hex=01013380b100000015 snr=0 region=* air=5000 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
-> adv 900000
-< ok t=2700000
-> rx hex=01013380b100000016 snr=0 region=* air=5000 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
-> adv 900000
-< ok t=3600000
-> rx hex=01013380b100000017 snr=0 region=* air=5000 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
-> adv 900000
-< ok t=4500000
-> rx hex=01013380b100000018 snr=0 region=* air=5000 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
-> adv 900000
-< ok t=5400000
-> rx hex=01013380b100000019 snr=0 region=* air=5000 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
-> adv 900000
-< ok t=6300000
-> rx hex=01013380b10000001a snr=0 region=* air=5000 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
-> adv 900000
-< ok t=7200000
-> rx hex=01013380b10000001b snr=0 region=* air=5000 stock=1
-< ok relay=1 hook=1 check=allow content=- cand=- dec=-
-> adv 900000
-< ok t=8100000
-> rx hex=01013380b10000001c snr=0 region=* air=5000 stock=1
-< ok relay=0 hook=0 check=allow content=- cand=- dec=-
-> adv 60000
-< ok t=8160000
-> rx hex=01013380b10000001d snr=0 region=* air=5000 stock=1
-< ok relay=0 hook=0 check=allow content=- cand=- dec=-
-> cli stats
-< ok lim:0 abort:0 air:10s:0%; hits: 0:0 1:0 2:0
-> dump
-< ok enabled=0 rl=0 lim=0 cache=0 abort=0 saved=10000 eval=0 rules=3 chans=1 rule=0 en=1 act=drop type=0010 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=1 en=1 act=drop type=0020 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender=^Alice$ text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 rule=2 en=1 act=drop type=0040 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
-# one second evaluated: a message that rule 2 drops
-> cli on
-< ok OK - filter on
-> rx hex=19013311ba95055e68a6a6f011a6e2452e199050ed67624cf3ed13cf61e07187577320a6c39d snr=0 region=* air=1000 stock=1
-< ok relay=0 hook=- check=- content=drop cand=1 dec=1
-> cli off
-< ok OK - filter off
-> adv 60000
-< ok t=8220000
-> rx hex=01013380b10000001e snr=0 region=* air=5000 stock=1
-< ok relay=0 hook=0 check=allow content=- cand=- dec=-
-> cli stats
-< ok lim:0 abort:0 air:16s:1600%; hits: 0:0 1:0 2:1
+< ok lim:1 abort:0 air:0s:0%; hits: 0:1 1:0 2:0
+! PARITY#30 ok lim:0 abort:0 air:0s:0%; hits: 0:1 1:0 2:0
+> wipe
+< ok

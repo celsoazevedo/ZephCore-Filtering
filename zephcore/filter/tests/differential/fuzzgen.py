@@ -10,12 +10,16 @@ The generator keeps a model of what it asked for (channels, regions, rules, the 
 packets can be derived from the rules just added, and so that inputs with documented
 platform-dependent or deliberately different results only appear inside their probe blocks.
 
+Every session starts with `switch whole`, so `cli off` stops the whole filter in the reference too
+(PARITY #30).
+
 Every boot (the session's start, reboot, wipe) is followed in the same block by `cli on` or
 `cli off`, before anything else reaches the filter: a boot without a usable config file leaves the
-rules off here and on in the reference (PARITY #13). Two exceptions: a reboot inside the parity3,
-parity9, parity6load, parity7, parity13, parity13parts, and parity16 probes, after which the `cli on` or
-`cli off` comes once the probe's closing `wipe` is done; and gen_rules_off()'s reboots, each from a file
-that both sides have just saved. The first block holds the first boot's, and the shrinker keeps it.
+filter off here and on in the reference (PARITY #13). Two exceptions: a reboot inside the parity3,
+parity9, parity6load, parity7, parity13, and parity16 probes, after which the `cli on` or `cli off`
+comes once the probe's closing `wipe` is done; and gen_filter_off()'s reboots, each from a file that
+both sides have just saved. The first block holds the `switch` and the first boot's, and the shrinker
+keeps it.
 
 Every packet carries its own rssi=, also when the same bytes come again. Packets are fed one at a time, as
 ZephCore finishes one before it reads the next.
@@ -224,12 +228,12 @@ class Gen:
             wire.hex(), snr, region, air, stock, self.rand_rssi() if rssi is None else rssi)
 
     def onoff(self):
-        """What follows every boot (PARITY #13): mostly on, sometimes off, which keeps the rules off."""
+        """What follows every boot (PARITY #13): mostly on, sometimes off, which keeps the filter off."""
         return "cli on" if self.rng.random() < 0.8 else "cli off"
 
     def generate(self):
         g = self.rng
-        self.emit(self.onoff())
+        self.emit("switch whole", self.onoff())
         # a little setup so content rules have something to bite on
         for _ in range(g.randint(0, 3)):
             self.gen_region()
@@ -266,11 +270,11 @@ class Gen:
         """Many rules, many channels, an advert burst or a crowded channel hash."""
         g = self.rng
         k = g.choice(["rules", "chans", "adverts", "adverts", "adverts", "collide", "patterns", "patterns", "deadpairs",
-                      "deadpairs", "deadpairs", "rulesoff", "rulesoff", "rulesoff"] + ["spam", "spam"] * bool(self.scorer))
+                      "deadpairs", "deadpairs", "off", "off", "off"] + ["spam", "spam"] * bool(self.scorer))
         if k == "deadpairs":
             return self.gen_dead_pairs()
-        if k == "rulesoff":
-            return self.gen_rules_off()
+        if k == "off":
+            return self.gen_filter_off()
         if k == "spam":
             return self.gen_spam()
         if k == "patterns":
@@ -359,12 +363,12 @@ class Gen:
     # ------------------------------------------------------------ dead pairs
 
     def fresh_boot(self, *items):
-        """A wipe, the rules on or off, then items, as one block."""
-        self.emit("wipe", self.pick(["cli on", "cli on", "cli off"]), *items)
+        """A wipe, the filter on or, more rarely, off, then items, as one block."""
+        self.emit("wipe", self.pick(["cli on"] * 9 + ["cli off"]), *items)
         self.m.reset_store()
 
     def switch(self):
-        """A command that turns the rules on or off, or leaves them as they are."""
+        """A command that turns the filter on or off, or leaves it as it is."""
         return self.cli(self.pick(["off", "off", "off", "on", "on", "enable all", "disable all"]))
 
     def request(self, anon, key, dst):
@@ -422,17 +426,17 @@ class Gen:
                 self.step(g.choice([1, 2, 5, 6]) * 86400000 + g.randint(0, 3600000))
             elif x < 0.95:   # about the seven days after which a pair is forgotten, on or off
                 off = g.random() < 0.3
-                if off:   # only the back-off's own switch stops its clock
-                    self.emit(self.pick([self.cli("off"), self.cli("deadpair off"), self.cli("deadpair off")]))
+                if off:
+                    self.emit(self.pick([self.cli("off"), self.cli("deadpair off")]))
                 self.step(7 * 86400000 + g.randint(-gap, 2 * 3600000))
                 if off:
-                    self.emit(self.pick(["cli on", "more"]), self.cli("deadpair on"))
+                    self.emit("cli on", self.cli("deadpair on"))
             if g.random() < 0.15:
                 self.pair_status()
             if g.random() < 0.02:
                 self.emit(self.pick([self.cli("deadpair clear"), self.cli("deadpair off"), self.switch(),
                                      self.cli("stats reset"), "flush"]))
-                self.emit(self.cli("deadpair on"))
+                self.emit("cli on", self.cli("deadpair on"))
         if n > self.pairs:
             for anon, key, dst in pairs:
                 self.emit(self.rx(self.request(anon, key, dst)))
@@ -543,18 +547,20 @@ class Gen:
                 self.emit(self.pick(["more", self.cli("spam")]))
             if g.random() < 0.01:
                 self.emit(self.cli("spam " + self.pick(["off", "shadow", "drop", "reset", "threshold 40"])))
-            if g.random() < 0.02:   # the rules go on or off, and what was learned stays
-                self.emit(self.switch())
-                if g.random() < 0.3:
+            if g.random() < 0.01:   # switched off and on again it starts to learn again (PARITY #27)
+                self.emit(self.pick([self.cli("off"), self.cli("off"), self.cli("disable all")]))
+                if g.random() < 0.5:
                     self.step(g.choice([1000, 3600000, 6 * 3600000]))
+            if g.random() < 0.03:   # with the filter on, this restarts nothing
+                self.emit(self.pick(["cli on", "cli on", self.cli("enable all")]))
         self.emit("more", "dump")
         if g.random() < 0.5:   # mode and threshold are kept, what was learned is not
             self.emit("flush", "reboot", self.onoff(), self.cli("spam"), "cfg get")
             self.m.boot()
 
-    # ------------------------------------------------------------ the rules off, the rest on
+    # ------------------------------------------------------------ off
 
-    # Rules that would decide much of gen_rules_off()'s traffic if they were on.
+    # Rules that would decide much of mixed_traffic() if the filter were on.
     STRONG_RULES = ["add", "add type=advert", "add type=advert action=forward", "add type=txt sender=^Ana",
                     "add type=txt action=forward", "add type=req,anonreq", "add type=req action=forward", "add hops=[0,2]",
                     "add type=txt throttle=60", "add chan=Public text=e", "add type=advert prob=50", "add src=10,20",
@@ -567,15 +573,20 @@ class Gen:
             ["spam " + self.pick(["shadow", "drop", "drop"])] if self.scorer else [])
         return g.sample(cmds, g.randint(1, len(cmds)))
 
-    def mixed_traffic(self, n):
-        """n steps of a node's day as command lines: a few origins' adverts, requests and logins that go unanswered or
-        not, and channel messages, one line of them again and again."""
+    def cast(self):
+        """Who sends mixed_traffic(): the adverts' origins, the requests and logins, the names, and a line that is sent
+        again and again."""
         g = self.rng
-        origins = [bytes(g.randrange(256) for _ in range(32)) for _ in range(g.choice([1, 2, 5]))]
-        asks = [(g.random() < 0.4, bytes(g.randrange(256) for _ in range(32)), g.randrange(256))
-                for _ in range(g.choice([1, 2, 3]))]
-        names = [self.new_name() for _ in range(6)]
-        what = self.line()
+        return ([bytes(g.randrange(256) for _ in range(32)) for _ in range(g.choice([1, 2, 5]))],
+                [(g.random() < 0.4, bytes(g.randrange(256) for _ in range(32)), g.randrange(256))
+                 for _ in range(g.choice([1, 2, 3]))],
+                [self.new_name() for _ in range(6)], self.line())
+
+    def mixed_traffic(self, n, cast):
+        """n steps of a node's day as command lines: adverts, requests and logins that go unanswered or not, and
+        channel messages."""
+        g = self.rng
+        origins, asks, names, what = cast
         out = []
         while len(out) < n:
             x = g.random()
@@ -600,36 +611,44 @@ class Gen:
                 out.append((g.choice([500, 8000, 60000]), self.rx(wire, air=air, stock=stock)))
         return out[:n]
 
-    def gen_rules_off(self):
-        """A long stretch with the rules off while the advert limit, the dead pairs, or the scorer work, across saves and
-        reboots. The rules in the list would decide much of the traffic; none of them may."""
+    def traffic(self, n, cast):
+        """mixed_traffic(), with a look at the state now and then."""
+        g = self.rng
+        for dt, line in self.mixed_traffic(n, cast):
+            self.step(dt)
+            self.emit(line)
+            if g.random() < 0.05:
+                self.emit(self.pick([self.cli(self.pick(["", "stats", "ratelimit", "deadpair", "list"])), "dump", "more"]))
+
+    def gen_filter_off(self):
+        """The advert limit, the dead pairs, the scorer, and rules, on and then off for a while: off, none of them does
+        or learns anything, across changes to their settings, saves, and reboots. On again, what was learned
+        before has aged, and the scorer starts afresh."""
         g = self.rng
         m = self.m
+        cast = self.cast()   # the same all along: what was learned from them while on must do nothing while off
         self.fresh_boot(*[self.cli(c) for c in self.parts()])
-        for _ in range(g.randint(1, 4)):
+        for _ in range(g.choice([0, 0, 1, 3])):   # none, so that the parts see all of it
             self.emit(self.cli(self.pick(self.STRONG_RULES)))
-        if g.random() < 0.5:
-            self.emit(self.cli("disable %d" % g.randrange(3)))
-        self.emit(self.cli("off"))
+        if g.random() < 0.3:   # past the scorer's warm-up, or not
+            self.step(6 * 3600000)
         for leg in range(g.choice([1, 2, 3])):
-            if leg > 0:   # both sides boot from a file they saved alike, the rules still off or on
-                self.emit("flush", "reboot", "dump", "more")
-                m.boot()
-            for dt, line in self.mixed_traffic(g.choice([15, 40, 80])):
-                self.step(dt)
-                self.emit(line)
-                if g.random() < 0.03:
-                    self.emit(self.pick([self.cli(self.pick(["", "stats", "ratelimit", "deadpair", "list"])), "dump", "more"]))
-                if g.random() < 0.02:   # a part of its own switch, or the rules
-                    self.emit(self.pick([self.switch(), self.cli(self.pick(self.parts())), self.cli(self.pick(
-                        ["ratelimit advert 0", "deadpair off", "stats reset", "deadpair clear", "ratelimit clear"]))]))
-            self.emit("dump", "more")
-        if g.random() < 0.5:
-            self.emit(self.pick(["cli on", self.cli("enable all")]))
-            for dt, line in self.mixed_traffic(10):
-                self.step(dt)
-                self.emit(line)
-            self.emit("dump", "more")
+            self.traffic(g.choice([10, 30, 60]), cast)
+            self.emit(self.cli("off"))
+            for _ in range(g.choice([1, 1, 2])):
+                self.traffic(g.choice([5, 15, 40]), cast)
+                if g.random() < 0.3:
+                    self.step(g.choice([3600000, 6 * 3600000, 86400000, 7 * 86400000]) + g.randint(-60000, 60000))
+                if g.random() < 0.3:
+                    self.emit(self.cli(self.pick(self.parts() + [
+                        "ratelimit advert 0", "deadpair off", "deadpair clear", "ratelimit clear", "stats reset",
+                        "disable all", "off"])))
+                if g.random() < 0.2:   # both sides boot from a file they saved alike, off
+                    self.emit("flush", "reboot", "dump", "more")
+                    m.boot()
+            self.emit("dump", "more", self.pick(["cli on", "cli on", self.cli("enable all")]))
+        self.traffic(g.choice([10, 30]), cast)
+        self.emit("dump", "more")
 
     # ------------------------------------------------------------ fixture
 
@@ -675,7 +694,7 @@ class Gen:
                                  "rx hex=11 snr=0 region=* air=0 stock=2", "rx snr=0 region=* air=0 stock=1 hex=1",
                                  "rx hex=11 snr=0 region=* air=0 stock=1 rssi=400001", "more 1", "jcli \\q",
                                  "rx hex=11 snr=0 region=* air=0 stock=1 rssi=1.5", "jcli",
-                                 "time  5", "flush 1", "wipe 0", "fs"]))
+                                 "time  5", "flush 1", "wipe 0", "fs", "switch", "switch off", "switch whole x"]))
 
     # ------------------------------------------------------------ clock
 
@@ -865,7 +884,7 @@ class Gen:
     def gen_probe(self):
         g = self.rng
         kinds = ["parity4", "parity4", "parity3", "parity9", "parity10", "core1", "core2", "core3", "core4", "parity28",
-                 "parity6load", "parity13", "parity13parts", "parity13parts", "parity16", "parity16", "parity16"]
+                 "parity6load", "parity13", "parity16", "parity16", "parity16"]
         if not self.scorer:
             kinds += ["parity18"]
         if self.max_rules < 32 or self.max_chans < 32:
@@ -988,21 +1007,6 @@ class Gen:
             self.m.channels = {"Public": PUBLIC_PSK}
             self.m.nrules = 0
             self.emit("#! parity13 len=%d air=%d" % (len(items), air), *items, self.onoff())
-        elif k == "parity13parts":
-            # a fresh node with parts switched on and the rules left alone: off here, on there, and without a rule
-            items = ["wipe"] + [self.cli(c) for c in self.parts()]
-            legs = g.choice([1, 1, 2])
-            for leg in range(legs):
-                if leg > 0:
-                    items += ["flush", "cfg get", "reboot", "dump", "more"]
-                for dt, line in self.mixed_traffic(g.choice([5, 15, 40])):
-                    items += ["adv %d" % dt, line]
-                    if g.random() < 0.1:
-                        items.append(self.pick(["dump", "more", self.cli(""), self.cli("ratelimit"), self.cli("deadpair")]))
-                items += ["dump", "more", self.cli("")]
-            items.append("wipe")
-            self.m.reset_store()
-            self.emit("#! parity13parts len=%d" % len(items), *items, self.onoff())
         elif k == "parity28":
             # a flood that names 63 one-byte hops, of a type that reaches the hook
             ptype = g.choice([T_REQ, T_RESPONSE, T_TXT_MSG, T_ACK, T_ADVERT, T_GRP_TXT, T_GRP_TXT, T_GRP_DATA, T_ANON_REQ, T_PATH])

@@ -107,6 +107,8 @@ Ours, and why:
   (PARITY #2).
 - **The hourly tick of dead pairs.** The repeater's main loop ages the table every hour. A clock step in a session is
   walked in such steps, on the phase the table started with.
+- **The switch.** After `switch whole` the driver does not call the reference while its rules are off, so that `filter
+  off` does the same as in our port (PROTOCOL.md section 4). By default the reference acts as it is.
 
 Choices the oracle makes where the repeater has state it does not model (PROTOCOL.md section 7): every packet
 is a first reception, signatures verify, there are no contacts, the arrival region and the post-filter stock
@@ -115,12 +117,12 @@ bytes), and the clock restarts at 0 on `reboot`.
 
 ## Self-check
 
-`selfcheck.py` runs 51 cases in fresh oracle processes: CLI replies, packet verdicts, content rules on really
-encrypted group texts, the advert limiter, the rules switch and what it leaves alone, `src=` and `rssi=`, `insert` and `replace`, dead pairs, the spam scorer,
-persistence (among them recovery from the backup file), and two core-path cases (TRACE next hop, and the section 5
-model). Each case names the reference test it reproduces and says where the
-packet had to change to pass through the core (adverts of 100+ bytes, a direct packet addressed to this node,
-and a region on flood packets). One case documents a divergence from the reference's test rather than
+`selfcheck.py` runs 54 cases in fresh oracle processes: CLI replies, packet verdicts, content rules on really
+encrypted group texts, the advert limiter, the rules switch and what it leaves alone, `src=` and `rssi=`, `insert` and
+`replace`, dead pairs, the spam scorer, `switch whole` (three cases of our own), persistence (among them recovery from
+the backup file), and two core-path cases (TRACE next hop, and the section 5 model). Each case names the reference test
+it reproduces, if there is one, and says where the packet had to change to pass through the core (adverts of 100+ bytes,
+a direct packet addressed to this node, and a region on flood packets). One case documents a divergence from the reference's test rather than
 agreeing with it: the region prefix lookup above.
 
 ## Limits

@@ -50,6 +50,12 @@ AUX_MORE_CLI = ("deadpair", "spam", "on", "off", "enable")
 # selfcheck.py cases this port fails by design: name -> (the failure it must show, the PARITY.md row).
 SELFCHECK_EXPECTED = {
     "backup_repair": ("Mismatch: canonical and backup: ", "PARITY #1: no backup file"),
+    "limiter_rules_off": ("Mismatch: t=1000: got ('0', '0', '0')", "PARITY #30: off stops the advert limit"),
+    "airtime_parts": ("Mismatch: evaluated after spam shadow: got '0'", "PARITY #30: off counts no airtime"),
+    "keys_rules_off": ("Mismatch: spam shadow: got ('0', '0', '-')", "PARITY #30: off reads no message"),
+    "deadpair_rules_off": ("Mismatch: after deadpair on, off: got 'pairs 0/128'", "PARITY #30: off learns no pair"),
+    "spam_forward_and_off": ("Mismatch: the rules are off, the scorer is not: got ('-', '1')",
+                             "PARITY #30: off stops the scorer"),
 }
 
 
@@ -229,7 +235,7 @@ def signature(o):
 
 def shrink(blocks, oracle, native, env, want, budget=300, capacity=None):
     """Delta debugging over blocks: the smallest list found within budget seconds that still mismatches
-    with signature want. The first block (the first boot's `cli on`/`cli off`, PARITY #13) is kept."""
+    with signature want. The first block (`switch whole`, and the first boot's `cli on`/`cli off`) is kept."""
     head, blocks = blocks[:1], blocks[1:]
 
     def fails(bl):
@@ -324,14 +330,11 @@ def safe(s):
 
 
 def collect(o):
-    s = collections.Counter()
-    on = True   # our rules, as far as a dump or a reply has shown them
+    s = collections.Counter({"off: packets": o.cmp.off_packets})
     for k, t, r, u in o.records:
         if k == "dir" or u is None:
             continue
         verb = t.split(" ", 1)[0]
-        on = {"ok enabled=0": False, "ok enabled=1": True, "ok OK - filter off": False, "ok OK - filter on": True,
-              "ok OK - all rules enabled": True}.get(u[:12] if u.startswith("ok enabled=") else u, on)
         s["commands"] += 1
         s["cmd:" + verb] += 1
         if k == "aux":
@@ -349,13 +352,6 @@ def collect(o):
             s["hook=" + f["hook"]] += 1
             s["check=" + f["check"]] += 1
             s["content=" + f["content"]] += 1
-            if not on:
-                s["rules off: packets"] += 1
-                s["rules off: adverts held back"] += f["check"] == "drop"
-                s["rules off: messages the scorer dropped"] += f["content"] == "drop"
-                s["rules off: messages scored"] += f["content"] == "allow"
-                s["rules off: requests refused"] += (f["hook"] == "0" and f["check"] == "allow" and
-                                                     " stock=1" in t and " region=none " not in t)
             if f["dec"] == "1":
                 s["decrypt: ok"] += 1
             elif f["dec"] == "0":
@@ -426,8 +422,9 @@ def summary(total, excused, skipped, found, n, secs, args):
           (n, total["commands"], total["aux dumps"], secs, total["commands"] / max(secs, 1e-9)))
     print("commands by verb: " + ", ".join("%s %d" % (k[4:], v) for k, v in sorted(total.items())
                                            if k.startswith("cmd:")))
-    print("packets %d (rx %d, badpkt %d)" % (total["packets"], total["cmd:rx"], total["rx badpkt"]))
-    for group in ("check=", "content=", "relay=", "hook=", "decrypt: ", "rules off: "):
+    print("packets %d (rx %d, badpkt %d); while ours was off %d, all treated as without a filter" % (
+        total["packets"], total["cmd:rx"], total["rx badpkt"], total["off: packets"]))
+    for group in ("check=", "content=", "relay=", "hook=", "decrypt: "):
         print("  " + ", ".join("%s %d" % (k, v) for k, v in sorted(total.items()) if k.startswith(group)))
     print("native: " + ", ".join("%s %d" % (k[7:], v) for k, v in sorted(total.items()) if k.startswith("native:")))
     print("saves seen %d" % total["saves"])

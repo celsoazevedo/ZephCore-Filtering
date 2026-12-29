@@ -208,6 +208,7 @@ const char *const CURATED[] = {
 	"09-list-pagination", "10-persistence", "11-damaged-files", "12-deliberate-differences",
 	"13-core-path", "14-default-off", "15-src-rssi", "16-insert-replace",
 	"17-dead-pairs", "18-dead-pair-clock", "19-spam", "20-rules-switch",
+	"21-filter-off",
 };
 
 }
@@ -277,7 +278,7 @@ TEST(vectors_core_path, "FILT-VECTORS-013", "Recorded session: what the mesh cor
 	replay(CURATED[12]);
 }
 
-TEST(vectors_default_off, "FILT-VECTORS-018", "Recorded session: the rules off with no usable config file, filter on saved, and the parts that need no filter on, against the reference's on (PARITY #13)")
+TEST(vectors_default_off, "FILT-VECTORS-018", "Recorded session: the filter off with no usable config file, filter on saved, and nothing done until then, against the reference's on (PARITY #13)")
 {
 	replay(CURATED[13]);
 }
@@ -307,9 +308,14 @@ TEST(vectors_spam, "FILT-VECTORS-023", "Recorded session: what reaches the spam 
 	replay(CURATED[18]);
 }
 
-TEST(vectors_rules_switch, "FILT-VECTORS-024", "Recorded session: filter off and enable all switch the rules alone, over a restart too, and what counts as evaluated airtime")
+TEST(vectors_rules_switch, "FILT-VECTORS-024", "Recorded session: filter off and enable all switch the whole filter, against the reference's switch for its rules alone (PARITY #30), and the scorer starts afresh (PARITY #27)")
 {
 	replay(CURATED[19]);
+}
+
+TEST(vectors_filter_off, "FILT-VECTORS-025", "Recorded session: filter off stops the rules and every part, off for days and over a restart, and what is left when it is on again")
+{
+	replay(CURATED[20]);
 }
 
 TEST(vectors_found_sessions, "FILT-VECTORS-014", "Every fuzz-found session in sessions/found/ replays")

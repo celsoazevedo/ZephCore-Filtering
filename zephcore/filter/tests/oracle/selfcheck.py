@@ -713,6 +713,66 @@ def spam_forward_and_off(o):
     eq(spam_counts(o), before, "nothing scored")
 
 
+# ---------------------------------------------------------------- `switch whole`
+
+@case("(driver) switch whole: off stops every part, and nothing is learned")
+def whole_off(o):
+    o.ok("switch whole")
+    for cmd in ("ratelimit advert 48", "deadpair on", "spam drop", "add", "off"):
+        starts(o.cli(cmd), "OK - ", cmd)
+    pkt = advert([0x8A, 0x8B, 0x8C, 0x8D])
+    for i in range(12):
+        o.ok("time %d" % (i * 15 * MIN))
+        eq(o.rx(pkt, air=100)["relay"], "1", "advert %d" % i)
+        eq(request(o, air=100), "1", "request %d" % i)
+        r = grp(o, PUBLIC_PSK, "Eve", SPAM, i, air=100)
+        eq((r["cand"], r["dec"], r["content"], r["relay"]), ("0", "0", "-", "1"), "message %d" % i)
+    g = dump(o)[0]
+    eq((g["cache"], g["lim"], g["saved"], g["eval"]), ("0", "0", "0", "0"), "counted")
+    eq(o.cli("deadpair").split("; ")[1], "pairs 0/128", "pairs")
+    eq(spam_counts(o), [0, 0, 0], "scored")
+    eq(o.cli("on"), "OK - filter on", "on")
+    eq(o.rx(pkt)["check"], "drop", "the rule works again")
+    if not o.ours:   # the reference alone has a switch for its rules
+        o.ok("switch rules")
+        for cmd in ("off", "deadpair clear"):
+            starts(o.cli(cmd), "OK - ", cmd)
+        eq((o.rx(pkt)["check"], o.rx(pkt)["check"]), ("allow", "drop"), "the limiter works with the rules off")
+        request(o)
+        eq(o.cli("deadpair").split("; ")[1], "pairs 1/128", "and so do the dead pairs")
+
+
+@case("(driver) switch whole: the dead pairs learn only while both switches are on, and age while off")
+def whole_deadpair(o):
+    o.ok("switch whole")
+    for before, want in ((("deadpair off",), 0), (("deadpair on", "off"), 0), (("on",), 1), (("deadpair off",), 1)):
+        for cmd in before:
+            starts(o.cli(cmd), "OK - ", cmd)
+        request(o)
+        eq(o.cli("deadpair").split("; ")[1], "pairs %d/128" % want, "after " + ", ".join(before))
+    for cmd in ("deadpair on", "off"):
+        starts(o.cli(cmd), "OK - ", cmd)
+    o.ok("time %d" % (8 * 24 * 60 * MIN))
+    o.ok("loop")
+    eq(o.cli("deadpair").split("; ")[1], "pairs 1/128", "eight days off")
+    eq(o.cli("on"), "OK - filter on", "on")
+    eq(o.cli("deadpair").split("; ")[1], "pairs 0/128", "on again")
+
+
+@case("(driver) switch whole: the scorer warms up again when the filter is switched on, and only then")
+def whole_scorer(o):
+    o.ok("switch whole")
+    warm = lambda: int(o.ok("more").split(" warm=")[1].split(" ")[0])
+    eq(o.cli("spam shadow"), "OK - spam shadow", "shadow")
+    for on in ("on", "enable all"):
+        o.ok("adv %d" % (6 * 3600 * 1000))
+        for cmd in ("on", "enable all", "off"):
+            starts(o.cli(cmd), "OK - ", cmd)
+            eq(warm(), 0, cmd)
+        starts(o.cli(on), "OK - ", on)
+        eq(warm(), 6 * 3600, "off, then " + on)
+
+
 # ---------------------------------------------------------------- persistence
 
 @case("LazySaveAfterDelay + LoopSavesOnceWhenClean")

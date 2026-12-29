@@ -263,6 +263,19 @@ static OracleRtc g_rtc;
 static OraclePool g_pool;
 static OracleTables g_tables;
 
+/* `switch whole` (PROTOCOL.md section 5): while the reference's rules are off, the driver calls none of its hooks. */
+static bool g_whole_switch;
+
+static bool stopped(const FilterRules &f)
+{
+	return g_whole_switch && !f.isEnabled();
+}
+
+static bool pairsRun(const FilterRules &f)
+{
+	return f.deadPairActive() && !stopped(f);
+}
+
 /*
  * The reference's mesh core (src/Mesh.cpp) with the filter attached the way
  * MyMesh attaches it, minus radio2, fleet, bot and the battery gate.
@@ -287,7 +300,7 @@ public:
 		if (filter->needsRssi()) {
 			filter->noteRxRssi(pkt, rssi);
 		}
-		if (filter->deadPairActive()) {
+		if (pairsRun(*filter)) {
 			filter->noteDeadPairReply(pkt, millis());
 		}
 		filter->clearContentVerdict();
@@ -302,7 +315,8 @@ protected:
 	bool allowPacketForward(const mesh::Packet *packet) override
 	{
 		const uint32_t filter_air_ms = filter->needsAirtime() ? air : 0;
-		check = filter->checkPacket(packet, millis(), region, filter_air_ms);
+		const bool off = stopped(*filter);
+		check = off ? FILTER_ACT_ALLOW : filter->checkPacket(packet, millis(), region, filter_air_ms);
 		hook = 0;
 		if (check == FILTER_ACT_DROP) {
 			return false;
@@ -314,11 +328,13 @@ protected:
 		if (packet->isRouteFlood() && region == NULL) {
 			return false;
 		}
-		if (filter->deadPairActive() &&
+		if (pairsRun(*filter) &&
 		    filter->checkDeadPairRequest(packet, millis(), self_id.pub_key[0], filter_air_ms)) {
 			return false;
 		}
-		filter->onForwardAllowed(packet, millis());
+		if (!off) {
+			filter->onForwardAllowed(packet, millis());
+		}
 		hook = 1;
 		return true;
 	}
@@ -327,7 +343,7 @@ protected:
 	int searchChannelsByHash(const uint8_t *hash, mesh::GroupChannel channels[],
 				 int max_matches) override
 	{
-		cand = filter->searchChannelsByHash(hash, channels, max_matches);
+		cand = stopped(*filter) ? 0 : filter->searchChannelsByHash(hash, channels, max_matches);
 		dec = 0;
 		return cand;
 	}
@@ -370,7 +386,7 @@ static uint64_t g_pairs_last, g_pairs_phase;
 /* One pass of FilterRules::loop()'s dead-pair part. */
 static void tickPairs()
 {
-	if (!g_filter->deadPairActive()) {
+	if (!pairsRun(*g_filter)) {
 		return;
 	}
 	if (!g_pairs_ticked || g_now - g_pairs_last >= PAIR_TIMEOUT_MS) {
@@ -402,11 +418,11 @@ static void foldTo(uint64_t t)
  */
 static void clockTo(uint64_t t)
 {
-	while (g_filter->deadPairActive() && g_filter->deadPairs().numUsed() > 0 && t - g_now > DAY_MS) {
+	while (pairsRun(*g_filter) && g_filter->deadPairs().numUsed() > 0 && t - g_now > DAY_MS) {
 		foldTo(g_now + DAY_MS);
 		tickPairs();
 	}
-	if (g_filter->deadPairActive() && t - g_now > DAY_MS) {
+	if (pairsRun(*g_filter) && t - g_now > DAY_MS) {
 		foldTo(t - (t - g_pairs_phase) % HOUR_MS);
 		tickPairs();
 	}
@@ -712,7 +728,13 @@ static std::string cmdCli(const std::string &rest)
 	}
 	char reply[256];
 	memset(reply, 0, sizeof(reply));
+	const bool was_stopped = stopped(*g_filter);
 	filterCLI(*g_filter, sub, reply, &g_regions);
+	const uint8_t mode = g_filter->getSpamMode();
+	if (was_stopped && !stopped(*g_filter) && mode != SpamScorer::MODE_OFF) {   /* it starts afresh (PARITY #27) */
+		g_filter->setSpamMode(SpamScorer::MODE_OFF);
+		g_filter->setSpamMode(mode);
+	}
 	size_t n = strnlen(reply, sizeof(reply));
 	if (n >= REPLY_BUF) {
 		fprintf(stderr, "oracle: reply of %zu bytes overruns the %d-byte buffer\n", n, REPLY_BUF);
@@ -734,6 +756,15 @@ static std::string cmdRegion(const Args &a)
 	if (g_regions.putRegion(name.c_str(), 0) == NULL) {
 		return err("region rejected");
 	}
+	return "ok";
+}
+
+static std::string cmdSwitch(const Args &a)
+{
+	if (a.size() != 2 || (a[1] != "whole" && a[1] != "rules")) {
+		return err("usage: switch whole|rules");
+	}
+	g_whole_switch = a[1] == "whole";
 	return "ok";
 }
 
@@ -844,7 +875,11 @@ static void removeConfigFiles()
 static std::string runLoop()
 {
 	NativeFS scratch;
+	DeadPairFilter &pairs = g_filter->deadPairs();
+	const bool pairs_on = pairs.isEnabled();
+	pairs.setEnabled(pairsRun(*g_filter));   /* the loop ages them */
 	g_filter->loop(&scratch);
+	pairs.setEnabled(pairs_on);
 	if (scratch.write_open_attempts == 0) {
 		return "save=0";
 	}
@@ -1040,6 +1075,9 @@ static std::string dispatch(const std::string &line)
 	}
 	if (verb == "self") {
 		return cmdSelf(a);
+	}
+	if (verb == "switch") {
+		return cmdSwitch(a);
 	}
 	if (verb == "rx") {
 		return cmdRx(a);

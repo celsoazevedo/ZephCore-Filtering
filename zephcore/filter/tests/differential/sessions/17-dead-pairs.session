@@ -350,7 +350,7 @@
 > cli clear
 < ok OK - rules cleared (chans kept)
 
-# Switched off: everything passes, nothing is learned, and what was learned stays. The rules off: no difference.
+# Switched off, or the whole filter off: everything passes, nothing is learned, and what was learned stays.
 > cli deadpair off
 < ok OK - deadpair off
 > rx hex=01013380b100000051 snr=0 region=* air=0 stock=1
@@ -361,16 +361,19 @@
 < ok OK - deadpair on
 > rx hex=01013380b100000052 snr=0 region=* air=0 stock=1
 < ok relay=0 hook=0 check=allow content=- cand=- dec=-
+# From here on `filter off` stops the reference's dead pairs too (PARITY.md #30).
+> switch whole
+< ok
 > cli off
 < ok OK - filter off
 > rx hex=01013380b100000053 snr=0 region=* air=0 stock=1
-< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
 > cli deadpair
-< ok on; pairs 1/128; dead 1; refused req 4 anon 0; probes 0; timed out 0
+< ok on; pairs 1/128; dead 1; refused req 3 anon 0; probes 0; timed out 0
 > cli on
 < ok OK - filter on
 > cli deadpair
-< ok on; pairs 1/128; dead 1; refused req 4 anon 0; probes 0; timed out 0
+< ok on; pairs 1/128; dead 1; refused req 3 anon 0; probes 0; timed out 0
 > cli deadpair bad
 < ok Err - usage
 ! PARITY#15 ok Err - usage: deadpair [on|off|status|clear]

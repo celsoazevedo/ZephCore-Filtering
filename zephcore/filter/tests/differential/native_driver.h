@@ -410,6 +410,7 @@ public:
 		if (verb == "adv") return cmdTime(a, true);
 		if (verb == "region") return cmdRegion(a);
 		if (verb == "self") return cmdSelf(a);
+		if (verb == "switch") return cmdSwitch(a);
 		if (verb == "rx") return cmdRx(a);
 		if (verb == "loop" && a.size() == 1) return "ok " + runLoop();
 		if (verb == "flush" && a.size() == 1) {
@@ -556,6 +557,13 @@ private:
 		memcpy(_self, key.data(), key.size());
 		memcpy(_mesh->self_id.pub_key, _self, PUB_KEY_SIZE);
 		return "ok";
+	}
+
+	/* The filter has one switch, for all of it (PARITY #30). */
+	static std::string cmdSwitch(const Args &a)
+	{
+		if (a.size() != 2 || (a[1] != "whole" && a[1] != "rules")) return err("usage: switch whole|rules");
+		return a[1] == "whole" ? "ok" : err("the switch is for the whole filter");
 	}
 
 	std::string cmdRx(const Args &a)

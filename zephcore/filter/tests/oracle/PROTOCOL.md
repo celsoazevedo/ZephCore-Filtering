@@ -57,8 +57,8 @@ At start-up:
 - no region is defined;
 - the node key (the repeater's public key) is 32 bytes of `ee`.
 
-The region table and the node key are settings of the test fixture, not of the filter: they survive `reboot`
-and `wipe`.
+The region table, the node key, and what `switch` sets are settings of the test fixture, not of the filter: they
+survive `reboot` and `wipe`.
 
 Time is the uptime of the current boot in milliseconds, an unsigned 64-bit value. The reference reads Arduino
 `millis()`, which the oracle answers with `t mod 2^32`. After every clock change the oracle feeds the new
@@ -80,6 +80,7 @@ restart it at 0, as a power cycle restarts the uptime.
 | `jcli` / `jcli <text>` | The same command by the word of release 1.19.1-f1, `jfilter` (below) | as `cli` |
 | `region <name>` | Define a region (below) | `ok` |
 | `self <hex>` | Set the node key: 1 to 32 bytes, zero-padded to 32 | `ok` |
+| `switch whole` / `switch rules` | What `filter off` stops: every part of the filter, or its rules alone, as at the start (below) | `ok`, or `err` for `rules` on a filter with one switch |
 | `rx hex=<hex> snr=<n> region=<r> air=<ms> stock=<0\|1> [rssi=<n>]` | Receive one packet ([§5](#5-rx-the-receive-sequence)) | `ok relay=… hook=… check=… content=… cand=… dec=…` or `ok badpkt` |
 | `loop` | One pass of the filter's main-loop hook (`FilterRules::loop`) | `ok save=<0\|1>` |
 | `flush` | Advance the clock by 3000 ms (the lazy-save delay), then `loop` | `ok t=<now> save=<0\|1>` |
@@ -114,6 +115,14 @@ a name already present is a no-op that still answers `ok` (so after `region Foo`
 At most 32 regions. The CLI's `region=` predicate resolves names against this table exactly as the repeater
 does: `*` and `unscoped` are keywords; otherwise one leading `#` is ignored, an exact name wins, and failing
 that the **last** defined region whose name starts with the given text is taken.
+
+**`switch`.** `filter off` stops the rules alone in the reference and the whole filter in ZephCore's port (PARITY #30).
+After `switch whole`, while the reference's rules are off, the oracle's driver acts as if there were no filter: it
+calls none of the filter's hooks in `rx` (`check` is `allow`, `cand` is 0) and does not let the dead pairs age. When
+`filter on` or `filter enable all` switches the rules on again, the pairs age by all of that time, and a scorer that is
+on starts afresh, as if by `spam off` and `spam <mode>` (PARITY #27). Nothing changes while the rules are on, or in what
+a command answers or saves. The port always works that way: `switch whole` changes nothing there, and `switch rules` is
+an `err`.
 
 **`loop` / `flush`.** `save=1` means this call attempted to write the configuration (opened it for writing).
 Whether the write was committed is visible through `cfg get`. The timer is 3000 ms after the latest edit in both
@@ -163,8 +172,8 @@ from a dead pair's target, whether or not it will be forwarded, and its stashed 
 **Group decrypt step.** Runs for GRP_TXT (5) and GRP_DATA (6) packets that are flood-routed or direct with
 no path hashes, with a payload of at least 4 bytes:
 
-1. candidates = the filter's `searchChannelsByHash(payload[0], max 4)` (0 when the rules and the scorer are off; ours also
-   offers none while nothing could use the content, PARITY #20);
+1. candidates = the filter's `searchChannelsByHash(payload[0], max 4)` (0 when the rules and the scorer are off; ours
+   offers none while the filter is off, or while nothing could use the content, PARITY #30 and #20);
 2. for each candidate in order, verify-and-decrypt `payload[1..]` with its key (HMAC-SHA-256 over the
    ciphertext keyed with the 32-byte zero-padded secret, first 2 bytes compared; then AES-128-ECB with the
    first 16 key bytes; the ciphertext must be a non-empty multiple of 16 bytes). The first success ends the
@@ -218,7 +227,7 @@ strings are fields (§2).
 
 Global: `enabled=0|1 rl=<advert window, hours> lim=<limiter drops> cache=<limiter cache entries>
 abort=<regex budget aborts> saved=<airtime saved, ms> eval=<airtime evaluated, ms> rules=<n> chans=<n>`. `enabled` is
-the rules switch, `filter on` and `filter off`.
+what `filter on` and `filter off` set.
 
 Then per rule, in list order:
 `rule=<index> en=0|1 act=drop|forward type=<16-bit payload-type mask, 4 hex> route=<route mask>

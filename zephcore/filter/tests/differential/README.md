@@ -59,13 +59,14 @@ sizes bursts and files to it. Each driver reports its capacities on stderr and e
 to a minimal session that mismatches the same way and written to `build-filter-tests/fuzz/` as a session file; add it
 to `sessions/found/` once understood. `run` prints a summary: sessions, commands, packets, every verdict and decrypt
 outcome, the native side's tally (fresh, loaded, salvaged, and damaged boots; limiter drops; regex aborts; throttle
-passes; and saves), what the advert limit, the dead pairs, and the scorer did while the rules were off, the
-differences each rule excused, and the mismatch classes. Look at the count of excused differences per rule: one that
-jumps from one release to the next is a finding, even with no mismatch.
+passes; and saves), the packets that came while ours was off, the differences each rule excused, and the mismatch
+classes. Look at the count of excused differences per rule: one that jumps from one release to the next is a finding,
+even with no mismatch.
 
-`selfcheck` runs two tests of the tools: what PARITY #20 may excuse (`fuzzcmp.selftest()`), and
-`../oracle/selfcheck.py` on our driver, whose one expected failure is `backup_repair` (PARITY #1). It sends `cli on`
-first, as the reference's fixture starts on.
+`selfcheck` runs two tests of the tools: what PARITY #20, #27, and #30 may excuse, and what a filter that is off may do
+(`fuzzcmp.selftest()`); and `../oracle/selfcheck.py` on our driver, whose expected failures are `backup_repair`
+(PARITY #1) and the five cases of what the reference does with its rules off (PARITY #30). It sends `cli on` first, as
+the reference's fixture starts on.
 
 **Bumping the reference pin.** Update `../oracle/PIN`, then one command moves the clone in
 `build-filter-tests/oracle-src/` to the new pin (or checks `FILTER_ORACLE_SRC` is at it), rebuilds the
@@ -96,17 +97,20 @@ Replay compares ours with the `!` line when there is one, exactly; otherwise wit
 section 8 says: an `err` compares only the token, `version` only `cfgver`, `fs` not at all. A probe
 directive must give its length (`len=N`, the commands it spans).
 
-Because the reference starts with the rules on and this port starts them off (PARITY #13), sessions send `cli on`
-after a boot where the filter's state matters, and carry `! PARITY#13` lines only where the difference itself is
-visible. `14-default-off.session` walks the default-off behaviour, and `20-rules-switch.session` what `off`, `on`, and
-`enable all` do and leave alone. `record` refreshes every answer and reports a comparator stop as unexplained; `keep`
+Because the reference starts on and this port starts off (PARITY #13), sessions send `cli on` after a boot where the
+filter's state matters, and carry `! PARITY#13` lines only where the difference itself is visible.
+`14-default-off.session` walks the default-off behaviour. `20-rules-switch.session` (and `cap-small/04-rules-switch`,
+without the scorer) has no `switch whole`, so it records what `off`, `on`, and `enable all` really do in the
+reference, and ours on `! PARITY#30` and `! PARITY#27` lines. `21-filter-off.session` shows our `off` with `switch
+whole`, where both answer alike. `record` refreshes every answer and reports a comparator stop as unexplained; `keep`
 writes probe lengths that include the dumps it adds.
 
 Kept from fuzzing, in `sessions/found/`, each for something no curated session records:
 
 - `advert-burst-171.session`: 512 advert origins, two of them taken for repeats, at the default capacity
   (`cap-small/advert-burst-987.session` is the small one: 119 origins, one mix-up).
-- `dead-pairs-1475.session`: unanswered requests over days, refused, probed, and timed out.
+- `dead-pairs-1475.session`: unanswered requests over days, refused, probed, and timed out, some of them with the filter
+  off (its `switch whole` was added by hand).
 - `spam-1173.session`: a conversation with spam in it, through `spam drop`.
 - `probes-3797.session`: the CORE#1 probe (a short direct TRACE) amid random traffic, with PARITY #3, #4,
   and #9.
@@ -145,11 +149,18 @@ The clock is capped below 2^63 - 2^32 ms (`k_uptime_get()` is `int64_t`); a `tim
 ## What the comparator excuses
 
 Each rule is in `fuzzcmp.py`. Nothing else is excused. A probe's commands are judged by the probe's own
-rule, and the commands of a diverged stretch (after #4, #6, #7, #13, #16, or #18, listed in the table) are not
-compared until a `wipe`, or a `cfg put`/`cfg rm` then a `reboot` with no save between; `run` counts them per rule.
+rule, and the commands of a diverged stretch (after #4, #6, #7, #13, #16, #18, #27, or #30, listed in the table) are
+not compared until a `wipe`, or a `cfg put`/`cfg rm` then a `reboot` with no save between; `run` counts them per rule.
 
-`filter off` needs no excuse: it stops the rules alone in both, and everything is compared through long stretches with
-the rules off and the advert limit, the dead pairs, or the scorer on (`fuzzgen.gen_rules_off()`).
+**`filter off` (PARITY #30).** Every generated session starts with `switch whole`: while the reference's rules are off,
+the oracle's driver calls none of its hooks, so off means "as without a filter" in both, and nothing is excused. While
+they are on, the driver changes nothing. An excuse in the comparator instead would have to cover every counter and
+verdict that the reference's parts touch while off, and all that follows from them once on again. What ours does while
+off is also checked without the reference, in every session, probe, and diverged stretch (`Comparator.check_off()`): a
+packet must get the answer it would get without a filter, and no counter may move (`off:rx`, `off:dump`, and
+`off:more`). `fuzzgen.gen_filter_off()` sends the same adverts, requests, and messages with the filter on, off, and on
+again, over days and restarts. Probe `parity30`, for a recorded session without `switch whole`: the first difference in
+an rx, a `dump`, or a `more` while ours is off is excused, and nothing is compared until a `wipe`.
 
 | Rule | Source | Handling |
 |---|---|---|
@@ -165,16 +176,17 @@ the rules off and the advert limit, the dead pairs, or the scorer on (`fuzzgen.g
 | TRACE entry past the payload | CORE#2 | probe `core2`, below, handled as `core1`. Outside the probe the generator cuts such a TRACE back to the end of its path whenever the reference would take the entry as this node's or read it past the packet slot (`fuzzgen.core_cut`, the prediction `fuzzcmp.trace_entry_cut`); TRACEs whose cut entry does not name this node are kept, and both sides refuse them |
 | ANON_REQ from a small-order key | CORE#3 | probe `core3`, below, handled as `core1` with the sides swapped: the hook runs here only |
 | TRACE naming this node more than four times | CORE#4 | probe `core4`, below: the rx may differ in `relay` alone (0 here, 1 there), with `hook`, `check`, and the rest equal; no dump may differ. Outside the probe the generator cuts such a TRACE back to the end of its path (`fuzzgen.core_cut`, the prediction `fuzzcmp.trace_too_many_visits`) |
-| rules off by default | PARITY #13 | `Parity13` models each side's config file and predicts its on/off state at every boot (no file, a damaged header, or an unknown version: off here, on there); every dump and status line compared outside a probe or a diverged stretch must show the prediction, even when the two agree. Excused only: until the first `cli on`, `cli off`, or `cli enable all` after a boot, the `enabled` field of a dump and the `on;`/`off;` of a status line, at exactly the predicted values; one lone save on the side where that `on`/`off` was an edit, where a model of both sides' save deadlines (no other edit since the boot or the last joint save) predicts it; `cfg get` answers that differ in exactly the predicted way, until both sides hold the same file again (a joint save, an equal `cfg get`, `cfg put`/`cfg rm`, or the reference's PARITY #4 catch-up save). Divergence: only when such a lone save overwrote a file put after the boot, so that the next boot loads different filters; nothing is compared until a resync, as for #6. The generator follows every boot with `cli on` (80 %) or `cli off` (20 %), so the off state is also compared directly, except a boot from a file that both sides have just saved alike; a reboot inside a probe is followed by the probe's `dump` or `cli` first, and the `cli on` or `cli off` comes after the probe's closing `wipe`. Probe `parity13`: at a fresh boot, our status is the reference's with `off;` for `on;`; a `Public` message is relayed by both, decrypted there only; the dump differs only in `enabled` and the evaluated airtime. Probe `parity13parts`: a fresh node whose advert limit, dead pairs, or scorer are switched on and whose rules never are, over a restart too. Every packet, `more`, and save must agree; a dump may differ in `enabled`, and in the evaluated airtime by exactly the airtime of the packets the reference's hook saw while ours had neither a window nor the scorer |
+| off by default | PARITY #13 | `Parity13` models each side's config file and predicts its on/off state at every boot (no file, a damaged header, or an unknown version: off here, on there); every dump and status line compared outside a probe or a diverged stretch must show the prediction, even when the two agree. Excused only: until the first `cli on`, `cli off`, or `cli enable all` after a boot, the `enabled` field of a dump and the `on;`/`off;` of a status line, at exactly the predicted values; one lone save on the side where that `on`/`off` was an edit, where a model of both sides' save deadlines (no other edit since the boot or the last joint save) predicts it; `cfg get` answers that differ in exactly the predicted way, until both sides hold the same file again (a joint save, an equal `cfg get`, `cfg put`/`cfg rm`, or the reference's PARITY #4 catch-up save). Divergence: only when such a lone save overwrote a file put after the boot, so that the next boot loads different filters; nothing is compared until a resync, as for #6. The generator follows every boot with `cli on` (80 %) or `cli off` (20 %), so the off state is also compared directly, except a boot from a file that both sides have just saved alike; a reboot inside a probe is followed by the probe's `dump` or `cli` first, and the `cli on` or `cli off` comes after the probe's closing `wipe`. Probe `parity13`: at a fresh boot, our status is the reference's with `off;` for `on;`; a `Public` message is relayed by both, decrypted there only; the dump differs only in `enabled` and the evaluated airtime. |
 | error texts | PARITY #15 | both refuse, with different texts: ours must be of the same kind as the reference's short one (`../oracle/errkinds.py`). A command only one side refuses is a mismatch |
 | stored bytes | PARITY #16 | `cfg get`: our file must be the reference's version 7 bytes, each rule with `src=` or `rssi=` disabled in its record, and the block after them must hold exactly the rest (`cfgcodec.as_reference`). Probe `parity16`: a file with a block, sound or damaged, loads as its version 7 part, which is all the reference reads of it, plus what a sound block says |
 | no spam scorer | PARITY #18 | small capacity only: `Err - no spam scorer in this build` for any `spam` command; when the reference accepted it the states differ. Probe `parity18`: the refused command changed nothing |
 | advert origins per slice | PARITY #19 | nothing is excused. With slices of less than 512 bytes the generator sends at most the origins one slice of ours records (`fuzzgen.limit_origins`); what happens beyond that is for the unit tests |
-| no decryption without a reader | PARITY #20 | an rx may say `content=- cand=0 dec=0` where the reference offered keys and let the content pass, while its rules are on and the latest `dump` and `more` show the scorer off and no enabled rule that can match a group packet. Every other field must agree. With the rules off, both offer keys for the scorer alone |
+| no decryption without a reader | PARITY #20 | an rx may say `content=- cand=0 dec=0` where the reference offered keys and let the content pass, while both are on and the latest `dump` and `more` show the scorer off and no enabled rule that can match a group packet. Every other field must agree |
+| the scorer after `on` | PARITY #27 | after `switch whole` the oracle's driver restarts the reference's scorer whenever its rules go from off to on, as ours restarts, so nothing is excused. Probe `parity27`, for a recorded session without `switch whole`: a `more` must differ in `warm` alone, which ours has back at six hours; then nothing is compared until a `wipe` |
 | flood with 63 one-byte hops | PARITY #28 | probe `parity28`, handled as `core1`, except that the decrypt step before the hook must agree. Outside the probe the generator takes the last hop off such a flood (`fuzzgen.core_cut`) |
 
 PARITY #1 (file names, backup) shows only through `fs` and through a backup the protocol cannot create
-with `cfg` (`cfg put`/`cfg rm` remove it); `fuzz.py selfcheck` reports the one self-check case it fails,
+with `cfg` (`cfg put`/`cfg rm` remove it); `fuzz.py selfcheck` reports the self-check case it fails,
 `backup_repair`, as expected. #5 is the capacity option itself. Inputs the generator never produces
 outside their probe: version bytes 3..6, non-zero padding, wrong channel hashes, snr endpoints that are not finite or have
 |x * 4| >= 2^31, a node key starting `00`, a direct TRACE whose cut-off next entry names this node, a direct TRACE naming this node more than four

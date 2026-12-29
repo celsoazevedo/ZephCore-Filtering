@@ -88,7 +88,7 @@
     },
     {
       "id": "FILT-VECTORS-018",
-      "name": "Recorded session: the rules off with no usable config file, filter on saved, and the parts that need no filter on, against the reference's on (PARITY #13)",
+      "name": "Recorded session: the filter off with no usable config file, filter on saved, and nothing done until then, against the reference's on (PARITY #13)",
       "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
     },
     {
@@ -118,7 +118,12 @@
     },
     {
       "id": "FILT-VECTORS-024",
-      "name": "Recorded session: filter off and enable all switch the rules alone, over a restart too, and what counts as evaluated airtime",
+      "name": "Recorded session: filter off and enable all switch the whole filter, against the reference's switch for its rules alone (PARITY #30), and the scorer starts afresh (PARITY #27)",
+      "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
+    },
+    {
+      "id": "FILT-VECTORS-025",
+      "name": "Recorded session: filter off stops the rules and every part, off for days and over a restart, and what is left when it is on again",
       "source": "zephcore/filter/tests/unit/vectors_sessions_tests.cpp"
     }
   ]

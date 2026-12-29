@@ -1,0 +1,215 @@
+# `filter off` stops the whole filter (PARITY.md #30): the rules, the advert limit, the dead pairs, and the scorer.
+# After `switch whole` the reference does the same, so both answer alike.
+#! capacity 32 32 512 128 1
+> cli on
+< ok OK - filter on
+
+# Everything on, and each part has learned something: an origin, a dead pair, a message.
+> cli add type=data
+< ok OK - rule 0 added
+> cli ratelimit advert 48
+< ok OK - advert ratelimit 48h
+> cli deadpair on
+< ok OK - deadpair on
+> cli spam drop
+< ok OK - spam drop
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# held back
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101 snr=0 region=* air=100 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# scored
+> rx hex=150133114c0b66ec853a729a732b58af51a15e3fcd21a10f37a224f5064d772354633c4c1f22 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=allow cand=1 dec=1
+> adv 900000
+< ok t=900000
+> rx hex=010080b100000000 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=1800000
+> rx hex=010080b100000001 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=2700000
+> rx hex=010080b100000002 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=3600000
+> rx hex=010080b100000003 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=4500000
+> rx hex=010080b100000004 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=5400000
+> rx hex=010080b100000005 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=6300000
+> rx hex=010080b100000006 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> adv 900000
+< ok t=7200000
+> rx hex=010080b100000007 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# refused
+> adv 900000
+< ok t=8100000
+> rx hex=010080b100000008 snr=0 region=* air=100 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> dump
+< ok enabled=1 rl=48 lim=1 cache=1 abort=0 saved=200 eval=1200 rules=1 chans=1 rule=0 en=1 act=drop type=0040 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> more
+< ok dp=1 pairs=1 dead=1 refreq=1 refanon=0 probes=0 timedout=0 spam=2:80 scored=1 flagged=0 dropped=0 warm=13500
+
+> switch whole
+< ok
+# off: every packet passes, also those that a part or the rule would stop, and nothing is counted or learned.
+> cli off
+< ok OK - filter off
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=010080b100000009 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=150133119d931695e7f286cb9d16a3d0c1c343a33b53a10f37a224f5064d772354633c4c1f22 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> rx hex=19013311ec670be0c5a0d2670466aae470b5c86592c1a10f37a224f5064d772354633c4c1f22 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+# an answer revives no pair
+> rx hex=060142b18000000000000000 snr=0 region=none air=0 stock=1
+< ok relay=0 hook=- check=- content=- cand=- dec=-
+# refused by the stock checks, or without a region, as without a filter
+> rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505 snr=0 region=* air=100 stock=0
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606060606 snr=0 region=none air=100 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+> cli
+< ok off; rules 1/32; chans 1/32; ratelimit advert 48h; cache 1; limiter 1; aborted 0
+> cli ratelimit
+< ok ratelimit advert 48h; cache 1
+> cli deadpair
+< ok on; pairs 1/128; dead 1; refused req 1 anon 0; probes 0; timed out 0
+> cli spam
+< ok spam drop; threshold 80; scored 1; flagged 0; dropped 0; warming up 4h
+> cli stats
+< ok lim:1 abort:0 air:0s:17%; hits: 0:0
+> cli list
+< ok 0: drop type=data
+> dump
+< ok enabled=0 rl=48 lim=1 cache=1 abort=0 saved=200 eval=1200 rules=1 chans=1 rule=0 en=1 act=drop type=0040 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> more
+< ok dp=1 pairs=1 dead=1 refreq=1 refanon=0 probes=0 timedout=0 spam=2:80 scored=1 flagged=0 dropped=0 warm=13500
+
+# on: what was learned before still holds, and what passed while it was off was not learned. The scorer starts to
+# learn again (PARITY.md #27).
+> cli on
+< ok OK - filter on
+> more
+< ok dp=1 pairs=1 dead=1 refreq=1 refanon=0 probes=0 timedout=0 spam=2:80 scored=1 flagged=0 dropped=0 warm=21600
+# held back
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707 snr=0 region=* air=100 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+# the other origin is new
+> rx hex=1102102000000000000000000100000000000200000000000300000000000400000000000808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# refused
+> rx hex=010080b10000000a snr=0 region=* air=100 stock=1
+< ok relay=0 hook=0 check=allow content=- cand=- dec=-
+# dropped by the rule
+> rx hex=19013311272d31da559ab9b52042cb0e35304471823ba10f37a224f5064d772354633c4c1f22 snr=0 region=* air=100 stock=1
+< ok relay=0 hook=- check=- content=drop cand=1 dec=1
+> dump
+< ok enabled=1 rl=48 lim=2 cache=2 abort=0 saved=500 eval=1600 rules=1 chans=1 rule=0 en=1 act=drop type=0040 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=1 air=100 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> more
+< ok dp=1 pairs=1 dead=1 refreq=2 refanon=0 probes=0 timedout=0 spam=2:80 scored=1 flagged=0 dropped=0 warm=21600
+
+# off for eight days: nothing ages until it is on again; then the origins and the pair are gone.
+> cli off
+< ok OK - filter off
+> adv 691200000
+< ok t=699300000
+> loop
+< ok save=1
+> cli deadpair
+< ok on; pairs 1/128; dead 1; refused req 2 anon 0; probes 0; timed out 0
+> more
+< ok dp=1 pairs=1 dead=1 refreq=2 refanon=0 probes=0 timedout=0 spam=2:80 scored=1 flagged=0 dropped=0 warm=0
+> cli on
+< ok OK - filter on
+> cli ratelimit
+< ok ratelimit advert 48h; cache 0
+> cli deadpair
+< ok on; pairs 0/128; dead 0; refused req 2 anon 0; probes 0; timed out 1
+> more
+< ok dp=1 pairs=0 dead=0 refreq=2 refanon=0 probes=0 timedout=1 spam=2:80 scored=1 flagged=0 dropped=0 warm=21600
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=010080b10000000b snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> dump
+< ok enabled=1 rl=48 lim=2 cache=1 abort=0 saved=500 eval=1800 rules=1 chans=1 rule=0 en=1 act=drop type=0040 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=1 air=100 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> more
+< ok dp=1 pairs=1 dead=0 refreq=2 refanon=0 probes=0 timedout=1 spam=2:80 scored=1 flagged=0 dropped=0 warm=21600
+
+# A second `on`, and `enable all` with the filter on, restart nothing. `enable all` switches it on.
+> adv 21600000
+< ok t=720900000
+> more
+< ok dp=1 pairs=1 dead=0 refreq=2 refanon=0 probes=0 timedout=1 spam=2:80 scored=1 flagged=0 dropped=0 warm=0
+> cli on
+< ok OK - filter on
+> more
+< ok dp=1 pairs=1 dead=0 refreq=2 refanon=0 probes=0 timedout=1 spam=2:80 scored=1 flagged=0 dropped=0 warm=0
+> cli enable all
+< ok OK - all rules enabled
+> more
+< ok dp=1 pairs=1 dead=0 refreq=2 refanon=0 probes=0 timedout=1 spam=2:80 scored=1 flagged=0 dropped=0 warm=0
+> cli off
+< ok OK - filter off
+> cli enable all
+< ok OK - all rules enabled
+> more
+< ok dp=1 pairs=1 dead=0 refreq=2 refanon=0 probes=0 timedout=1 spam=2:80 scored=1 flagged=0 dropped=0 warm=21600
+
+# off over a restart: still off, with every part switched on. On, they start with nothing learned.
+> cli off
+< ok OK - filter off
+> flush
+< ok t=720903000 save=1
+> cfg get
+< ok hex=070001010030000101400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a4cc5075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd72000000000000000000000000000000001011 dp=1 spam=2:80
+! PARITY#16 ok hex=070001010030000101400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a4cc5075626c6963000000000000000000008b3387e9c5cdea6ac9e5edbaa115cd720000000000000000000000000000000010114a46581a010700010101020202509eda
+> reboot
+< ok
+> cli
+< ok off; rules 1/32; chans 1/32; ratelimit advert 48h; cache 0; limiter 0; aborted 0
+> more
+< ok dp=1 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:80 scored=0 flagged=0 dropped=0 warm=21600
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=010080b10000000c snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+> rx hex=15013311167ec8a70d524c211ef3a24279d238b6ed76a10f37a224f5064d772354633c4c1f22 snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=0 dec=0
+> dump
+< ok enabled=0 rl=48 lim=0 cache=0 abort=0 saved=0 eval=0 rules=1 chans=1 rule=0 en=1 act=drop type=0040 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> more
+< ok dp=1 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:80 scored=0 flagged=0 dropped=0 warm=21600
+> cli on
+< ok OK - filter on
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c snr=0 region=* air=100 stock=1
+< ok relay=1 hook=1 check=allow content=- cand=- dec=-
+# held back
+> rx hex=1102102000000000000000008a00000000008b00000000008c00000000008d00000000000d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d snr=0 region=* air=100 stock=1
+< ok relay=0 hook=0 check=drop content=- cand=- dec=-
+> dump
+< ok enabled=1 rl=48 lim=1 cache=1 abort=0 saved=100 eval=200 rules=1 chans=1 rule=0 en=1 act=drop type=0040 route=0 hops=0:0:00 len=0:0:00 snr=0:0:00 path=0:0: hsize=0 cmask=00000000 chash=00 cflags=0 sender= text= region= prob=0 thr=0 hits=0 air=0 tpass=0 tseen=0 tlast=0 chan=0 name=Public secret=8b3387e9c5cdea6ac9e5edbaa115cd7200000000000000000000000000000000 slen=16 hash=11
+> more
+< ok dp=1 pairs=0 dead=0 refreq=0 refanon=0 probes=0 timedout=0 spam=2:80 scored=0 flagged=0 dropped=0 warm=21600
