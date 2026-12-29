@@ -43,8 +43,10 @@ what each angle does and checks.
   `longrun.py --cpu`) they reach about 6000 and 330 times: native_sim runs one thread at a time, and
   unpinned every hand-over between its threads crosses cores. What remains is mostly the PTY UART
   driver's 10 ms receive poll. At those speeds the tool sends fewer packets per simulated hour. The `fast` builds pass
-  `--lora-inject-poll-ms` to `../lora_inject`, so the stand-in radio's own poll costs little. `--start-ms` sets the kernel's tick counter with gdb
-  before the console attaches, so a boot can start just before 2^32 ms. Counters are checked against a
+  `--lora-inject-poll-ms` to `../lora_inject`, so the stand-in radio's own poll costs little, and leave out the radio's
+  log line for every 2 minutes without a packet, which would never let the console go quiet. `--start-ms` sets the
+  kernel's tick counter with gdb before the console attaches, so a boot can start just before 2^32 ms. Counters are
+  checked against a
   model computed from the uptime the radio logs for every reception, including the false positives of the
   advert history's Bloom filter; the spam scorer's against `filter_native`, given the same texts at the same uptimes.
 

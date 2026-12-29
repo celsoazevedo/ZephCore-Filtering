@@ -6,13 +6,14 @@
 #
 # N (default 5000) is the number of cuts during ordinary saves at the default capacity. The other torture
 # steps scale from it: small N/5 (8 rules, 8 channels), slow N/5 (flash timing simulated), cycles N/5 (littlefs
-# relocations every few dozen saves), others N/10, migrate N/30 + N/30 with slow flash, erase N/50 + N/50
-# with slow flash. The precise steps cut at every flash write and erase of one recorded operation and do not
-# scale; precise-aged does so on the images the save and cycles steps left behind (hundreds of saves old), and
+# relocations every few dozen saves), others N/10, reboot N/10 + N/10 with slow flash, migrate N/30 + N/30 with slow
+# flash, erase N/50 + N/50 with slow flash. The precise steps cut at every flash write and erase of one recorded
+# operation and do not scale; precise-aged does so on the images the save and cycles steps left behind (hundreds of saves old), and
 # precise-double on images a cut inside the relocating save left (a second cut during the repair). upgrade cuts, and
-# lets fail, every write of the first boot after each earlier release, and of the first save after 1.19.1-f1, on
+# lets fail, every write of the first boot after each earlier release, and of the first save after 1.19.1-f2, on
 # the images ../upgrade.py kept in SEEDS; it is skipped without them.
-# STEP names a subset: save small slow cycles others migrate erase precise precise-aged precise-double upgrade.
+# STEP names a subset: save small slow cycles others reboot migrate erase precise precise-reboot precise-aged
+# precise-double upgrade.
 # SKIP_BUILD=1 reuses the builds in $OUT. Results (JSON and logs) go to $OUT/results/.
 set -u
 WS=${WS:-/work/ws}
@@ -33,7 +34,8 @@ while [ $# -gt 0 ]; do
 	*) steps+=("$1"); shift ;;
 	esac
 done
-[ ${#steps[@]} -eq 0 ] && steps=(save small slow cycles others migrate erase precise precise-aged precise-double upgrade)
+[ ${#steps[@]} -eq 0 ] && steps=(save small slow cycles others reboot migrate erase precise precise-reboot precise-aged
+	precise-double upgrade)
 
 if [ "${SKIP_BUILD:-0}" != 1 ]; then
 	bash "$HERE/build.sh" || { echo "build failed"; exit 1; }
@@ -76,6 +78,9 @@ for s in "${steps[@]}"; do
 	slow) torture slow rep-slow "$FN" save $((CUTS / 5)) ;;
 	cycles) torture cycles rep-cycles "$FN" save $((CUTS / 5)) ;;
 	others) torture others rep "$FN" others $((CUTS / 10)) ;;
+	reboot)
+		torture reboot rep "$FN" reboot $((CUTS / 10))
+		torture reboot-slow rep-slow "$FN" reboot $((CUTS / 10)) ;;
 	migrate)
 		torture migrate rep "$FN" migrate $((CUTS / 30))
 		torture migrate-slow rep-slow "$FN" migrate $((CUTS / 30)) ;;
@@ -86,6 +91,7 @@ for s in "${steps[@]}"; do
 		precise precise rep "$FN" save compact migrate erase
 		precise precise-small rep-small "$FN8" save
 		precise precise-reloc rep-cycles "$FN" reloc ;;
+	precise-reboot) precise precise-reboot rep "$FN" reboot --faults ;;
 	precise-aged)
 		precise precise-aged rep "$FN" save --base "$WORK/save/w00/flash.bin"
 		precise precise-aged-cycles rep-cycles "$FN" save erase --base "$WORK/cycles/w00/flash.bin" ;;
@@ -94,12 +100,12 @@ for s in "${steps[@]}"; do
 		precise precise-double-orphan rep-cycles "$FN" save --base-cut "$R" --cut-at orphan
 		precise precise-double-rename rep-cycles "$FN" save --base-cut "$R" --cut-at before-rename ;;
 	upgrade)
-		for r in f1 f2 f183 f190 f191; do
+		for r in f1 f2 f183 f190 f191 f191f2; do
 			[ -f "$SEEDS/upgrade-$r-on/seed.bin" ] || { echo "upgrade from $r skipped: no image in $SEEDS"; continue; }
 			precise "upgrade-$r" rep "$FN" upgrade --faults --base "$SEEDS/upgrade-$r-on/seed.bin"
 		done
-		[ -f "$SEEDS/upgrade-f191-on/seed.bin" ] &&
-			precise upgrade-f191-save rep "$FN" save --faults --base "$SEEDS/upgrade-f191-on/seed.bin" ;;
+		[ -f "$SEEDS/upgrade-f191f2-on/seed.bin" ] &&
+			precise upgrade-f191f2-save rep "$FN" save --faults --base "$SEEDS/upgrade-f191f2-on/seed.bin" ;;
 	*) echo "unknown step $s"; exit 2 ;;
 	esac
 done

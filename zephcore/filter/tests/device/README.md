@@ -54,7 +54,7 @@ so at the end. If you have rules you want to keep, write them down first: the to
 of private channels.
 
 Also send `ver`. An image of this fork answers with a version ending in `-f<N>`, such as
-`1.19.1-zephcore-f2 (Build: <date>)`; one without it is upstream ZephCore, whose own dead-pair filter answers
+`1.19.2-zephcore-f1 (Build: <date>)`; one without it is upstream ZephCore, whose own dead-pair filter answers
 `filter` with a line such as `> on, pairs 0/128, dead 0, ...`. So does `1.19.1-zephcore-f1`, the one release
 whose command for this filter is `jfilter`; this tool does not drive it. From `1.19.1-zephcore-f2` on, `jfilter`
 is an alias of `filter`.
@@ -68,7 +68,8 @@ python3 zephcore/filter/tests/device/check.py --port /dev/ttyACM0
 (`/dev/cu.usbmodem...` on macOS, `COM5` on Windows.) Nothing else may have the port open. It takes
 about 15 minutes, longer on a slow USB-serial bridge. While it runs it:
 
-- types about 1200 commands and reboots the board about 8 times with `reboot` (the USB port goes away
+- types about 1200 commands and reboots the board about 8 times with `reboot`, also right after an edit, which must
+  survive (the USB port goes away
   and comes back; the tool waits up to 30 s for the same port name to reappear);
 - sets the node name to `<name>-fc` and back;
 - adds temporary regions with `region put` (RAM only; removed at the end and gone after any reboot);
@@ -149,8 +150,8 @@ send `filter on` before items 1 to 7 and `filter off` after them to return to th
    the core decrypting with it, and `onGroupDataRecv` judging the decrypted text.
 4. **The advert limiter.** `filter ratelimit advert 1`, wait 30 minutes. Expect `filter ratelimit` to
    show `cache N` growing as nodes advertise, and `filter` to show `limiter M` above 0 once a node's
-   second advert arrives within the hour; in the packet log such an advert has an `RX` line and no `TX`
-   line. Restore with `filter ratelimit advert 0`. First execution on hardware of: the per-origin window
+   second advert arrives within the hour, with `filter off` too; in the packet log such an advert has an `RX` line
+   and no `TX` line. Restore with `filter ratelimit advert 0`. First execution on hardware of: the per-origin window
    (`onForwardAllowed`, `AdvertLimiter`) on real adverts.
 5. **Remote admin.** From a companion app, log in to the repeater as admin and send `filter`,
    `filter add type=advert hsize=4`, `filter list`, and `filter del 0` as CLI commands. Expect the same
@@ -169,8 +170,8 @@ send `filter on` before items 1 to 7 and `filter off` after them to return to th
 8. **A power cut.** Send `filter add type=advert hsize=4`, wait 10 seconds, remove all power (USB and
    battery) for 10 seconds, power up: `filter list` shows the rule. Then send
    `filter add type=ack hsize=4` and remove power within one second: after power-up rule 0 is there and
-   rule 1 is not (an edit is saved about 3 seconds after the latest change), and `filter` answers
-   normally. Clean up with `filter clear`. First execution on hardware of: the filter file written by
+   rule 1 is not (an edit is saved about 3 seconds after the latest change, or before a `reboot`), and `filter`
+   answers normally. Clean up with `filter clear`. First execution on hardware of: the filter file written by
    atomic replace on real flash, interrupted by a real power loss (the native build models a power cut
    as killing the process, with no half-programmed flash pages).
 
@@ -215,17 +216,22 @@ bash zephcore/filter/tests/device/nativesim/run.sh           # SKIP_BUILD=1 to r
 bash zephcore/filter/tests/device/nativesim/run.sh upgrade   # only the upgrade and downgrade step
 ```
 
-The upgrade step (`nativesim/upgrade.py`, about 25 min with its 4 jobs) takes one flash image from firmware to
-firmware, as when a board is flashed: 1.18.2-f1, 1.18.2-f2, 1.18.3-f1, 1.19.0-f1, 1.19.1-f1, or plain ZephCore
-1.19.1, then this version, and back. The settings are typed on the old release. Each step compares the console's
+With `SKIP_BUILD=1`, several `run.sh` with different steps can run at the same time: the head of the script names them.
+Not `roles` beside the mesh simulation: both use TCP port 5000.
+
+The upgrade step (`nativesim/upgrade.py`, about 40 min with its 4 jobs) takes one flash image from firmware to
+firmware, as when a board is flashed: 1.18.2-f1, 1.18.2-f2, 1.18.3-f1, 1.19.0-f1, 1.19.1-f1, 1.19.1-f2, or plain
+ZephCore 1.19.1 or 1.19.2, then this version, and back. The settings are typed on the old release. Each step compares the console's
 view of the filter (status, every rule in full, every channel, dead pairs, and scorer), the repeater's other
 settings (name, radio, passwords, regions, contacts, ...), and the saved files. It covers:
 
 - **upgrades** with 32 rules, 32 channels, and the filter on or off, then a reboot, edits, and a power cycle:
   `<base>/filter` (1.18.2) is copied to `<base>/jfilter` and stays, `<base>/filter_cfg` (1.18.3-f1 and
-  1.19.0-f1) is deleted once `jfilter` holds its bytes, and `jfilter` (1.19.1-f1) is used as it is; also a node
-  never configured, every release in turn, a detour through plain ZephCore 1.19.1, and a build with the
+  1.19.0-f1) is deleted once `jfilter` holds its bytes, and `jfilter` (1.19.1-f1 and -f2) is used as it is; also a
+  node never configured, every release in turn, a detour through plain ZephCore 1.19.1 or 1.19.2, and a build with the
   capacities of a board with 64 KB of RAM;
+- **a node saved with the filter off**, but with an advert window, dead pairs, and the scorer set: with packets, that
+  they did nothing on the old release, work on this one, and that the rules stay off;
 - **ZephCore's own filter** used before: its table and its switch in `prefs.json` stay as they are;
 - **trouble in the first boot and save**: a full volume, and file system calls that fail (under gdb);
 - **going back** to every older firmware, with and without edits there, and returning, for each way a node can
@@ -235,23 +241,26 @@ settings (name, radio, passwords, regions, contacts, ...), and the saved files. 
 `--only NAME` runs the scenarios whose names start so. Power cuts at every flash write of the first boot are
 `nativesim/powercut/run.sh upgrade`, on the images this step leaves.
 
-It needs seven more builds: `rep-inject-small`, `up-inject` (from the unmodified tree below), `old-f1`,
-`old-f2`, `old-f183`, `old-f190`, and `old-f191`. 1.19.1-f1 has this tree's Zephyr pin, so its tree goes beside
-`zephyr/` (`F191_TREE`, default `/work/ws/zephcore-f191`). The older pairs each need a west workspace at their
-own pin, outside the main one, with their trees exported from the host: 1.18.2-f1 and -f2 (`OLD_WS`, default
-`/work/ws182`), and 1.18.3-f1 and 1.19.0-f1 (`OLD19_WS`, default `/work/ws190`):
+It needs nine more builds: `rep-inject-small`, `up-inject` (from the unmodified tree below), `up-f191`, `old-f1`,
+`old-f2`, `old-f183`, `old-f190`, `old-f191`, and `old-f191f2`. The older releases need a west workspace at their own
+Zephyr pin, outside the main one, with their trees exported from the host: 1.18.2-f1 and -f2 (`OLD_WS`, default
+`/work/ws182`), 1.18.3-f1 and 1.19.0-f1 (`OLD19_WS`, default `/work/ws190`), and 1.19.1-f1, 1.19.1-f2, and ZephCore
+1.19.1 (`OLD191_WS`, default `/work/ws191`):
 
 ```sh
-git archive 1.18.2-zephcore-f2 zephcore | docker exec -i <container> sh -c 'mkdir -p /work/ws182 && tar x -C /work/ws182'
-git archive 1.18.2-zephcore-f1 zephcore | docker exec -i <container> sh -c 'mkdir -p /tmp/f1 && tar x -C /tmp/f1 &&
-  mv /tmp/f1/zephcore /work/ws182/zephcore-f1'
-git archive 1.19.0-zephcore-f1 zephcore | docker exec -i <container> sh -c 'mkdir -p /work/ws190 && tar x -C /work/ws190'
-git archive 1.18.3-zephcore-f1 zephcore | docker exec -i <container> sh -c 'mkdir -p /tmp/f183 && tar x -C /tmp/f183 &&
-  mv /tmp/f183/zephcore /work/ws190/zephcore-f183'
-git archive 1.19.1-zephcore-f1 zephcore | docker exec -i <container> sh -c 'mkdir -p /tmp/f191 && tar x -C /tmp/f191 &&
-  mv /tmp/f191/zephcore /work/ws/zephcore-f191'
-docker exec <container> sh -c 'cd /work/ws182 && west init -l zephcore && west update --narrow -o=--depth=1'
-docker exec <container> sh -c 'cd /work/ws190 && west init -l zephcore && west update --narrow -o=--depth=1'
+docker exec <container> mkdir -p /work/ws182 /work/ws190 /work/ws191
+put() { git archive $1 zephcore | docker exec -i <container> tar x -C /work/$2 --one-top-level=$3 --strip-components=1; }
+put 1.18.2-zephcore-f2 ws182 zephcore        # `zephcore` is the workspace's manifest
+put 1.18.2-zephcore-f1 ws182 zephcore-f1
+put 1.19.0-zephcore-f1 ws190 zephcore
+put 1.18.3-zephcore-f1 ws190 zephcore-f183
+put 1.19.1-zephcore-f2 ws191 zephcore
+put 1.19.1-zephcore-f1 ws191 zephcore-f191
+put 1.19.1-zephcore ws191 zephcore-up191
+put 1.19.2-zephcore ws zephcore-up           # the unmodified tree below
+for w in ws182 ws190 ws191; do
+  docker exec <container> sh -c "cd /work/$w && west init -l zephcore && west update --narrow -o=--depth=1"
+done
 ```
 
 A native build needs only a few of the modules: before `west update`, `west config manifest.project-filter --
@@ -260,14 +269,13 @@ cuts the download to about 1.5 GB per workspace. Without these builds the step i
 
 The dead-pair step (`nativesim/deadpairs.py`, about 9 minutes) runs plain ZephCore until its own filter has saved a
 dead pair, then this firmware on the same flash image, on accelerated time: about 15 simulated hours for each of
-two cases, ZephCore's filter left on and left off. It checks every verdict on flood requests and logins (refused,
-let through once an hour, and relayed again after an answer), with counters equal to `filter_native`'s, and that
-ZephCore's table and switch are unchanged at the end. It needs `up-inject` too.
+two cases: ZephCore's filter left on and this one's rules on, and both off. It checks every verdict on flood requests
+and logins (refused, let through once an hour, and relayed again after an answer), with counters equal to
+`filter_native`'s, and that ZephCore's table and switch are unchanged at the end. It needs `up-inject` too.
 
-The room-server and companion comparison needs an unmodified tree beside `zephyr/`, exported once from
-the host with full paths, so `.gitattributes` still checks the loramac-node patches out with CRLF:
-`git archive HEAD zephcore | docker exec -i <container> sh -c 'mkdir -p /tmp/up && tar x -C /tmp/up &&
-mv /tmp/up/zephcore /work/ws/zephcore-up'`.
+The comparison of the room server, the companion, and a repeater without the filter needs ZephCore's own tree of this
+version beside `zephyr/`, as `/work/ws/zephcore-up`: see `put` above. `git archive` of the path `zephcore` keeps the
+CRLF that `.gitattributes` gives the loramac-node patches.
 
 The repeater is checked at the default capacity and, as `rep-inject-small`, at the small-RAM one (8 rules,
 8 channels, 64-byte advert buckets, and no spam scorer, set with `-DCONFIG_ZEPHCORE_FILTER_*`), each against a

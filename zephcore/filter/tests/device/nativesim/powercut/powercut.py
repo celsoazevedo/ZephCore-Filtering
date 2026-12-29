@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Power cuts against the packet filter's saved settings, on the native_sim repeater.
 
-    powercut.py torture --kind save|others|migrate|erase --cuts N [--workers W] [--seed S] COMMON
-    powercut.py precise --target save|compact|reloc|migrate|erase|upgrade [--base IMG | --base-cut DIR [--cut-at K]]
+    powercut.py torture --kind save|others|reboot|migrate|erase --cuts N [--workers W] [--seed S] COMMON
+    powercut.py precise --target save|compact|reloc|reboot|migrate|erase|upgrade [--base IMG | --base-cut DIR [--cut-at K]]
                         [--live-only | --replayed] [--faults] [--workers W] [--seed S] COMMON
     powercut.py replay VIOLATION_DIR [--repeat N] --exe EXE --fn FN --lfsimg TOOL --workdir DIR
 
@@ -21,6 +21,8 @@ types a random edit burst and cuts power at a random moment: 60% between 2.9 and
   save     filter edits only
   others   filter edits mixed with `setperm` (ACL saved 5 s later, arranged to fall due with the filter save)
            and `set name` typed just before the save; the node name is checked too
+  reboot   edits, some with `setperm`, then `reboot`, which writes what is unsaved 2 s later: cut around that write,
+           or not cut, and then everything must be saved
   migrate  no jfilter, and the old file <base>/filter of f2 or <base>/filter_cfg of 1.18.3-f1 to 1.19.0-f1; the
            cut lands in the boot that moves it to jfilter, then deletes filter_cfg; the old file stays as it was
   erase    `erase` (format and reboot), with or without unsaved edits, cut at a random moment after it
@@ -30,11 +32,12 @@ bits half programmed, an erase half done) are built offline from the record and 
   save     a save of a configuration near capacity
   compact  the first save that compacts the directory's metadata pair
   reloc    the first save that relocates it (use the rep-cycles build)
+  reboot   what `reboot` writes before it restarts, with an edit and a `setperm` unsaved
   migrate  the boot that moves <base>/filter to jfilter
   erase    `erase`: the format of the whole volume
   upgrade  the whole boot, from power-on, of an image an older release left (--base, made by ../upgrade.py)
 With --faults, each write and erase in turn also returns -EIO, once and with every later one: the boot still shows
-the settings, and the next one has them.
+the settings, and the next one has them; and `reboot` still restarts.
 """
 
 import argparse
@@ -289,6 +292,64 @@ class Worker:
 			self.names = {name_old} | ({new_name} if new_name else set())
 		return True
 
+	# -- one cut around what `reboot` writes
+
+	def cycle_reboot(self):
+		rng = self.rng
+		self.newlog()
+		self.img.copy_to(self.dir / "pre.bin")
+		self.model.load(self.saved)
+		con = self.t.boot()
+		fail = check_boot(con, self.t, self.model, full=(self.cycle % self.a.full_every == 0))
+		if fail:
+			self.violation("after the previous cut: " + fail, {})
+			return False
+		steps = []
+		if rng.random() < 0.6:
+			steps.append(("setperm %s %d" % (pl.rbytes(rng, 32).hex(), rng.randint(0, 3)), None))
+		for _ in range(self.gen.burst_len()):
+			c = self.gen.next_cmd()
+			steps.append((c, self.model.cmd(c)))
+		for line, want in steps:
+			send(con, line, want, self.t)
+		s_new = self.model.saved()
+		r = rng.random()
+		delay = None if r < 0.3 else rng.uniform(1.95, 2.15) if r < 0.85 else rng.uniform(0, 2.4)
+		t0 = time.monotonic()
+		killer = self.t.kill_at(t0 + delay) if delay is not None else None
+		try:
+			con.cmd("reboot")
+		except (devlib.LinkClosed, devlib.CheckError, OSError):
+			pass
+		restarted = self.t.wait_dead(8)
+		if killer:
+			killer.join()
+		cut = killer is not None and killer.t_kill is not None
+		self.t.kill()
+		self.img.copy_to(self.dir / "post.bin")
+		info = {"steps": [s[0] for s in steps] + ["reboot"], "delay": delay, "cut": cut}
+		if not restarted:
+			self.violation("no restart within 8 s of `reboot`", info)
+			return False
+		try:
+			files = self.img.ls()
+			cfg = self.img.get(pl.CFG)
+		except devlib.CheckError as e:
+			self.violation("volume does not mount after the cut: %s" % e, info)
+			return False
+		if cfg not in ((self.saved, s_new) if cut else (s_new,)) or any(
+				p not in files for p in ("/repeater/_main.id", "/repeater/prefs.json")):
+			self.violation("jfilter is %s; old %s, new %s; %s" % (pl.hexs(cfg), pl.hexs(self.saved), pl.hexs(s_new),
+									     "cut" if cut else "not cut"), info)
+			return False
+		outcome = "same" if self.saved == s_new else "new" if cfg == s_new else "old"
+		self.prev = {"w": self.wid, "c": self.cycle, "kind": "reboot", "outcome": outcome, "delay": delay, "cut": cut,
+			     "tmp": pl.TMP in files}
+		self.rec.add(self.prev)
+		self.prev = dict(self.prev, steps=info["steps"])
+		self.saved = cfg
+		return True
+
 	# -- one cut in the boot that moves the old file
 
 	def mig_image(self, source):
@@ -484,6 +545,8 @@ class Worker:
 				kind = self.a.kind
 				if kind in ("save", "others"):
 					good = self.cycle_save(kind == "others")
+				elif kind == "reboot":
+					good = self.cycle_reboot()
 				elif kind == "migrate":
 					good = self.cycle_migrate()
 				else:
@@ -500,7 +563,7 @@ class Worker:
 			ok += good
 			if not good:
 				self.setup(fresh=True)
-		if self.a.kind in ("save", "others"):
+		if self.a.kind in ("save", "others", "reboot"):
 			# the last cut's image, booted as every other one was at the start of the next cycle
 			self.cycle += 1
 			self.newlog()
@@ -547,8 +610,10 @@ def summarize_torture(a, recs, elapsed):
 			bins[b][r["outcome"]] += 1
 		out["by_delay"] = dict(sorted(bins.items()))
 		out["sizes"] = sorted({r.get("n_new") for r in cuts if r.get("n_new")})[-3:]
-	if a.kind == "migrate":
+	if a.kind in ("migrate", "reboot"):
 		out["tmp_left"] = sum(1 for r in cuts if r.get("tmp"))
+	if a.kind == "reboot":
+		out["not_cut"] = sum(1 for r in cuts if r.get("cut") is False)
 	if a.kind == "erase":
 		out["unmountable"] = sum(1 for r in cuts if r.get("mountable") is False)
 		out["with_pending_edits"] = sum(1 for r in cuts if r.get("pending"))
@@ -631,7 +696,9 @@ class Precise:
 		self.local = threading.local()
 		self.results = []
 		self.lock = threading.Lock()
-		self.arm = {"upgrade": "", "erase": "RepeaterDataStore::formatFileSystem"}.get(target, "filterFileSave")
+		self.arm = {"upgrade": "", "erase": "RepeaterDataStore::formatFileSystem",
+			    "reboot": "RepeaterMesh::flushPendingWrites"}.get(target, "filterFileSave")
+		self.acl = None            # reboot: the contacts' file before and after
 		self.source = pl.OLD if target == "migrate" else pl.CFG       # where the settings are before the ops
 		self.others = {}           # files that must stay as they are
 
@@ -695,6 +762,14 @@ class Precise:
 		m.cmd(self.trigger_line)
 		self.s_new = m.saved()
 
+	def trigger(self, con):
+		"""Type what starts the armed call."""
+		lines = [self.trigger_line]
+		if self.target == "reboot":
+			lines = ["setperm %s 3" % ("5a" * 32), self.trigger_line, "reboot"]
+		for line in lines:
+			con.cmd(line, timeout=10)
+
 	def allowed(self):
 		if self.source != pl.CFG:
 			return {"old": None, "new": self.s_old}
@@ -723,7 +798,7 @@ class Precise:
 			if self.trigger_line:
 				con = t.boot(prefix=prefix, env=env)
 				try:
-					con.cmd(self.trigger_line, timeout=10)
+					self.trigger(con)
 				except (devlib.LinkClosed, devlib.CheckError, OSError):
 					pass
 			else:
@@ -737,7 +812,10 @@ class Precise:
 					time.sleep(0.2)
 					break
 				time.sleep(0.05)
-			if fail_at >= 0:
+			if fail_at >= 0 and self.target == "reboot":
+				if not t.wait_dead(10):
+					fail = "no restart"
+			elif fail_at >= 0:
 				m = self.model()
 				m.load(self.s_old)
 				if self.trigger_line:
@@ -780,6 +858,10 @@ class Precise:
 		post = bytearray(self.pre.read_bytes())
 		pl.apply_ops(post, ops)
 		self.post_matches = bytes(post) == flash.read_bytes()
+		if self.target == "reboot":
+			self.acl = [pl.Image(self.a.lfsimg, p).get(pl.ACL) for p in (self.pre, flash)]
+			if self.acl[0] == self.acl[1]:
+				raise HarnessError("`reboot` wrote no contacts")
 		self.kinds = kinds
 		self.searched = i + 1
 		(self.dir / "ops.jsonl").write_text("".join(json.dumps(o) + "\n" for o in ops))
@@ -817,6 +899,8 @@ class Precise:
 			changed = [p for p, d in self.others.items() if img.get(p) != d]
 			if changed:
 				return dict(res, outcome="VIOLATION", what="changed: %s" % " ".join(changed))
+			if self.acl and img.get(pl.ACL) not in self.acl:
+				return dict(res, outcome="VIOLATION", what="the contacts' file is neither the old nor the new one")
 			res["outcome"] = outcome
 			m.load(state)
 			con = t.boot()
@@ -865,6 +949,8 @@ class Precise:
 		res["replay_exact"] = same and bytes(expect) == flash.read_bytes()
 		v = self.verify(flash, "live-k%03d" % k)
 		res.update({x: v[x] for x in v if x != "name"})
+		if self.target == "reboot" and k == len(self.ops) and res["outcome"] == "old":
+			return dict(res, outcome="VIOLATION", what="not saved by the end of what `reboot` writes")
 		if res["outcome"] not in ("VIOLATION", "harness"):
 			shutil.rmtree(jobdir, ignore_errors=True)
 		return res
@@ -1120,7 +1206,7 @@ def main():
 
 	t = sub.add_parser("torture")
 	common(t)
-	t.add_argument("--kind", choices=["save", "others", "migrate", "erase"], default="save")
+	t.add_argument("--kind", choices=["save", "others", "reboot", "migrate", "erase"], default="save")
 	t.add_argument("--cuts", type=int, default=100)
 	t.add_argument("--full-every", type=int, default=10, help="compare every rule and channel every Nth boot")
 	w = sub.add_parser("torture-worker")
@@ -1131,7 +1217,7 @@ def main():
 	w.add_argument("--full-every", type=int, default=10)
 	p = sub.add_parser("precise")
 	common(p)
-	p.add_argument("--target", nargs="+", choices=["save", "compact", "reloc", "migrate", "erase", "upgrade"],
+	p.add_argument("--target", nargs="+", choices=["save", "compact", "reloc", "reboot", "migrate", "erase", "upgrade"],
 		       default=["save"])
 	p.add_argument("--live-only", action="store_true", help="skip the torn-op images built offline")
 	p.add_argument("--replayed", action="store_true", help="cut points only, their images built from the record")

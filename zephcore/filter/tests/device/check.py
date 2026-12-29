@@ -12,12 +12,15 @@ Groups (--only, comma-separated; default: every group the target supports):
   replies    recorded reference sessions (tests/differential/sessions) replayed on the console, byte
              for byte; prefixes that depend only on `filter` and `region` commands
   generated  cli-only sequences from the fuzzer's generator, expected replies from filter_native
-  persist    save delay and power-cut boundary, one write per burst, `reboot` after an edit, first
-             boot (the filter off), `filter on` kept across a restart, saved bytes against filter_native
+  persist    save delay and power-cut boundary, one write per burst, first boot (the filter off), `filter on`
+             kept across a restart, saved bytes against filter_native
+  flush      `reboot` writes the pending save first: typed at once after an edit, at the end of a pasted script,
+             after a save, with nothing to save, and with edits typed after it
   extras     dead pairs, the spam scorer, `insert`, `replace`, src= and rssi=: replies and their length, what is
              saved and that it reloads, the file without an extension block again when all are at the defaults
   capacity   32 rules and 32 channels at maximum length, saved and reloaded
-  erase      factory reset (back to the filter off), and an edit followed quickly by `erase`
+  erase      factory reset (back to the filter off), an edit followed quickly by `erase`, and edits between
+             `erase` and its reboot
   damaged    damaged filter files at boot, with and without an extension block (native only: the flash image
              is edited offline)
   rx         injected packets through the receive hooks (native build with the lora_inject radio)
@@ -662,23 +665,6 @@ def persist_native(ctx):
         res.check("power-cut boundary within 3.0 s +- 0.15 s", 2.85 <= lo and hi <= 3.15,
                   "boundary %.3f..%.3f s" % (lo, hi))
 
-    # `reboot` typed after an edit: the reboot runs 2 s after the command
-    for wait, want in ((0.0, False), (1.5, True), (3.6, True)):
-        t.stop()
-        t.file_rm()
-        ctx.boot()
-        t0 = ctx.cmd("filter add type=path").t_reply
-        time.sleep(max(0.0, wait - (time.monotonic() - t0)))
-        mark = t.out_mark()
-        rr = ctx.cmd("reboot")
-        exited = t.wait_exit(8)
-        saved_before = t.saves_since(mark)
-        ctx.boot()
-        kept = ctx.cmd("filter list").s == "0: drop type=path"
-        res.check("`reboot` %.1f s after an edit %s it" % (wait, "keeps" if want else "loses"),
-                  exited and kept == want and rr.s == "OK - rebooting",
-                  "reply %r, exited %r, kept %r, saves before exit %r" % (rr.s, exited, kept, saved_before))
-
     persist_full_volume(ctx)
 
     # saved bytes against filter_native, for a varied set of edits
@@ -761,30 +747,7 @@ def persist_serial(ctx):
     res.info("method", "restarts use the `reboot` command, which runs 2 s after it is typed; there is no "
              "power cut and no flash access on a serial port")
     logs_on_console = any("Saved filter" in l for _, l in ctx.con.logs)
-
-    def edit_then_reboot(wait):
-        reset_fresh(ctx.con)
-        time.sleep(SAVE_DELAY_S + 0.6)
-        t0 = ctx.cmd("filter add type=ack hsize=4").t_reply
-        time.sleep(max(0.0, wait - (time.monotonic() - t0)))   # measured from the reply, not the drain
-        ctx.restart()
-        return ctx.cmd("filter list").s == "0: drop type=ack hsize=4"
-
     ctx.dirty = True
-    res.check("edit kept by `reboot` typed 3.5 s later", edit_then_reboot(3.5), "edit lost")
-    res.check("edit lost by `reboot` typed at once (reboot runs 2 s later, save is due at 3 s)",
-              not edit_then_reboot(0.0), "edit survived")
-    lo, hi = 0.0, 3.5
-    for _ in range(4):
-        mid = (lo + hi) / 2
-        if edit_then_reboot(mid):
-            hi = mid
-        else:
-            lo = mid
-    res.info("reboot boundary", "an edit survives `reboot` typed %.2f..%.2f s after its reply (expected about "
-             "0.95 s: 3 s save delay minus the 2 s reboot delay and ZephyrBoard::reboot()'s 50 ms)" % (lo, hi))
-    res.check("reboot boundary near 1 s", 0.6 <= lo and hi <= 1.5, "%.2f..%.2f s" % (lo, hi))
-
     reset_fresh(ctx.con)
     time.sleep(SAVE_DELAY_S + 0.6)
     r = ctx.cmd("filter on").s
@@ -807,6 +770,115 @@ def persist_serial(ctx):
     else:
         res.skip("one write per burst", "the firmware does not log to this console (release builds log "
                  "nothing); observable on the native build")
+
+
+# ---------------------------------------------------------------- `reboot` with a save pending
+
+def paste(ctx, lines):
+    """Lines sent in one go, as a terminal pastes them, the last of which ends the link. Returns the console text."""
+    con = ctx.con
+    text = con.drain(quiet=0.05)
+    data = b"".join(l.encode() + b"\r" for l in lines)
+    try:
+        for i in range(0, len(data), 64):
+            con.send_raw(data[i:i + 64])
+            while con.pump(0.0):
+                pass
+        end = time.monotonic() + 15
+        while time.monotonic() < end:
+            con.pump(0.1)
+    except LinkClosed:
+        pass
+    return text + con.clean
+
+
+def check_flush(ctx):
+    """RepeaterMesh::flushPendingWrites(): a clean reboot writes the filter's pending save first."""
+    res = ctx.res
+    res.group = "flush"
+    t = ctx.t
+    ctx.dirty = True
+
+    def fresh():
+        if ctx.native:
+            ctx.fresh_boot()
+        else:
+            reset_fresh(ctx.con)
+        ctx.wait_saved()
+
+    def restart(before=()):
+        """`reboot`, then the lines of `before` within its 2 s; the state after the boot, and the writes since."""
+        mark = t.out_mark() if ctx.native else None
+        if not ctx.native:
+            if before:
+                raise CheckError("not on a serial port")
+            ctx.restart()
+            return filter_snapshot(ctx.con), None
+        r = ctx.cmd("reboot")
+        for c in before:
+            ctx.cmd(c)
+        if r.s != "OK - rebooting" or not t.wait_exit(8):
+            res.check("`reboot` restarts the firmware", False, repr(r.s))
+        saves = t.saves_since(mark)
+        ctx.boot()
+        return filter_snapshot(ctx.con), saves
+
+    for wait, writes in ((0.0, 1), (1.5, 1), (3.6, 0)):
+        fresh()
+        t0 = ctx.cmd("filter add type=ack hsize=4").t_reply
+        time.sleep(max(0.0, wait - (time.monotonic() - t0)))    # measured from the reply, not the drain
+        snap, saves = restart()
+        res.check("`reboot` %.1f s after an edit keeps it" % wait, snap["rules"] == ["0: drop type=ack hsize=4"], repr(snap))
+        if saves is not None:
+            res.check("and writes %s" % ("once" if writes else "nothing more"), len(saves) == writes, "saves %r" % saves)
+
+    fresh()
+    ctx.cmd("filter on")
+    ctx.cmd("filter add type=advert hsize=4")
+    ctx.wait_saved()
+    for c in ("filter disable 0", "filter chan add #flushed", "filter ratelimit advert 5", "filter deadpair on",
+              "filter add type=path hsize=4", "filter add type=ack hsize=4", "filter disable 2", "filter off",
+              "filter enable all"):
+        ctx.cmd(c)
+    want = filter_snapshot(ctx.con)
+    res.check("`filter enable all` enables every rule and the rules", want["on"] is True and
+              want["rules"] == ["0: drop type=advert hsize=4", "1: drop type=path hsize=4", "2: drop type=ack hsize=4"], repr(want))
+    snap, saves = restart()
+    res.expect("edits, their save, more edits, and `reboot`: everything is kept", snap, want)
+    if saves is not None:
+        res.check("the later edits are written once", len(saves) == 1, "saves %r" % saves)
+        _, saves = restart()
+        res.check("`reboot` with nothing to save writes nothing", saves == [], "saves %r" % saves)
+
+    fresh()
+    script = ["filter clear", "filter chan add #pasted", "filter ratelimit advert 48", "filter deadpair on", "filter on"]
+    script += ["filter add type=txt hsize=4 hops=%d" % i for i in range(ctx.caps[0] - 1)]
+    script += ["filter add chan=#pasted text=^x|y$", "reboot"]
+    if ctx.native:
+        text = paste(ctx, script)
+        exited = t.wait_exit(8)
+        ctx.boot()
+    else:
+        text = paste(ctx, script)
+        exited = True
+        t.stop()
+        time.sleep(4)
+        ctx.con = t.connect()
+    res.check("a pasted script of %d lines that ends in `reboot`: every line answered OK" % len(script),
+              exited and text.count(b"  -> OK") == len(script), "%d of %d" % (text.count(b"  -> OK"), len(script)))
+    snap = filter_snapshot(ctx.con)
+    rules = ["%d: drop type=txt hops=[%d,%d] hsize=4" % (i, i, i) for i in range(ctx.caps[0] - 1)]
+    rules += ["%d: drop chan=#pasted text=^x|y$" % (ctx.caps[0] - 1)]
+    res.check("and all of it is kept", snap["on"] is True and snap["hours"] == 48 and snap["deadpair"] and
+              snap["rules"] == rules and [c.split(":")[1] for c in snap["chans"]] == ["Public", "#pasted"], repr(snap))
+
+    if ctx.native:
+        fresh()
+        ctx.cmd("filter add type=ack hsize=4")
+        snap, saves = restart(["filter add type=path hsize=4", "filter on"])
+        res.check("edits typed between `reboot` and the restart are kept too", snap["on"] is True and
+                  snap["rules"] == ["0: drop type=ack hsize=4", "1: drop type=path hsize=4"], repr(snap))
+        res.check("in one write", len(saves) == 1, "saves %r" % saves)
 
 
 # ---------------------------------------------------------------- dead pairs, spam scorer, insert, replace, src=, rssi=
@@ -1123,9 +1195,12 @@ def check_erase(ctx):
     t = ctx.t
     ctx.dirty = True
 
-    def do_erase():
+    def do_erase(then=()):
+        """`erase`, then the lines of `then` before its reboot."""
         mark = t.out_mark() if ctx.native else None
         r = ctx.cmd("erase")
+        for c in then:
+            ctx.cmd(c)
         ok = r.s == "File system erase: OK - rebooting"
         if ctx.native:
             exited = t.wait_exit(8)
@@ -1176,6 +1251,32 @@ def check_erase(ctx):
         if ctx.native:
             res.check("edit then `erase` %.1f s later: nothing saved between erase and reboot" % delay,
                       saves == [], "saves at %r" % saves)
+
+    if not ctx.native:
+        return
+    # an edit after `erase` is written before its reboot, onto the new volume. The next boot keeps that volume only if
+    # it holds this role's data, such as the prefs `set name` writes; else it formats again
+    old = ["filter on", "filter add type=advert hsize=4", "filter chan add #erased", "filter ratelimit advert 9",
+           "filter deadpair on"]
+    for name in (False, True):
+        for c in old:
+            ctx.cmd(c)
+        ctx.wait_saved()
+        ctx.cmd("filter add type=path hsize=4")
+        ok, saves, reply = do_erase((["set name erased"] if name else []) + ["filter", "filter add type=ack hsize=4"])
+        what = "edit, `erase`, %san edit" % ("`set name`, " if name else "")
+        res.check(what + ": the edit is written before the reboot", ok and len(saves) == 1, "saves %r" % saves)
+        snap = filter_snapshot(ctx.con)
+        if name:
+            res.check(what + ": only the last edit is there", snap["rules"] == ["0: drop type=ack hsize=4"] and
+                      not snap["on"] and snap["hours"] == 0 and not snap["deadpair"] and snap["chans"] == [], repr(snap))
+            res.expect(what + ": and the name", ctx.cmd("get name").s, "> erased")
+        else:
+            res.check(what + ": the filter is a fresh node's", is_fresh(snap), repr(snap))
+    ctx.cmd("erase")
+    t.wait_exit(8)
+    ctx.boot()
+    ctx.wait_saved()
 
 
 # ---------------------------------------------------------------- damaged files
@@ -1588,16 +1689,30 @@ def check_rx(ctx):
               repr(st))
     res.expect("ratelimit clear", ctx.cmd("filter ratelimit clear").s, "OK - advert cache cleared")
     res.check("after clear the node's advert is relayed again", radio.send(advert(1800000200)), "not relayed")
-    # off: the window is kept but limits nothing, not even an origin already cached
+    # `filter off` stops the rules only: the window goes on limiting
     before = parse_status(ctx.cmd("filter").s)
+    ctx.cmd("filter add type=advert,msg")
     res.expect("filter off with the window set", ctx.cmd("filter off").s, "OK - filter off")
-    res.check("off: the cached node's next advert within the window is relayed", radio.send(advert(1800000300)),
-              "not relayed")
+    res.check("off: the cached node's next advert within the window is dropped", not radio.send(advert(1800000300)),
+              "relayed")
     st = parse_status(ctx.cmd("filter").s)
-    res.check("off: cache and limiter count unchanged", before and st and st["cache"] == before["cache"] == 1 and
-              st["limiter"] == before["limiter"], "before %r, after %r" % (before, st))
-    ctx.cmd("filter on")
+    res.check("off: the limiter counted it", before and st and st["cache"] == before["cache"] == 1 and
+              st["limiter"] == before["limiter"] + 1, "before %r, after %r" % (before, st))
+    ctx.cmd("filter ratelimit clear")
+    res.check("off: after clear its advert is relayed, whatever the rules say", radio.send(advert(1800000400)), "not relayed")
+    res.check("off: and so is a message", radio.send(radio.flood_msg()), "not relayed")
+    res.expect("off: the rule counted nothing", ctx.cmd("filter get 0").s, "drop type=advert,msg hits=0 air=0s")
+
+    # dead pairs count with the rules off
     ctx.cmd("filter ratelimit advert 0")
+    ctx.cmd("filter deadpair on")
+    res.check("off: a request is relayed", radio.send(radio.flood_msg(ptype=0)), "not relayed")
+    dp = ctx.cmd("filter deadpair").s
+    res.check("off: and its pair is tracked", (dp or "").startswith("on; pairs 1/"), repr(dp))
+    ctx.cmd("filter deadpair off")
+    ctx.cmd("filter deadpair clear")
+    ctx.cmd("filter clear")
+    ctx.cmd("filter on")
 
 
 def rx_spam(ctx, radio, psk):
@@ -1660,6 +1775,20 @@ def rx_spam(ctx, radio, psk):
     res.check("spam: the last of 8 new names repeating a line is dropped", not sent[-1], "relayed: %r" % sent)
     res.check("spam: the drops are counted", m and int(m.group(5)) == sent.count(False), "%s; relayed %r" %
               (m and m.group(0), sent))
+    # the scorer works, and goes on with what it learned, while the rules are off
+    for c in ("filter add type=txt action=forward", "filter off"):
+        ctx.cmd(c)
+        if fn:
+            fn.cli(c[len("filter "):].encode())
+    res.check("spam: with the rules off the next copy is dropped, whatever a forward rule says",
+              not radio.send(radio.group_text(psk, "xQ7f8Zk9", "cheap watches at example dot com, buy now"), wait=1.5), "relayed")
+    res.check("spam: and a known name's message is relayed", radio.send(radio.group_text(psk, "Regular 4", "dinner?")),
+              "not relayed")
+    same("rules off")
+    for c in ("filter clear", "filter on"):
+        ctx.cmd(c)
+        if fn:
+            fn.cli(c[len("filter "):].encode())
     ctx.cmd("filter spam shadow")
     ctx.cmd("filter spam reset")
     if fn:
@@ -1910,8 +2039,9 @@ def check_remote(ctx):
 # ---------------------------------------------------------------- main
 
 GROUPS = [("dispatch", check_dispatch), ("replies", check_replies), ("generated", check_generated),
-          ("persist", check_persist), ("extras", check_extras), ("capacity", check_capacity), ("erase", check_erase),
-          ("damaged", check_damaged), ("rx", check_rx), ("absent", check_absent), ("remote", check_remote)]
+          ("persist", check_persist), ("flush", check_flush), ("extras", check_extras), ("capacity", check_capacity),
+          ("erase", check_erase), ("damaged", check_damaged), ("rx", check_rx), ("absent", check_absent),
+          ("remote", check_remote)]
 
 
 def main():

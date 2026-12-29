@@ -11,15 +11,15 @@ times real time; --cpu pins them to one host CPU, without which they are slower.
 rule FILTER.md gives, applied to the uptimes the radio logs, and at the end the counters with filter_native's, given
 the same packets at the same uptimes.
 
-  off       plain ZephCore writes a table with a dead pair; then this firmware, its two switches on one at a time:
-            nothing is refused or tracked
-  on        both switches on: requests and logins without an answer are held back after 8 over 2 h, let through
+  off       plain ZephCore writes a table with a dead pair; then this firmware with `filter on` alone: nothing is
+            refused or tracked
+  on        `filter deadpair on`: requests and logins without an answer are held back after 8 over 2 h, let through
             once an hour, and flow again after a reply; answered ones, direct ones, and those to this node are
             never held back; remote admin works; a refused request leaves no twin guard record; a reboot forgets
             the pairs and keeps the switches
   table     after all that <base>/filter and prefs.json's fwd_filter are unchanged, and plain ZephCore, back on the
             same flash, still holds its pair back
-Each runs twice: ZephCore's filter left on, and left off.
+Each runs twice: ZephCore's filter left on, and this one's rules on; and both off.
 """
 
 import argparse
@@ -235,23 +235,20 @@ def scenario_off(node, res, args, p):
     node.boot(args.new)
     res.check("this filter starts off", (node.cmd("filter") or "").startswith("off; rules 0/"))
     p.sent = []
-    for cmds, what in ((["filter deadpair on"], "`filter deadpair on` alone"),
-                       (["filter deadpair off", "filter on"], "`filter on` alone")):
-        for c in cmds:
-            res.expect(c, node.cmd(c), "OK - " + (c[len("filter "):] if "deadpair" in c else c))
-        t0 = node.now()
-        got = []
-        while node.now() - t0 < 160 * MIN:
-            got.append(node.send(p.wire())[1])
-            node.sleep(10)
-        res.check("%s: all %d requests of a silent pair relayed" % (what, len(got)), len(got) > 9 and all(got),
-                  repr(got))
-        m = STATUS_RE.match(node.cmd("filter deadpair") or "")
-        res.check("%s: no pair tracked" % what, m and m.group(2, 3, 4) == ("0", "0", "0"), m and m.group(0))
+    res.expect("filter on", node.cmd("filter on"), "OK - filter on")
+    t0 = node.now()
+    got = []
+    while node.now() - t0 < 160 * MIN:
+        got.append(node.send(p.wire())[1])
+        node.sleep(10)
+    res.check("`filter on` alone: all %d requests of a silent pair relayed" % len(got), len(got) > 9 and all(got), repr(got))
+    m = STATUS_RE.match(node.cmd("filter deadpair") or "")
+    res.check("`filter on` alone: no pair tracked", m and m.group(2, 3, 4) == ("0", "0", "0"), m and m.group(0))
 
 
-def scenario_on(node, res, args, p):
+def scenario_on(node, res, args, p, rules):
     h = node.self_hash
+    rules = "on" if rules else "off"
 
     def at(i):
         return (h + i) & 0xFF
@@ -259,7 +256,8 @@ def scenario_on(node, res, args, p):
     node.fn = devlib.FilterNative(args.filter_native)
     node.fn.raw("self " + bytes([h]).hex())
     node.fn.cli(b"on")
-    res.expect("both switches on", node.cmd("filter deadpair on"), "OK - deadpair on")
+    res.expect("the rules are %s" % rules, node.cmd("filter " + rules), "OK - filter " + rules)
+    res.expect("dead pairs on", node.cmd("filter deadpair on"), "OK - deadpair on")
     login = Pair(ANON, at(0x50), at(0x51))
     asked, asked2 = Pair(REQ, at(0x60), at(0x61)), Pair(REQ, at(0x62), at(0x63))
     answered, logged_in = Pair(REQ, at(0x70), at(0x71)), Pair(ANON, at(0x72), at(0x73))
@@ -268,7 +266,7 @@ def scenario_on(node, res, args, p):
     pairs = [p, login, asked, asked2, answered, logged_in]
 
     t0 = node.now()
-    refused = rounds(node, res, pairs, lambda t: t - t0 > 165 * MIN, answers, "both switches on")
+    refused = rounds(node, res, pairs, lambda t: t - t0 > 165 * MIN, answers, "dead pairs on, rules %s" % rules)
     for q, name in ((p, "requests"), (login, "logins"), (asked, "requests (2)"), (asked2, "requests (3)")):
         res.check("unanswered %s are held back" % name, refused[q] > 0, "never refused")
     res.check("answered requests and logins never are", refused[answered] + refused[logged_in] == 0, repr(refused))
@@ -319,21 +317,21 @@ def scenario_on(node, res, args, p):
     node.fn.close()
     node.fn = None
 
-    # each switch by itself stops the refusals
-    while p.allows(node.now()):
-        node.send(p.wire())
-    for off, on in (("filter deadpair off", "filter deadpair on"), ("filter off", "filter on")):
-        node.cmd(off)
-        a = node.send(p.wire())[1]
-        node.cmd(on)
-        b = node.send(p.wire())[1]
-        res.check("`%s` stops the refusals, `%s` resumes them" % (off, on), a and not b, "relayed %r, %r" % (a, b))
+    # its own switch stops the refusals, and that of the rules does not
+    while not p.allows(node.send(p.wire())[0]):                 # up to the hourly one: the next hour is all refusals
+        node.sleep(5)
+    got = []
+    for c in ("filter deadpair off", "filter deadpair on", "filter off", "filter on", "filter " + rules):
+        node.cmd(c)
+        got.append(node.send(p.wire())[1])
+    res.expect("`filter deadpair off` stops the refusals, `on` resumes them, and `filter off` and `on` change nothing", got,
+               [True, False, False, False, False])
     res.expect("clear stats", node.cmd("clear stats"), "(OK - stats reset)")
     node.cmd("set name dead-pairs 2")
     time.sleep(0.3)
     node.boot(args.new)
     st, dp = node.cmd("filter") or "", node.cmd("filter deadpair") or ""
-    res.check("a reboot keeps both switches and forgets the pairs", st.startswith("on; ") and
+    res.check("a reboot keeps both switches and forgets the pairs", st.startswith(rules + "; ") and
               dp.startswith("on; pairs 0/"), "%r, %r" % (st, dp))
     res.check("so the pair's next request is relayed", node.send(p.wire())[1])
     t0 = node.now()
@@ -406,7 +404,7 @@ def main():
             res.group = "off-" + name
             scenario_off(node, res, args, p)
             res.group = "on-" + name
-            scenario_on(node, res, args, p)
+            scenario_on(node, res, args, p, on)
             res.group = "table-" + name
             scenario_table(node, res, args, p, table, on)
         except (devlib.CheckError, devlib.LinkClosed, rlib.Finding) as e:

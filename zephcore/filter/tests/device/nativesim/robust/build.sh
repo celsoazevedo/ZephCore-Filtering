@@ -9,7 +9,8 @@
 #   asan        ../build.sh's rep-inject with ASan + UBSan (sanitize.conf), halting on the first report
 #   asan-small  asan at the small-RAM capacities (8 rules, 8 channels, 64-byte advert buckets, no spam scorer)
 #   asan-log    asan + packet logging + printk on the console (../build.sh's rep-inject-log)
-#   fast        rep-inject run with a longer receive poll period (--lora-inject-poll-ms), for long runs
+#   fast        rep-inject run with a longer receive poll period (--lora-inject-poll-ms), for long runs, and without
+#               the radio's report of silence every 2 minutes, which at thousands of times real time never stops
 #   fast-asan   fast with ASan + UBSan
 #   fast-small  fast at the small-RAM capacities
 #
@@ -25,6 +26,7 @@ SAN="$HERE/sanitize.conf"
 SANFLAGS="-DEXTRA_CPPFLAGS=-fno-sanitize-recover=undefined -fno-omit-frame-pointer"
 SMALL=(-DCONFIG_ZEPHCORE_FILTER_MAX_RULES=8 -DCONFIG_ZEPHCORE_FILTER_MAX_CHANNELS=8
 	-DCONFIG_ZEPHCORE_FILTER_ADVERT_BUCKET_BYTES=64 -DCONFIG_ZEPHCORE_FILTER_SPAM=n)
+QUIET=-DCONFIG_ZEPHCORE_LORA_LOG_LEVEL_WRN=y
 mkdir -p "$OUT"
 cd "$WS" || exit 1
 
@@ -54,11 +56,11 @@ for v in "${variants[@]}"; do
 	asan-log) wb asan-log \
 		-DEXTRA_CONF_FILE="$NS/inject.conf;$REP;boards/common/packet_logging.conf;$NS/printk_pty.conf;$SAN" \
 		-DZEPHYR_EXTRA_MODULES="$NS/lora_inject" "$SANFLAGS" || rc=1 ;;
-	fast) wb fast -DEXTRA_CONF_FILE="$NS/inject.conf;$REP" -DZEPHYR_EXTRA_MODULES="$NS/lora_inject" || rc=1 ;;
+	fast) wb fast -DEXTRA_CONF_FILE="$NS/inject.conf;$REP" -DZEPHYR_EXTRA_MODULES="$NS/lora_inject" $QUIET || rc=1 ;;
 	fast-small) wb fast-small -DEXTRA_CONF_FILE="$NS/inject.conf;$REP" -DZEPHYR_EXTRA_MODULES="$NS/lora_inject" \
-		"${SMALL[@]}" || rc=1 ;;
+		$QUIET "${SMALL[@]}" || rc=1 ;;
 	fast-asan) wb fast-asan -DEXTRA_CONF_FILE="$NS/inject.conf;$REP;$SAN" -DZEPHYR_EXTRA_MODULES="$NS/lora_inject" \
-		"$SANFLAGS" || rc=1 ;;
+		$QUIET "$SANFLAGS" || rc=1 ;;
 	*) echo "unknown variant $v"; rc=2 ;;
 	esac
 done

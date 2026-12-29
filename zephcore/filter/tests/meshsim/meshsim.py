@@ -496,6 +496,14 @@ def s4_advert_limit(m, res):
     m.settle()
     expect_flow(res, m, "repeat on: CA's next advert passes", p, since)
     expect_flow(res, m, "repeat on: and the one after is limited", p2, since, reach=False)
+    # `filter off` stops the rules, not the window
+    hits, _ = m.hits("R2", 0)
+    res.check("filter off", r2.cmd("filter off") == "OK - filter off")
+    since = m.air.mark()
+    p = m.comp_advert(m.ca)
+    m.settle()
+    expect_flow(res, m, "rules off: CA's next advert is still limited", p, since, reach=False)
+    expect_hits(res, m, "R2", 0, hits, "rules off: not counted")
     st3 = m.status("R3")
     res.check("R3 (no limit) relayed what R2 passed; its filter counted nothing", st3 and st3["limiter"] == 0,
               repr(st3))
@@ -855,6 +863,11 @@ def s13_spam(m, res):
     s = devlib.SPAM_RE.match(r2.cmd("filter spam") or "")
     res.check("R2 scored the 10 Public messages and counts %d drops" % passed.count(False),
               s and s.group(3) == "10" and int(s.group(5)) == passed.count(False), s and s.group(0))
+    res.check("filter off", r2.cmd("filter off") == "OK - filter off")
+    since = m.air.mark()
+    p = m.x_public("xR8g8Ym4", line)
+    m.settle()
+    expect_flow(res, m, "rules off: one more copy", p, since, reach=False)
     r2.cmd("filter spam shadow")
     since = m.air.mark()
     p = m.x_public("xR8g9Ym4", line)

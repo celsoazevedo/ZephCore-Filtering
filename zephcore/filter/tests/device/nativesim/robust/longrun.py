@@ -594,6 +594,8 @@ class LongRun:
             self.run_boot(min(a.reboot_days * DAY_MS, total_target - done), "boot %d" % n)
             done += self.up
             self.boot_uptimes.append(self.up)
+        if self.counts["rx_ok"] < 24 * a.days:
+            raise Finding("the run shows little: %d receptions in %g days" % (self.counts["rx_ok"], a.days))
         self.reload_check("end of the long run")
 
     def finish(self, ok):

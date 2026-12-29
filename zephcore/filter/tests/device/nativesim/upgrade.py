@@ -3,19 +3,23 @@
 """Upgrades and downgrades on the real firmware: every earlier release of this fork, then this version, on one
 flash image, as when a board is flashed; back to an older firmware; and again to this version.
 
-    upgrade.py --new EXE --small EXE --f1 EXE --f2 EXE --f183 EXE --f190 EXE --f191 EXE --upstream EXE
-               --lfsimg TOOL [--workdir DIR] [--log FILE] [--json FILE] [--jobs N] [--only NAME ...]
+    upgrade.py --new EXE --small EXE --f1 EXE --f2 EXE --f183 EXE --f190 EXE --f191 EXE --f191f2 EXE
+               --up191 EXE --upstream EXE --lfsimg TOOL [--workdir DIR] [--log FILE] [--json FILE] [--jobs N]
+               [--only NAME ...]
 
 Every EXE is a native_sim repeater with the lora_inject radio (build.sh rep-inject, rep-inject-small, old-f1,
-old-f2, old-f183, old-f190, old-f191, up-inject); --upstream is ZephCore 1.19.1 without the filter. Each step
-compares the console's view of the filter (status, every rule in full, every channel, dead pairs, scorer), the
-repeater's other settings, and the saved files, read from the image with lfsimg while the firmware is stopped.
+old-f2, old-f183, old-f190, old-f191, old-f191f2, up-f191, up-inject); --up191 and --upstream are ZephCore 1.19.1
+and 1.19.2 without the filter. Each step compares the console's view of the filter (status, every rule in full,
+every channel, dead pairs, scorer), the repeater's other settings, and the saved files, read from the image with
+lfsimg while the firmware is stopped.
 
 Scenarios (--only takes the start of a name):
   upgrade-REL-on, -off  32 rules with every kind of condition, 32 channels, advert window, and node settings, all
                         typed on REL; the first boot of this version, a reboot, edits and their saves
   first-REL             REL booted once and never configured
-  via-REL               REL, then plain ZephCore 1.19.1, then this version
+  off-REL               a node saved with the filter off and an advert window, and on 1.19.1-f2 dead pairs and the
+                        scorer: up to 1.19.1-f2 they did nothing, now they work, and the rules stay off
+  via-REL, via191-REL   REL, then plain ZephCore 1.19.2 or 1.19.1, then this version
   chain                 configured on 1.18.2-f1, then every release in turn
   small-REL             8 rules and 8 channels, then this version as built for a board with 64 KB of RAM
   own-*                 ZephCore's own filter used before: its table and switch stay as they are
@@ -33,13 +37,16 @@ import json
 import pathlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-import devlib  # noqa: E402
-import oracle_client as oc  # noqa: E402
+import nacl.signing
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "robust"))
+import rlib  # noqa: E402
+from rlib import devlib, oc  # noqa: E402
 
 CFG = devlib.FILTER_FILE
 PREV = devlib.PREV_FILE
@@ -54,11 +61,14 @@ FW = {
 	"f183": ("1.18.3-zephcore-f1", "filter", PREV, False),
 	"f190": ("1.19.0-zephcore-f1", "filter", PREV, False),
 	"f191": ("1.19.1-zephcore-f1", "jfilter", CFG, False),
+	"f191f2": ("1.19.1-zephcore-f2", "filter", CFG, False),
 	"new": ("this version", devlib.WORD, CFG, False),
 	"small": ("this version for 64 KB of RAM", devlib.WORD, CFG, False),
-	"upstream": ("ZephCore 1.19.1", None, None, False),
+	"up191": ("ZephCore 1.19.1", None, None, False),
+	"upstream": ("ZephCore 1.19.2", None, None, False),
 }
-RELEASES = ("f1", "f2", "f183", "f190", "f191")
+RELEASES = ("f1", "f2", "f183", "f190", "f191", "f191f2")
+UPSTREAMS = ("up191", "upstream")
 
 KEY16 = "00112233445566778899aabbccddeeff"
 KEY32 = "f0e1d2c3b4a5968778695a4b3c2d1e0f102132435465768798a9bacbdcedfe0f"
@@ -116,7 +126,7 @@ SMALL_CONFIG = _chans()[:4] + _chans()[15:18] + [
 	"add route=flood hops=[20,*] action=forward", "add path=^A1>B2 hsize=1 prob=50", "add snr=[*,-8.5] len=(10,120)",
 	'add text="%s"' % ("[^a-z ]? " * 7), "add type=txt chan=Public", "disable 3", "disable 7", "ratelimit advert 48"]
 
-# Conditions and switches that only this version has, typed over CONFIG.
+# Conditions and switches of 1.19.1-f2 and this version, typed over CONFIG.
 NEW_CONFIG = [
 	"replace 1 type=req src=A7,11 throttle=3600",
 	"replace 4 type=advert rssi=[*,-110]",
@@ -127,6 +137,12 @@ NEW_CONFIG = [
 	"spam threshold 65",
 	"spam drop",
 ]
+
+
+def config_of(rel):
+	"""The most that `rel` can hold."""
+	return CONFIG + (NEW_CONFIG if rel == "f191f2" else [])
+
 
 # The repeater's other settings: what is typed on the old release, and what is then compared.
 NODE_SET = [
@@ -143,26 +159,28 @@ NODE_GET = ["get public.key", "get name", "get radio", "get freq", "get tx", "ge
 	    "region get alpha", "region get beta", "region get gamma", "get acl"]
 NODE_FILES = ("/repeater/_main.id", "/repeater/acl", "/repeater/regions2")
 
-# ZephCore's table of request pairs (helpers/FwdFilter.cpp save(), version 2), empty, and the reply that shows it
-UP_EMPTY = bytes([0x46, 2, 0, 0])
-UP_STATUS_RE = re.compile(r"> (on|off), pairs \d+/\d+, dead \d+, refused req:\d+ anon:\d+, probes \d+, timed out \d+")
+# The reply that shows ZephCore's table of request pairs; 1.19.2 added the sweepers
+UP_STATUS_RE = re.compile(r"> (on|off), pairs \d+/\d+, dead \d+, refused req:\d+ anon:\d+, probes \d+, timed out \d+"
+			  r"(, sweepers (on|off) \d+, refused \d+)?")
 MOVED_LOG = "Moved filter config from /lfs/repeater/filter"
 MOVED_PREV_LOG = "Moved filter config from /lfs/repeater/filter_cfg"
 REMOVED_PREV_LOG = "Removed /lfs/repeater/filter_cfg"
 
 
-def up_table(pairs):
-	"""That table with one dead request pair per (src, dst): 8 unanswered requests begun 200 min ago, 3 refused,
-	last forwarded and heard now."""
-	out = bytes([0x46, 2, len(pairs), 0])
+def up_table(pairs, fw):
+	"""That table as `fw` saves it (helpers/FwdFilter.cpp save(): version 3 in 1.19.2, before that 2), with one dead
+	request pair per (src, dst): 8 unanswered requests begun 200 min ago, 3 refused, last forwarded and heard now."""
+	version, flags = (3, 2) if fw == "upstream" else (2, 6)
+	out = bytes([0x46, version, len(pairs), 0])
 	for src, dst in pairs:
-		out += bytes([src, 0, 0, 0, dst, 8 << 3 | 6, 5, 3, 0, 200, 0, 0, 0, 0, 0])
+		out += bytes([src, 0, 0, 0, dst, 8 << 3 | flags, 5, 3, 0, 200, 0, 0, 0, 0, 0])
 	return out
 
 
-def up_status(on, pairs):
-	return "> %s, pairs %d/128, dead %d, refused req:0 anon:0, probes 0, timed out 0" % (
-		"on" if on else "off", pairs, pairs)
+def up_status(on, pairs, fw, sweep=True):
+	return "> %s, pairs %d/128, dead %d, refused req:0 anon:0, probes 0, timed out 0%s" % (
+		"on" if on else "off", pairs, pairs,
+		", sweepers %s 0, refused 0" % ("on" if sweep else "off") if fw == "upstream" else "")
 
 
 def hexs(b):
@@ -396,9 +414,10 @@ def hits(b):
 
 # ---------------------------------------------------------------- upgrades
 
-def configured(b, rel, on, config=CONFIG, node=True):
+def configured(b, rel, on, config=None, node=True):
 	"""Boot `rel` on an empty flash and type everything. Returns the views and the files."""
 	r = b.res
+	config = config or config_of(rel)
 	b.boot(rel)
 	if node:
 		b.type_node()
@@ -486,6 +505,79 @@ def scenario_upgrade(b, rel, on):
 	r.expect("<base>/filter still as it was", hexs(files.get(OLD)), hexs(before.get(OLD)))
 
 
+def relayed(b, wire, wait=2.0):
+	"""The repeater takes this packet in and sends its payload on."""
+	n0 = b.t.inject_armed(wire)
+	payload = rlib.parse_wire(wire)[3]
+	end = time.monotonic() + wait
+	while time.monotonic() < end:
+		if any(e[0] == "tx" and rlib.parse_wire(e[2])[3] == payload for e in b.t.radio_events()[n0:]):
+			return True
+		time.sleep(0.03)
+	return False
+
+
+def advert(seed, ts):
+	"""A flood advert of the repeater whose key comes from `seed`."""
+	key = nacl.signing.SigningKey(bytes([seed]) * 32)
+	pub, stamp, app = bytes(key.verify_key), struct.pack("<I", ts), b"\x82off-test"
+	return oc.packet(oc.ROUTE_FLOOD, oc.T_ADVERT, pub + stamp + key.sign(pub + stamp + app).signature + app)
+
+
+def scenario_off(b, rel):
+	"""A node saved with the filter off, an advert window of 48 h, a rule for ACKs, and on 1.19.1-f2 dead pairs and
+	the scorer in drop mode. There `off` stopped all of it. Here the settings are the same, and all but the rule work."""
+	r = b.res
+	f2 = rel == "f191f2"
+	config = ["add type=ack", "chan add #off", "ratelimit advert 48"] + (
+		["deadpair on", "spam threshold 65", "spam drop"] if f2 else [])
+	r.at = rel
+	view, node, before = configured(b, rel, False, config)
+	h = next(int(m.group(1), 16) for _, line in b.t.out_since(0) for m in [re.search(r"Repeater ID: ([0-9a-f]{2})", line)] if m)
+	serial = 0
+
+	def ack():
+		nonlocal serial
+		serial += 1
+		return oc.packet(oc.ROUTE_FLOOD, oc.T_ACK, bytes([1, 2, 3, serial]))
+
+	def traffic(works):
+		"""Two adverts of one node, an ACK, a request, and a message on Public."""
+		nonlocal serial
+		serial += 2
+		got = [relayed(b, advert(serial, 1800000000 + i * 100)) for i in range(2)]
+		r.expect("the second advert of a node is " + ("held back" if works else "relayed"), got, [True, not works])
+		r.check("the ACK is relayed: the rules are off", relayed(b, ack()))
+		if f2:
+			r.check("a request is relayed", relayed(b, oc.packet(oc.ROUTE_FLOOD, oc.T_REQ, bytes(
+				[(h + 1) & 0xFF, (h + 2) & 0xFF]) + bytes([serial]) * 18)))
+			r.check("a message is relayed", relayed(b, oc.packet(oc.ROUTE_FLOOD, oc.T_GRP_TXT, oc.group_payload(
+				oc.PUBLIC_PSK, oc.group_text("Regular", "good morning %d" % serial, ts=1700000000 + serial)))))
+			dp, sp = b.fcmd("deadpair"), devlib.SPAM_RE.match(b.fcmd("spam") or "")
+			r.check("dead pairs %s the request" % ("count" if works else "do not count"),
+				(dp or "").startswith("on; pairs %d/" % works), repr(dp))
+			r.check("the scorer %s the message" % ("scores" if works else "does not score"), sp and
+				sp.group(1, 2, 3) == ("drop", "65", str(int(works))), sp and sp.group(0))
+		st = devlib.parse_status(b.fcmd())
+		r.check("the status", st and not st["on"] and st["hours"] == 48 and st["limiter"] == works and
+			b.fcmd("get 0") == "drop type=ack hits=0 air=0s", "%r, %r" % (st, b.fcmd("get 0")))
+
+	b.boot(rel)
+	traffic(False)
+	for boot in ("first boot", "second boot"):
+		r.at = boot
+		b.boot("new")
+		b.same("same settings", view, node)
+		traffic(True)
+	b.type(["on"], "`filter on`")
+	r.check("then the ACK is dropped", not relayed(b, ack()))
+	b.type(["off", "ratelimit advert 0"] + (["deadpair off", "spam off"] if f2 else []), "all of it off")
+	serial += 2
+	r.expect("then both adverts are relayed", [relayed(b, advert(serial, 1800000000 + i * 100)) for i in range(2)], [True] * 2)
+	b.stop()
+	b.same_files("other files", before)
+
+
 def scenario_first(b, rel):
 	"""A node that was never configured."""
 	r = b.res
@@ -511,7 +603,7 @@ def scenario_chain(b):
 	r = b.res
 	r.at = "f1"
 	view, node, before = configured(b, "f1", True)
-	for rel in ("f2", "f183", "f190", "f191", "new", "new"):
+	for rel in ("f2", "f183", "f190", "f191", "f191f2", "new", "new"):
 		r.at = rel
 		b.boot(rel)
 		b.same("same filter", view, node)
@@ -521,18 +613,18 @@ def scenario_chain(b):
 	r.expect("jfilter holds the bytes 1.18.2-f1 saved", hexs(b.file(CFG)), hexs(before[OLD]))
 
 
-def scenario_via(b, rel):
-	"""From REL to plain ZephCore 1.19.1, and then here. ZephCore replaces the file of 1.18.2, whose name its own
-	filter uses, and leaves the later ones alone."""
+def scenario_via(b, rel, up):
+	"""From REL to plain ZephCore, and then here. ZephCore replaces the file of 1.18.2, whose name its own filter
+	uses, and leaves the later ones alone."""
 	r = b.res
 	r.at = rel
 	view, node, before = configured(b, rel, True)
-	r.at = "upstream"
-	b.boot("upstream")
+	r.at = up
+	b.boot(up)
 	time.sleep(devlib.SAVE_DELAY_S + 0.8)
 	b.stop()
 	lost = FW[rel][2] == OLD
-	r.expect("the settings' file", hexs(b.file(FW[rel][2])), hexs(UP_EMPTY if lost else before[FW[rel][2]]))
+	r.expect("the settings' file", hexs(b.file(FW[rel][2])), hexs(up_table([], up) if lost else before[FW[rel][2]]))
 	r.at = "new"
 	for boot in ("first", "next"):
 		b.boot("new")
@@ -570,7 +662,7 @@ def scenario_small(b, rel):
 # ---------------------------------------------------------------- ZephCore's own filter
 
 def scenario_own(b, rel, ours, theirs):
-	"""ZephCore's own filter used on 1.19.1 (theirs: its switch) beside this one (ours), or alone on plain
+	"""ZephCore's own filter used on 1.19.1-f1 (theirs: its switch) beside this one (ours), or alone on plain
 	ZephCore. Its table is written with lfsimg as FwdFilter::save() writes it: ZephCore saves a changed table only
 	when a pair dies or revives (8 unanswered requests over at least 2 h) or hourly."""
 	r = b.res
@@ -582,24 +674,34 @@ def scenario_own(b, rel, ours, theirs):
 		b.stop()
 	else:
 		view = configured(b, rel, ours)[0]
-	b.t.file_put(up_table(pairs), OLD)
+	table = up_table(pairs, rel)
+	b.t.file_put(table, OLD)
 	b.boot(rel)
-	r.expect("ZephCore's own filter holds the pairs", b.cmd("filter"), up_status(True, 5))
+	r.expect("ZephCore's own filter holds the pairs", b.cmd("filter"), up_status(True, 5, rel))
+	switch = {"zc.fwd_filter": int(theirs)}
 	r.expect("its switch", b.cmd("filter " + ("on" if theirs else "off")), "OK - filter " + ("on" if theirs else "off"))
+	if rel == "upstream":
+		switch["zc.fwd_sweep"] = int(not theirs)
+		word = "sweepers " + ("off" if theirs else "on")
+		r.expect("the switch for sweepers", b.cmd("filter " + word), "OK - " + word)
+
+	def switches(files):
+		p = prefs(files[PREFS])
+		return {k: p.get(k) for k in switch}
 	node = b.node()
 	if ours is not None:
 		b.same("this filter is its own", view)
 	time.sleep(1.0)
 	b.stop()
 	before = b.files()
-	r.expect("fwd_filter saved", prefs(before[PREFS]).get("zc.fwd_filter"), int(theirs))
-	r.expect("the table kept", hexs(before.get(OLD)), hexs(up_table(pairs)))
+	r.expect("its switches saved", switches(before), switch)
+	r.expect("the table kept", hexs(before.get(OLD)), hexs(table))
 
 	def untouched(what):
 		b.stop()
 		files = b.files()
 		r.expect(what + ": the table byte for byte", hexs(files.get(OLD)), hexs(before[OLD]))
-		r.expect(what + ": fwd_filter", prefs(files[PREFS]).get("zc.fwd_filter"), int(theirs))
+		r.expect(what + ": its switches", switches(files), switch)
 		return files
 
 	r.at = "new"
@@ -626,7 +728,7 @@ def scenario_own(b, rel, ours, theirs):
 
 	r.at = "back on " + rel
 	b.boot(rel)
-	r.expect("its own filter as it was left", b.cmd("filter"), up_status(theirs, 5))
+	r.expect("its own filter as it was left", b.cmd("filter"), up_status(theirs, 5, rel, switch.get("zc.fwd_sweep", 1)))
 	untouched("then")
 
 
@@ -785,8 +887,8 @@ def scenario_faults(b, rel):
 		r.at = "rename fails, power stays on"
 		b.restore(seed)
 		out = gdb(b, "filterFileSave", ["break fs_rename", "continue", "return (int)-5", "delete",
-						"break filterFileSave", "continue", "bt 3", "finish"])
-		r.check("the deferred save ran", "runPacketFilterSave" in out, out[-500:])
+						"break filterFileSave", "continue", "bt 4", "finish"])
+		r.check("the deferred save ran", re.search(r"flushPacketFilterSave.*RepeaterMesh::loop", out, re.S), out[-900:])
 		r.expect("then jfilter holds the settings", hexs(b.file(CFG)), hexs(data))
 		r.at = "a temp file cut short"
 		b.restore(seed)
@@ -821,8 +923,8 @@ def empty_view(on, chans):
 
 ORIGINS = {   # how the node came to this version
 	"new": [], "f1": ["f1"], "f2": ["f2"], "f183": ["f183"], "f190": ["f190"], "f191": ["f191"],
-	"upstream": ["upstream"], "f2-f190": ["f2", "f190"], "f2-f191": ["f2", "f191"],
-	"f2-upstream": ["f2", "upstream"],
+	"f191f2": ["f191f2"], "up191": ["up191"], "upstream": ["upstream"], "f2-f190": ["f2", "f190"],
+	"f2-f191": ["f2", "f191"], "f2-f191f2": ["f2", "f191f2"], "f2-upstream": ["f2", "upstream"],
 }
 
 
@@ -831,14 +933,14 @@ def scenario_back(b, origin):
 	path = ORIGINS[origin]
 	old_view = None
 	r.at = "setup"
-	if path and path[0] != "upstream":
-		old_view = configured(b, path[0], True)[0]
+	if path and path[0] not in UPSTREAMS:
+		old_view = configured(b, path[0], True, CONFIG)[0]
 	for fw in path[1:] if old_view else path:
 		b.boot(fw)
 		time.sleep(devlib.SAVE_DELAY_S + 0.8)
 	b.boot("new")
-	if not old_view or path[-1] == "upstream":
-		# also a node of 1.18.2 that ZephCore 1.19.1 ran on, which replaced the old file
+	if not old_view or path[-1] in UPSTREAMS:
+		# also a node of 1.18.2 that ZephCore ran on, which replaced the old file
 		fresh = devlib.fresh_diff(devlib.filter_snapshot(b.t.console))
 		r.check("the filter is fresh", not fresh, "; ".join(fresh))
 		b.saved()
@@ -861,25 +963,28 @@ def scenario_back(b, origin):
 		r.check("back on this version %s: no filter_cfg left" % what, PREV not in now)
 		return now
 
-	for fw in ("f191", "f190", "f183", "f2", "f1", "upstream"):
+	for fw in ("f191f2", "f191", "f190", "f183", "f2", "f1") + UPSTREAMS:
 		r.at = "to " + fw
 		b.restore(seed)
 		b.boot(fw)
-		if fw == "upstream":
+		if fw in UPSTREAMS:
 			r.expect("no filter from this fork", b.cmd("jfilter"), "Unknown command")
-		if fw in ("upstream", "f191"):
+		if fw in UPSTREAMS + ("f191",):
 			st = b.cmd("filter") or ""
 			r.check("ZephCore's own filter answers, on as it was", UP_STATUS_RE.fullmatch(st) and st.startswith("> on"), st)
-		if fw == "f191":
+		if fw == "f191f2":
+			want = mine
+		elif fw == "f191":
 			want = for_f191(mine)
-		elif legacy and fw != "upstream":
+		elif legacy and fw not in UPSTREAMS:
 			want = old_view
 		elif fw in ("f190", "f183"):
 			want = empty_view(False, PUBLIC_ONLY)
 		else:
 			want = empty_view(fw == "f1", [] if OLD in files else PUBLIC_ONLY)
-		if fw != "upstream":
-			b.same("what FILTER.md says is there", dict(want, deadpair=False, spam=devlib.SPAM_DEFAULT))
+		if fw not in UPSTREAMS:
+			old = {} if fw == "f191f2" else {"deadpair": False, "spam": devlib.SPAM_DEFAULT}
+			b.same("what FILTER.md says is there", dict(want, **old))
 		now = b.node()
 		bad = ["%s: got %r, want %r" % (k, now[k], node[k]) for k in now if k in node and now[k] != node[k]]
 		r.check("the repeater's other settings", not bad, "; ".join(bad))
@@ -888,7 +993,7 @@ def scenario_back(b, origin):
 		r.expect("it left jfilter alone", hexs(b.file(CFG)), hexs(files[CFG]))
 		now = returned("", mine)
 		r.expect("jfilter unchanged", hexs(now.get(CFG)), hexs(files[CFG]))
-		if fw == "upstream":
+		if fw in UPSTREAMS:
 			continue
 		b.restore(seed)
 		b.boot(fw)
@@ -896,9 +1001,9 @@ def scenario_back(b, origin):
 		b.type(["ratelimit advert 7", "del 31" if full else "add len=33"], "edits there")
 		there = b.view()
 		b.stop()
-		if fw == "f191":
-			r.check("they are what it had, and the edits", there["rules"] == for_f191(mine)["rules"][:31], repr(there["rules"]))
-		returned("after edits there", there if fw == "f191" else mine)
+		if fw in ("f191", "f191f2"):
+			r.check("they are what it had, and the edits", there["rules"] == want["rules"][:31], repr(there["rules"]))
+		returned("after edits there", there if fw in ("f191", "f191f2") else mine)
 
 
 def scenario_settings(b):
@@ -958,7 +1063,9 @@ for _rel in RELEASES:
 	SCENARIOS["upgrade-%s-on" % _rel] = (scenario_upgrade, _rel, True)
 	SCENARIOS["upgrade-%s-off" % _rel] = (scenario_upgrade, _rel, False)
 	SCENARIOS["first-" + _rel] = (scenario_first, _rel)
-	SCENARIOS["via-" + _rel] = (scenario_via, _rel)
+	SCENARIOS["off-" + _rel] = (scenario_off, _rel)
+	SCENARIOS["via-" + _rel] = (scenario_via, _rel, "upstream")
+	SCENARIOS["via191-" + _rel] = (scenario_via, _rel, "up191")
 	SCENARIOS["full-" + _rel] = (scenario_full, _rel)
 	SCENARIOS["faults-" + _rel] = (scenario_faults, _rel)
 for _rel in ("f1", "f190", "f191"):
@@ -967,8 +1074,9 @@ for _ours in (True, False):
 	for _theirs in (True, False):
 		SCENARIOS["own-f191-%s-%s" % ("on" if _ours else "off", "on" if _theirs else "off")] = (
 			scenario_own, "f191", _ours, _theirs)
-SCENARIOS["own-upstream-on"] = (scenario_own, "upstream", None, True)
-SCENARIOS["own-upstream-off"] = (scenario_own, "upstream", None, False)
+for _up in UPSTREAMS:
+	SCENARIOS["own-%s-on" % _up] = (scenario_own, _up, None, True)
+	SCENARIOS["own-%s-off" % _up] = (scenario_own, _up, None, False)
 SCENARIOS["own-f183"] = (scenario_own_v1, "f183")
 SCENARIOS["own-f190"] = (scenario_own_v1, "f190")
 for _origin in ORIGINS:

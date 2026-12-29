@@ -226,7 +226,7 @@ upstream's.
   compiled. Two different classes of one name break the one-definition rule: the linker would keep one copy of each
   function, could pair upstream's code with our empty object, and that code would write a 2 KB table over whatever
   follows it. With its own name, nothing refers to upstream's functions and the linker drops them. This prints
-  nothing when they are out of the image:
+  nothing when they are out of the image (on ESP32 and ESP32-S3, only the unused inline `FwdFilter::emit()`):
 
   ```sh
   arm-zephyr-eabi-nm -C build/zephyr/zephyr.elf | grep 'FwdFilter::'

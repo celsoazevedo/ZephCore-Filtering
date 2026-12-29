@@ -98,17 +98,39 @@ class Phase:
     def snapshot(self):
         return devlib.filter_snapshot(self.con)
 
+    @staticmethod
+    def as_shown(data, scorer):
+        """The file as devlib.file_errors() expects it from what the console shows: without the scorer's settings, which
+        a build that has no scorer keeps and does not show, and without what stands in the unused bound of an rssi=
+        interval that is open on that side."""
+        if not data:
+            return data
+        cc = devlib.cfgcodec
+        v7, ext = cc.split(data)
+        fields = []
+        for fid, v in cc.ext_fields(ext) or []:
+            if fid == cc.EXT_SPAM and not scorer:
+                continue
+            r = cc.ext_rule(v[1:]) if fid == cc.EXT_RULE and v else None
+            if r and r[2]:
+                lo, hi, flags = r[2]
+                rssi = (0 if flags & devlib.IV_LO_ANY else lo, 0 if flags & devlib.IV_HI_ANY else hi, flags)
+                v = cc.ext_rule_field(v[0], r[0], r[1], rssi)
+            fields.append((fid, v))
+        return v7 + (cc.ext_block(fields) if fields else b"")
+
     def reload_check(self, label):
         """Wait for the deferred save, take the console's view, cut the power, and check that the file
         gives that view in filter_native and that the firmware shows it again after the boot."""
         self.probe("%s: before the reload check" % label)
         time.sleep(SAVE_WAIT)
         before = self.snapshot()
+        scorer = "no spam scorer" not in (self.con.cmd("filter spam").s or "")
         self.fw.check_alive(label)
         self.fw.stop()
         data = self.fw.file_get()
         want = rlib.fn_snapshot(self.fn, data or b"") if data is not None else None
-        wrong = devlib.file_errors(data, before)
+        wrong = devlib.file_errors(self.as_shown(data, scorer), before)
         if wrong:
             raise Finding("%s: the saved file is not what the console showed: %s" % (label, "; ".join(wrong)))
         self.boot()

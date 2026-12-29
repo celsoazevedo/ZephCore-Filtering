@@ -15,20 +15,24 @@
 #   room, comp     room server and companion of this tree
 #   room-up, comp-up  the same roles from an unmodified zephcore/ in $PRISTINE (skipped when absent)
 #   up-inject      rep-inject from the unmodified tree: upstream's repeater, for upgrade.py
+#   up-f191        the same from ZephCore 1.19.1, for upgrade.py, built in $OLD191_WS (skipped when absent)
 #   old-f1, old-f2 rep-inject of versions f1 and f2, for upgrade.py, built in $OLD_WS (skipped when absent)
 #   old-f183, old-f190  rep-inject of 1.18.3-zephcore-f1 and 1.19.0-zephcore-f1, for upgrade.py, built in
 #                  $OLD19_WS (skipped when absent)
-#   old-f191       rep-inject of 1.19.1-zephcore-f1, for upgrade.py, built in $WS (skipped when absent)
+#   old-f191, old-f191f2  rep-inject of 1.19.1-zephcore-f1 and -f2, for upgrade.py, built in $OLD191_WS (skipped
+#                  when absent)
 #
 # Environment: WS (west workspace, default /work/ws), OUT (default /work/build/filter-device),
 # PRISTINE (an unmodified zephcore/ app directory beside $WS/zephyr, default $WS/zephcore-up; from the
-# host, keeping .gitattributes' CRLF for the loramac-node patches: git archive HEAD zephcore, unpacked
-# and renamed to $WS/zephcore-up; see ../README.md). OLD_WS (default /work/ws182): a west workspace at the
+# host, keeping .gitattributes' CRLF for the loramac-node patches: git archive 1.19.2-zephcore zephcore,
+# unpacked to $WS/zephcore-up; see ../README.md). OLD_WS (default /work/ws182): a west workspace at the
 # Zephyr pin of f1 and f2, holding their trees as F1_TREE and F2_TREE (default $OLD_WS/zephcore-f1 and
 # $OLD_WS/zephcore, the latter its manifest). OLD19_WS (default /work/ws190): a west workspace at the Zephyr
 # pin of 1.18.3-f1 and 1.19.0-f1, holding their trees as F183_TREE and F190_TREE (default
-# $OLD19_WS/zephcore-f183 and $OLD19_WS/zephcore, the latter its manifest); see ../README.md. F191_TREE
-# (default $WS/zephcore-f191): the tree of 1.19.1-f1, whose Zephyr pin is this tree's.
+# $OLD19_WS/zephcore-f183 and $OLD19_WS/zephcore, the latter its manifest). OLD191_WS (default /work/ws191): a
+# west workspace at the Zephyr pin of 1.19.1, holding the trees of 1.19.1-f1, 1.19.1-f2, and ZephCore 1.19.1 as
+# F191_TREE, F191F2_TREE, and UP191_TREE (default $OLD191_WS/zephcore-f191, $OLD191_WS/zephcore, its manifest, and
+# $OLD191_WS/zephcore-up191); see ../README.md.
 set -u
 WS=${WS:-/work/ws}
 OUT=${OUT:-/work/build/filter-device}
@@ -39,7 +43,10 @@ F2_TREE=${F2_TREE:-$OLD_WS/zephcore}
 OLD19_WS=${OLD19_WS:-/work/ws190}
 F183_TREE=${F183_TREE:-$OLD19_WS/zephcore-f183}
 F190_TREE=${F190_TREE:-$OLD19_WS/zephcore}
-F191_TREE=${F191_TREE:-$WS/zephcore-f191}
+OLD191_WS=${OLD191_WS:-/work/ws191}
+F191_TREE=${F191_TREE:-$OLD191_WS/zephcore-f191}
+F191F2_TREE=${F191F2_TREE:-$OLD191_WS/zephcore}
+UP191_TREE=${UP191_TREE:-$OLD191_WS/zephcore-up191}
 HERE=$(cd "$(dirname "$0")" && pwd)
 BOARD=native_sim/native/64
 FEMTO=boards/linux_native/femtofox.conf
@@ -49,7 +56,7 @@ cd "$WS" || exit 1
 
 variants=("$@")
 [ ${#variants[@]} -eq 0 ] && variants=(tools rep rep-inject rep-inject-small rep-inject-log rep-nofilter room comp \
-	room-up comp-up up-inject old-f1 old-f2 old-f183 old-f190 old-f191)
+	room-up comp-up up-inject up-f191 old-f1 old-f2 old-f183 old-f190 old-f191 old-f191f2)
 
 wb() {
 	local name=$1 app=$2
@@ -132,13 +139,21 @@ for v in "${variants[@]}"; do
 		(cd "$OLD19_WS" && wb $v "$tree" -DEXTRA_CONF_FILE="$tree/filter/tests/device/nativesim/inject.conf;$REP" \
 			-DZEPHYR_EXTRA_MODULES="$tree/filter/tests/device/nativesim/lora_inject") || rc=1
 		;;
-	old-f191)
-		if [ ! -f "$F191_TREE/CMakeLists.txt" ]; then
-			echo "=== $v skipped: no tree in $F191_TREE"
+	old-f191|old-f191f2|up-f191)
+		case $v in
+		old-f191) tree=$F191_TREE ;;
+		old-f191f2) tree=$F191F2_TREE ;;
+		up-f191) tree=$UP191_TREE ;;
+		esac
+		if [ ! -f "$tree/CMakeLists.txt" ] || [ ! -d "$OLD191_WS/.west" ]; then
+			echo "=== $v skipped: no tree in $tree or no west workspace in $OLD191_WS"
 			continue
 		fi
-		wb $v "$F191_TREE" -DEXTRA_CONF_FILE="$F191_TREE/filter/tests/device/nativesim/inject.conf;$REP" \
-			-DZEPHYR_EXTRA_MODULES="$F191_TREE/filter/tests/device/nativesim/lora_inject" || rc=1 ;;
+		# ZephCore's tree has no inject radio of its own: the one of 1.19.1-f2
+		inj=$F191F2_TREE/filter/tests/device/nativesim
+		(cd "$OLD191_WS" && wb $v "$tree" -DEXTRA_CONF_FILE="$inj/inject.conf;$REP" \
+			-DZEPHYR_EXTRA_MODULES="$inj/lora_inject") || rc=1
+		;;
 	*) echo "unknown variant $v"; rc=2 ;;
 	esac
 done

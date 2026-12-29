@@ -6,9 +6,8 @@
 
 Room server: the serial console (PTY). Companion: CMD_RUN_CLI_COMMAND over its TCP transport
 (port 5000; the native companion has no text console). Each command goes to this tree's build and to
-the unmodified tree's build (build.sh room-up/comp-up); the replies must be identical. The repeater
-built with CONFIG_ZEPHCORE_PACKET_FILTER=n must answer `jfilter` with `Unknown command`, and `filter` as
-ZephCore's own filter does: its status line, and its usage for `filter list`.
+the unmodified tree's build (build.sh room-up/comp-up); the replies must be identical. So must those of the
+repeater built with CONFIG_ZEPHCORE_PACKET_FILTER=n and ZephCore's (up-inject), whose own filter answers `filter`.
 """
 
 import argparse
@@ -25,9 +24,6 @@ import devlib  # noqa: E402
 CMDS = ["jfilter", "jfilter list", "jfilter add type=advert", "jfilter chan list", "jfilter on", "jfilter   ",
         "jfilterx", "JFILTER", "ab|jfilter", "ab|jfilter list", "filter", "filter list", "filter add type=advert",
         "filter   ", "filterx", "FILTER", "ab|filter", "ab|filter list"]
-UP_STATUS_RE = devlib.re.compile(r"> (on|off), pairs \d+/\d+, dead \d+, refused req:\d+ anon:\d+, probes \d+, "
-                                 r"timed out \d+")
-UP_USAGE = "Err - filter [on|off|status|dead|top|clear]"
 
 CMD_RUN_CLI_COMMAND = 0x42
 PACKET_CLI_REPLY = 0x1D
@@ -114,7 +110,8 @@ def main():
         print("%s roles     %s" % ("PASS" if ok else "FAIL", text), flush=True)
 
     for role, ours, up, fn in (("room server", "room", "room-up", console_replies),
-                               ("companion", "comp", "comp-up", companion_replies)):
+                               ("companion", "comp", "comp-up", companion_replies),
+                               ("repeater without the filter", "rep-nofilter", "up-inject", console_replies)):
         if not exe(ours).exists():
             print("SKIP roles     %s: %s not built" % (role, ours))
             continue
@@ -125,14 +122,9 @@ def main():
         b = fn(str(exe(up)), log)
         for c, x, y in zip(CMDS, a, b):
             report(x == y and x is not None, "%s %r: %r (unmodified: %r)" % (role, c, x, y))
-    if exe("rep-nofilter").exists():
-        a = console_replies(str(exe("rep-nofilter")), log)
-        report(a[0] == "Unknown command", "repeater without the filter answers `jfilter` with %r" % a[0])
-        i = CMDS.index("filter")
-        report(UP_STATUS_RE.fullmatch(a[i] or "") is not None,
-               "repeater without the filter answers `filter` with ZephCore's filter status: %r" % a[i])
-        i = CMDS.index("filter list")
-        report(a[i] == UP_USAGE, "repeater without the filter answers `filter list` with ZephCore's usage: %r" % a[i])
+        if up == "up-inject":
+            report(a[CMDS.index("jfilter")] == "Unknown command" and (a[CMDS.index("filter")] or "").startswith("> on, pairs "),
+                   "%s: ZephCore's own filter answers" % role)
     log.close()
     print("%s: %d failures" % ("FAIL" if fails else "PASS", fails))
     return 1 if fails else 0
