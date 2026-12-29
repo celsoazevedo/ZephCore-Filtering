@@ -5,6 +5,23 @@ Changes to the packet filter port. ZephCore's own release notes are in `releasen
 Each entry is a firmware version of this fork: the ZephCore version it is based on, then `-f` and this fork's
 revision on that base (see [DESIGN.md](DESIGN.md) §7).
 
+## 1.19.2-zephcore-f1
+
+| | |
+|---|---|
+| ZephCore base | `1.19.2-zephcore`, `master` at `c35dfe1` |
+| Reference | jhuebert/MeshCore `repeater-filter` at `72694598ca5bb90a79f5fa2a563121faa7785c5e` (`v1.19.0-r3`) |
+
+- Based on ZephCore 1.19.2. The two rules it added to its own filter, for sweepers and for pairs that were answered
+  once, stay out of repeater builds with the rest of that filter.
+- From the reference's `v1.19.0-r3`:
+  - `filter off` stops the rules only. The advert limit, the dead pairs, and the scorer follow their own settings, so a
+    node saved with the filter off and one of those set starts using it.
+  - `filter enable all` enables every rule and switches the rules on.
+- `filter on` no longer restarts the scorer, which now runs without it. [PARITY.md](PARITY.md) #27.
+- A clean reboot or power-off saves a pending change first. `erase` also empties the filter in RAM, so that nothing
+  brings it back before the reboot.
+
 ## 1.19.1-zephcore-f2 (released 2026-12-25)
 
 | | |

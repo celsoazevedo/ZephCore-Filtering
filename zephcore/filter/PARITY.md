@@ -1,6 +1,6 @@
 # Differences from jhuebert's filter
 
-This compares `1.19.1-zephcore-f2` with jhuebert's `repeater-filter` branch at `v1.19.0-dev.6`, the commit in
+This compares `1.19.2-zephcore-f1` with jhuebert's `repeater-filter` branch at `v1.19.0-r3`, the commit in
 [PROVENANCE.md](PROVENANCE.md). Any difference not listed here is a bug. The tests refer to the numbers, so they never
 change.
 
@@ -16,15 +16,13 @@ his filter. They are not here, and their effect is not listed.
 | 5 | Rules and channels | 32 of each | The same, but 8 of each on boards with 64 KB of RAM or less | RAM |
 | 6 | Ranges with both ends excluded and the wrong way round, such as `hops=(3,2)` | `filter add` accepts them, but the next boot loses that rule and every rule after it | Every rule loads. Such a range never matches | Upgrades must not lose rules |
 | 8 | `erase` | Keeps running, so a pending save writes the rules back | Cancels the pending save, then reboots | A factory reset must clear the rules |
-| 13 | On or off at first | On when nothing is saved | Off until `filter on`. A saved configuration keeps its state | The owner's choice |
+| 13 | Rules on or off at first | On when nothing is saved | Off until `filter on`. A saved configuration keeps its state | The owner's choice |
 | 14 | Command | `filter` | `filter`, and `jfilter` does the same | `1.19.1-zephcore-f1` used `jfilter` |
 | 15 | Errors | Short codes: `Err - not found` | Longer texts, as his filter had before: `Err - no such rule`. Other replies are the same | Clearer over a remote connection |
 | 18 | Spam scorer | In every build | Left out on boards with 64 KB of RAM or less, and in builds with the MQTT uplink: `Err - no spam scorer in this build`. A saved mode stays in the file | RAM |
 | 19 | Advert memory, dead pairs, and RSSI | 4 KB, 128 pairs, and the RSSI of 32 packets | The same 4 KB and 128 pairs, but 512 bytes on boards with 64 KB of RAM or less. Those remember at most 32 nodes per seventh of the window, up to about 220 in all, and relay the adverts of any others. The RSSI of one packet | RAM. One RSSI is enough, as ZephCore finishes each packet before it reads the next |
-| 27 | Scorer after `filter on` | Its warm-up runs even while the filter is off. After `filter off`, `filter spam drop`, 6 hours, and `filter on`, it counts as warmed up without knowing anybody, and can drop ordinary messages that arrive close together | Switching the filter on makes the scorer forget what it learned and warm up again. The counts stay | Our filter starts off (#13), so that order of commands is likely |
 
-On #2: `reboot` also loses unsaved changes. In his, those of the last 3 s. In ours, all of them if the last was made
-less than 1 s before, as ZephCore waits 2 s before it reboots.
+On #2: `reboot` loses his unsaved changes, those of the last 3 s. Ours are saved first.
 
 ## From ZephCore, not the filter
 
@@ -50,11 +48,13 @@ You would only notice these with a damaged or hand-made file, or not at all.
 | 12 | Listings in builds with 4 channels or fewer | Cut long conditions, some without saying so | Show them whole | His buffer is too small there. No default build is affected |
 | 16 | Newer settings | Fields in `/fork_cfg` | A block after the version 7 data, for dead pairs, the scorer, `src=`, and `rssi=`. A rule with `src=` or `rssi=` is marked as disabled in the version 7 data, and its real state is in the block | `1.19.1-zephcore-f1` still loads the file, and never runs such a rule without its condition |
 | 17 | Scorer memory | 4 KB of heap, taken when the scorer is switched on. If that fails, it scores nothing | The same tables, always reserved | No heap in the filter |
-| 20 | Decryption | Tries the stored channel keys on every group message while the filter is on | Only while the scorer is on or an enabled rule can match a group message | Less work. The result is the same |
+| 20 | Decryption | Tries the stored channel keys on every group message while the rules or the scorer are on | Only while the scorer is on, or the rules are and an enabled one can match a group message | Less work. The result is the same |
 | 21 | `prob=` in a rule with `sender=`, `text=`, or `region=` typed twice (`sender=abcdef sender=ab`) | Can pick other packets after a reboot | Picks the same ones. The percentage is the same in both | Version 7 stores the whole field |
 
-#11 is no longer a difference: in both, a flood with transport code 0 has no region when the wildcard region denies
-floods.
+Two are no longer differences:
+
+- #11: in both, a flood with transport code 0 has no region when the wildcard region denies floods.
+- #27: in both, the scorer runs whether the rules are on or not, so `filter on` does not restart it.
 
 ## Same on purpose
 

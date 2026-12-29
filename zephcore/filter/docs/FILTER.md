@@ -4,11 +4,11 @@ Choose which packets your repeater relays. You add, inspect, and remove rules wi
 remotely as an admin.
 
 This is a port of [jhuebert's
-filter](https://github.com/jhuebert/MeshCore/blob/06cfe8023bbf0e47cd45ae70303ea342d15d43ca/FILTER.md), and this guide
+filter](https://github.com/jhuebert/MeshCore/blob/72694598ca5bb90a79f5fa2a563121faa7785c5e/FILTER.md), and this guide
 follows his. The port is 100% AI-written: see [how it is tested](../README.md#testing).
 
 **Everything is off at first.** `filter on` starts your rules. The rate limiter, the dead-pair backoff, and the spam
-scorer also need their own command.
+scorer each have their own command, and work with or without `filter on`.
 
 **Quick navigation:** [Quick start](#quick-start) · [Common setups](#common-setups) · [Command
 reference](#command-reference) · [Examples for every condition](#examples-for-every-condition) · [Writing sender/text
@@ -212,16 +212,17 @@ plus messages that a rule already decided. `drop` also discards genuine messages
 - everything after a person's 31st message in 10 minutes;
 - the first message of regulars, about every 14 days, or after a reboot followed by a quiet night.
 
-To exempt someone, add a `forward` rule:
+To exempt someone, add a `forward` rule. It only counts while the rules are on:
 
 ```text
 filter add chan=#test sender=^WeatherBot$ action=forward
+filter on
 ```
 
-After a reboot, or when you switch the filter or the scorer on, it warms up for 6 hours or until it has learned 128
+After a reboot, or when you switch the scorer on, it warms up for 6 hours or until it has learned 128
 names, and drops nothing. Send `filter spam reset` after that, as the first counts mean little. It only sees channels in
 the store. Scoring details are in jhuebert's
-[SPAM.md](https://github.com/jhuebert/MeshCore/blob/06cfe8023bbf0e47cd45ae70303ea342d15d43ca/SPAM.md).
+[SPAM.md](https://github.com/jhuebert/MeshCore/blob/72694598ca5bb90a79f5fa2a563121faa7785c5e/SPAM.md).
 
 ## Command reference
 
@@ -230,13 +231,14 @@ the store. Scoring details are in jhuebert's
 | Command | Effect |
 |---|---|
 | `filter` | Status line |
-| `filter on` / `filter off` | Enable or disable the whole filter (rules are kept) |
+| `filter on` / `filter off` | Switch the rules on or off; each rule keeps its own state. The rate limiter, dead pairs, and spam scorer are not affected |
 | `filter add <cond>=<val> ...` | Add a rule at the end |
 | `filter insert <idx> <cond>=<val> ...` | Add a rule at index `<idx>`; the rules from there on shift up one |
 | `filter replace <idx> <cond>=<val> ...` | Overwrite rule `<idx>`. Repeat every condition you want to keep |
 | `filter list [<start-idx>]` | One line per rule |
 | `filter get <idx>` | One rule with its counters |
 | `filter enable <idx>` / `filter disable <idx>` | Toggle a single rule |
+| `filter enable all` | Enable every rule, and switch the rules on |
 | `filter move <from> <to>` | Move a rule to index `<to>` |
 | `filter del <idx>` | Delete a rule; later rules shift down one |
 | `filter clear` | Delete all rules (channels and settings are kept) |
@@ -260,7 +262,7 @@ the store. Scoring details are in jhuebert's
 
 | Command | Reply | Meaning |
 |---|---|---|
-| `filter` | `on; rules 1/32; chans 2/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0` | Filter on; 1 of 32 rules, 2 of 32 channels; advert window, adverts remembered, adverts held back; patterns that gave up |
+| `filter` | `on; rules 1/32; chans 2/32; ratelimit advert 0h; cache 0; limiter 0; aborted 0` | Rules on; 1 of 32 rules, 2 of 32 channels; advert window, adverts remembered, adverts held back; patterns that gave up |
 | `filter list` | `0: drop type=advert` | Index, action, and conditions |
 | `filter list` | `2: disabled drop chan=#test sender=^Bob` | A disabled rule |
 | `filter get 0` | `drop chan=#test sender=^Bob throttle=60 hits=5 pass=12 air=2s` | 5 dropped, 12 let through by `throttle`, 2 seconds of airtime saved |
@@ -605,26 +607,30 @@ filter insert 0 type=anonreq,req,response,msg,path,ack action=forward
 | Advert window | 0 to 720 hours |
 | Dead-pair table | 128 pairs |
 
-- **Changes are saved about 3 seconds after your last command.** Reboot or cut the power sooner, and you lose everything
-  since the last save, which can be a whole pasted script.
+- **Changes are saved about 3 seconds after your last command**, or when you send `reboot`. Cut the power sooner, and
+  you lose everything since the last save, which can be a whole pasted script.
 - A failed save, on a full flash for example, gives no message. The change is gone after the next reboot.
-- From a damaged file, the repeater keeps the rules before the damage, or starts with the filter off.
+- From a damaged file, the repeater keeps the rules before the damage, or starts with everything off.
 - `erase` (USB only) wipes the filter along with everything else.
 - Add `type=` where it fits: `type=advert hops=[3,*]` saves decrypting messages that `hops=[3,*]` has to read.
 
 ## Upgrading and going back
 
 **Upgrading keeps your rules, channels, and settings**, from every earlier release of this fork. The exception is a node
-that went from a 1.18.2 release to ZephCore 1.19.1, and then here: its filter starts empty.
+that went from a 1.18.2 release to ZephCore 1.19.1 or 1.19.2, and then here: its filter starts empty.
 
-- **From ZephCore 1.19.1 or `1.19.1-zephcore-f1`:** `filter` used to control ZephCore's own filter, which is not in this
+- **From any earlier release of this fork:** `filter off` used to stop everything, and now stops only the rules. If your
+  filter is off but you had set a rate limit, dead pairs, or the spam scorer, they start working. To stop them, send
+  `filter ratelimit advert 0`, `filter deadpair off`, and `filter spam off`.
+- **From ZephCore 1.19.1 or later, or `1.19.1-zephcore-f1`:** `filter` used to control ZephCore's own filter, which is not in this
   firmware. Now `filter on` switches your stored rules on, and `filter clear` deletes them. ZephCore held back
-  unanswered requests by default: here, send `filter on`, then `filter deadpair on`.
-- **From `1.18.2-zephcore-f1`:** the filter may already be on. Send `filter` to check.
+  unanswered requests by default: here, send `filter deadpair on`.
+- **From `1.18.2-zephcore-f1`:** the rules may already be on. Send `filter` to check.
 
 | Going back to | What you get |
 |---|---|
 | ZephCore | ZephCore's own filter, with the settings it had |
+| `1.19.1-zephcore-f2` | Everything, but there `filter off` stops all of it |
 | `1.19.1-zephcore-f1` | Your rules, channels, and settings; the command is `jfilter`. Rules with `src=` or `rssi=` are switched off and have lost that condition: **do not switch them on there**, or they match far too much |
 | Older releases of this fork | An empty filter. If the node once ran a 1.18.2 release, the rules it had then can come back, and the filter may be on: send `filter` and `filter list` |
 
@@ -705,7 +711,7 @@ filter add chan=#test sender=^BotA$|^WeatherBot$
 
 | Symptom | Check |
 |---|---|
-| Nothing gets any hits | Is the filter on? The `filter` status line starts with `on` or `off` |
+| Nothing gets any hits | Are the rules on? The `filter` status line starts with `on` or `off` |
 | One rule gets no hits | Is it enabled? Did an earlier rule match first? |
 | Sender/text never matches | Is the channel stored? Is it group text? Right field (sender without colon, text without name), right case? |
 | Matches too broadly | Add `^`/`$` anchors. `sender=Bot` also matches `MyBot2` |
@@ -716,8 +722,8 @@ filter add chan=#test sender=^BotA$|^WeatherBot$
 | `Err - bad/long sender regex` or `text regex` | Pattern too long (see [Limits](#limits-and-good-to-knows)) or broken, such as a `[` without `]` |
 | `Err - rule list full` or `Err - chan store full` | Delete a rule or a channel |
 | `aborted` counter grows | A pattern is too complex. It does not match when it gives up: simplify it |
-| `filter deadpair` holds back nothing | It needs `filter on` too, and 8 unanswered requests over at least 2 hours since the last reboot |
+| `filter deadpair` holds back nothing | It needs 8 unanswered requests over at least 2 hours since the last reboot |
 | `filter spam` flags but drops nothing | The mode is `shadow`, it is warming up, or a rule decided those messages |
-| Changes vanished after a reboot | The reboot came within 3 seconds of the last command, or the save failed |
+| Changes vanished after a reboot | The power was cut within 3 seconds of the last command, or the save failed |
 
 Differences from jhuebert's firmware are listed in [PARITY.md](../PARITY.md).

@@ -22,8 +22,9 @@ It is a native rewrite of the filter in [jhuebert/MeshCore](https://github.com/j
 5. **ZephCore invariants hold** (`AGENTS.md`): no heap in the filter, main thread only, no polling, bounded work per
    packet, and no retries or read-back checks added to make a symptom go away.
 6. **Off until an operator switches it on.** A node with no loadable filter configuration starts with the
-   filter off, unlike the reference, and `filter on` is saved like any other setting
-   ([PARITY.md](PARITY.md) #13). Dead pairs and the scorer have their own switches, off by default as in the reference.
+   rules off, unlike the reference, and `filter on` is saved like any other setting
+   ([PARITY.md](PARITY.md) #13). The advert window, dead pairs, and the scorer have their own switches, off by default
+   as in the reference.
 7. **An upgrade loses nothing.** Every release loads the settings of every earlier one, and never deletes the old copy
    before the new one is written (§3, "Storage"). Out of our hands: ZephCore 1.19.1 replaces the file of a 1.18.2
    release.
@@ -106,14 +107,15 @@ Decisions that shape the code:
   backup copy exist for Arduino filesystems without an atomic rename and are not ported. A save is attempted
   once, about 3 s after the last edit; if it fails the config stays dirty until the next edit (the failure is
   logged only in a build with logging on, which release builds are not).
-  `erase` cancels a pending save, so the erased config is not written back before the reboot. (Without the
-  cancel the rules would return only if something else also wrote repeater data in the 2 s before the reboot;
-  otherwise the next boot finds no repeater data and formats again.)
-- **Default state.** `resetEmpty()` leaves the filter off, so first boot, `erase`, a damaged header, and an
+  A clean reboot or power-off writes a pending save first, through upstream's `flushPendingWrites()`. `erase` therefore
+  cancels a pending save and empties the filter in RAM (`erasePacketFilter()`): neither the flush, nor an edit in the
+  2 s before its reboot, can bring the erased config back.
+- **Default state.** `resetEmpty()` leaves everything off, so first boot, `erase`, a damaged header, and an
   unknown version all start off, and the first-boot save writes that; a file that loads keeps the on/off flag
-  in its header. While off, the filter offers no channel keys and evaluates, counts, scores, or remembers nothing,
-  whatever the other two switches say ([PARITY.md](PARITY.md) #13). Switching it on starts the scorer afresh, with a new
-  warm-up (#27).
+  in its header. That flag switches the rules only, as in the reference since `v1.19.0-r3`: the advert window, dead
+  pairs, and the scorer each work on their own setting. With all four off, the filter offers no channel keys and
+  evaluates, counts, or remembers nothing. Up to 1.19.1-f2 the flag switched all of it, so a node saved with it off and
+  one of the others set starts using that one after an upgrade; the release notes say so.
 - **Storage: names and boot order.** The file has had three names, each release moving to the next:
 
   | Releases | File in `<repeater base>` |
@@ -146,7 +148,7 @@ Decisions that shape the code:
   rule list once and stashes the verdict, and `allowPacketForward` consumes it. The stash is cleared before each
   received packet, which is what tells apart two packets in one pool slot: it holds no packet hash. The scorer runs in
   the same call, after the rules: it always learns from the message, and drops it only when no rule decided. Keys are
-  offered only while the scorer is on or an enabled rule has no `type=` or a group type in it; otherwise nothing can
+  offered only while the scorer is on, or the rules are and an enabled one has no `type=` or a group type in it; otherwise nothing can
   read the message, and it is not decrypted. Every such rule counts, not only those with a content condition:
   `onGroupDataRecv` also counts hits and spends throttle budget for messages that never reach `allowPacketForward`.
 - **Dead pairs come last.** A request is counted only if everything else would relay it, and one that is refused leaves
@@ -198,7 +200,7 @@ Kconfig and CMake entries are single lines, and the rest are whole files of this
 | `zephcore/Kconfig` | `rsource "filter/Kconfig"` |
 | `zephcore/CMakeLists.txt` | `add_subdirectory(filter)`; the fork's suffix on `ZEPHCORE_FIRMWARE_VERSION` |
 | `zephcore/app/RepeaterMesh.h` | `FwdFilterOff.h` in place of upstream's `helpers/FwdFilter.h`, the `PacketFilter` member, and declarations of the overrides and helpers defined in `RepeaterFilter.cpp`. Every name we add carries a packet-filter prefix (`_packet_filter`, `loadPacketFilter()`, ...) so it cannot clash with upstream's own `FwdFilter` names |
-| `zephcore/app/RepeaterMesh.cpp` | `onRecvPacket` (before anything else: the packet's RSSI, replies for dead pairs, and the verdict scope), `allowPacketForward` (rules first; dead pairs and the commit last, where upstream asks its own filter and before the twin guard's `noteForward()`), `handleCommand` (`filter` and `jfilter` commands), `begin` (load, inside upstream's once-per-node block), `loop` (deferred save), `msUntilNextMaintenance` (save deadline), and `formatFileSystem` (an erase cancels a pending save). Upstream's uses of its filter are compiled out beside these hooks: the list is in §7 |
+| `zephcore/app/RepeaterMesh.cpp` | `onRecvPacket` (before anything else: the packet's RSSI, replies for dead pairs, and the verdict scope), `allowPacketForward` (rules first; dead pairs and the commit last, where upstream asks its own filter and before the twin guard's `noteForward()`), `handleCommand` (`filter` and `jfilter` commands), `begin` (load, inside upstream's once-per-node block), `loop` (deferred save), `msUntilNextMaintenance` (save deadline), `flushPendingWrites` (a pending save before a reboot), and `formatFileSystem` (an erase empties the filter). Upstream's uses of its filter are compiled out beside these hooks: the list is in §7 |
 | `README.md` | replaced by this fork's own README, which sends readers to upstream for everything but the filter |
 | `.github/workflows/filter-tests.yml` | a new workflow that runs the filter's host tests; upstream's workflows are not edited |
 | `.github/workflows/filter-release.yml` | a new workflow, generated from upstream's `build.yml` by `tools/release_workflow.py`: the same release pipeline, started only by hand and building repeater firmware only |
@@ -209,8 +211,10 @@ rebase onto a new ZephCore release only has to re-place these hooks.
 
 ### In place of upstream's `FwdFilter`
 
-ZephCore 1.19.1 has its own dead-pair filter: `helpers/FwdFilter.{h,cpp}`, the pref `fwd_filter`, the table `<repeater
-base>/filter`, and the command `filter`. Repeater builds with this filter leave it out, so there is one filter, one
+Since 1.19.1, ZephCore has its own request filter: `helpers/FwdFilter.{h,cpp}`, the prefs `fwd_filter` and `fwd_sweep`,
+the table `<repeater base>/filter`, and the command `filter`. Since 1.19.2 it also holds back sweepers (nodes that ask
+many others without an answer), and waits 7 days before it gives up on a pair that was answered once. The reference has
+neither rule, and we do not add them. Repeater builds with this filter leave it out, so there is one filter, one
 command, and one set of rules. The forwarder role, and a repeater built with `CONFIG_ZEPHCORE_PACKET_FILTER=n`, keep
 upstream's.
 
@@ -321,8 +325,8 @@ it against the code.
 4. Check the two things the hooks rely on that upstream could change silently:
    - Upstream's request filter is still out of the build, and nothing upstream added is lost with it: go through "What
      to check in upstream's filter" below.
-   - `erase` still reboots sooner than the filter's 3 s save delay (`CommonCLI::scheduleReboot` waits 2 s). That
-     is what keeps a save armed after an `erase` from landing on the freshly formatted volume.
+   - `flushPendingWrites()` still runs, on the main thread, before every clean reboot and power-off, and
+     `formatFileSystem()` still reaches `erasePacketFilter()`.
 
    A shrunk remote reply buffer is not silent: a `static_assert` in `RepeaterFilter.cpp` fails the build.
 5. Run the host tests, the differential fuzzer, and the native firmware check (`tests/device/nativesim/run.sh`,
@@ -340,11 +344,11 @@ read upstream's diff of each block at every merge.
 | from `filter_get()` to `packetLogRequest()` | the table's file callbacks, `filterNow()`, `loadFilter()`, `saveFilter()`, `filterTick()`, and the `FLT` and `DEAD` lines of packet logging builds | nothing |
 | `onRecvPacket()` | `_filter.noteReply()` | `packetFilterReceives()`, at the top of the function |
 | `begin()`, once per node | `loadFilter()`, the first deadlines, the event hook, `filterLogTable()` | `loadPacketFilter()` |
-| `handleCommand()` | `_filter.command()`, the `fwd_filter` switch with its `savePrefs()`, `saveFilter()` | `handlePacketFilterCommand()` |
+| `handleCommand()` | `_filter.command()`, the `fwd_filter` and `fwd_sweep` switches with their `savePrefs()`, `saveFilter()` | `handlePacketFilterCommand()` |
 | `loop()` | `filterTick()` | `runPacketFilterSave()` |
 
-Upstream's `RepeaterShared::filter`, `_filter`, the call in `clearStats()`, the declarations, and the `fwd_filter` pref
-are still compiled and do nothing. `msUntilNextMaintenance()` still reads upstream's deadlines, so they must keep their
+Upstream's `RepeaterShared::filter`, `_filter`, the call in `clearStats()`, the declarations, and the prefs `fwd_filter`
+and `fwd_sweep` are still compiled and do nothing. `msUntilNextMaintenance()` still reads upstream's deadlines, so they must keep their
 initial values: 0 for `_filter_tick_at` and `_filter_save_at`, -1 for `_filter_dump_slot`. Then check:
 
 1. **A new call to a member that `FwdFilterOff` lacks**, or a new file that includes `helpers/FwdFilter.h` next to
@@ -354,14 +358,6 @@ initial values: 0 for `_filter_tick_at` and `_filter_save_at`, -1 for `_filter_d
 3. **A new refusal in `allowPacketForward()`** after `roleAllowsForward()` must come before `packetFilterCommits()`,
    which counts the packet as relayed: it starts an advert's window and counts a request for its pair.
 4. **A protection its users will miss here.** See whether the reference has it, and say so in the release notes if not.
-
-Known to be coming, in upstream's `dev` at `233e113f`:
-
-- `RepeaterMesh::flushPendingWrites()`, which runs before a clean reboot or power-off. Add our pending save to it, so
-  that a `reboot` right after an edit no longer loses the edit. `formatFileSystem()` must still cancel the save, or
-  `erase` would write the old rules back. Then update "Limits and good-to-knows" in `docs/FILTER.md`, and PARITY #2.
-- The pref `fwd_sweep` (on by default), `filter sweepers on|off`, and a rule for nodes that ask many others without an
-  answer. The reference has no such rule, so point 4 applies.
 
 **Before every release, check the reference for news.** Fetch jhuebert's `repeater-filter` branch and look at what came
 after the pin:

@@ -9,8 +9,8 @@ from the parts credited [below](#credits); this directory re-implements them for
 |---|---|
 | Reference repository | `https://github.com/jhuebert/MeshCore` |
 | Reference branch | `repeater-filter` |
-| Pinned commit | `06cfe8023bbf0e47cd45ae70303ea342d15d43ca` (2026-12-18), his tag `v1.19.0-dev.6` |
-| Previous pin | `602d3f4bc4c0c040597f4aacc155d098bc07299d` (2026-11-30), up to 1.19.1-zephcore-f1 |
+| Pinned commit | `72694598ca5bb90a79f5fa2a563121faa7785c5e` (2026-12-26), his tag `v1.19.0-r3` |
+| Previous pin | `06cfe8023bbf0e47cd45ae70303ea342d15d43ca` (2026-12-18), for 1.19.1-zephcore-f2 |
 | Reference config format | version 7; since then also `/fork_cfg`, which is not ported |
 | Reference licence | MIT, see [LICENSE-MeshCore.txt](LICENSE-MeshCore.txt) |
 
@@ -65,7 +65,7 @@ new filter features before every release.
 ## How our guide differs from jhuebert's
 
 [docs/FILTER.md](docs/FILTER.md) is a shorter guide, written from jhuebert's `FILTER.md`, `DEADPAIR.md`, and `SPAM.md`
-at commit `06cfe802`. Changes:
+at commit `72694598`. Changes:
 
 - **Same:** his sections, in his order, with his examples and tables. The dead-pair backoff and the spam scorer are
   sections of the page, with a link to his `SPAM.md` for the scoring.

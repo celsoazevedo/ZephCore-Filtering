@@ -14,7 +14,7 @@ Guide: [docs/FILTER.md](docs/FILTER.md).
 ## About this port
 
 - **A port of jhuebert's filter** ([jhuebert/MeshCore](https://github.com/jhuebert/MeshCore), branch
-  `repeater-filter`, up to `v1.19.0-dev.6`). The design is his. Commands and behaviour match; the differences are in
+  `repeater-filter`, up to `v1.19.0-r3`). The design is his. Commands and behaviour match; the differences are in
   [PARITY.md](PARITY.md), the origin and credits in [PROVENANCE.md](PROVENANCE.md).
 - **100% AI-written**, by AI agents directed by one person. No human has read every line.
 - **Not part of ZephCore.** Report filter bugs here.
