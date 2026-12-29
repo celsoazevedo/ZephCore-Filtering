@@ -1,14 +1,14 @@
 /*
  * SPDX-License-Identifier: MIT
  * PacketFilter properties over generated rule sets and packet sequences: an empty list forwards
- * everything, one with every part off is inert, one with the rules off is one without rules, and the persisted
- * form carries every verdict.
+ * everything, a filter that is off is inert and learns nothing, and the persisted form carries every verdict.
  */
 
 #include "test.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <string>
 #include <vector>
 
 #include "PacketFilter.h"
@@ -185,6 +185,15 @@ static uint8_t receive(PacketFilter &f, Step &s)
 	return v;
 }
 
+/* receive() with the dead pairs asked where RepeaterMesh does: an answer first of all, a request last. */
+static uint8_t receiveWithPairs(PacketFilter &f, Step &s)
+{
+	f.noteReply(&s.pkt, s.now);
+	const uint8_t v = receive(f, s);
+	if (v != FILTER_ACT_DROP && s.relayed && f.refusesRequest(&s.pkt, s.now, 0x42, s.air)) return FILTER_ACT_DROP;
+	return v;
+}
+
 TEST(propEmpty, "FILT-CORE-090", "Property: with no rules every packet is allowed and nothing is counted but airtime")
 {
 	uint32_t seed = 0x1234;
@@ -199,25 +208,62 @@ TEST(propEmpty, "FILT-CORE-090", "Property: with no rules every packet is allowe
 	CHECK(f.airEvaluatedMs() > 0);
 }
 
-TEST(propDisabled, "FILT-CORE-091", "Property: with the rules, the advert limit, and the scorer off, everything is allowed, no channel is offered, and nothing is counted")
+/* Every part of the filter on, over whatever randomConfig() drew. */
+static void setEveryPart(PacketFilter &f)
+{
+	f.setAdvertRatelimit(1);
+	f.setDeadPairEnabled(true);
+	f.setSpamMode(SpamScorer::MODE_DROP, 0);
+	f.setSpamThreshold(20);
+}
+
+/* A packet as randomStep() draws it, an advert from one of a few nodes, a line many send, or a request or an answer
+ * between a few nodes. */
+static Step randomTraffic(uint32_t &seed, uint64_t now, int num_channels)
+{
+	Step s = randomStep(seed, now, num_channels);
+	const uint32_t kind = pick(seed, 6);
+	if (kind < 3) return s;
+	if (kind == 3) {
+		s.pkt = makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_ADVERT, Bytes(110, (uint8_t)pick(seed, 9)));
+		s.channel = -1;
+		return s;
+	}
+	if (kind == 4) {
+		const std::string who = "User" + std::to_string(pick(seed, 5000));
+		s.pkt = makeGroupText(publicChannel(), nextRandom(seed), who.c_str(), "Free solar panel quote today");
+		s.channel = 0;
+		s.body = groupTextPlaintext(0, who.c_str(), "Free solar panel quote today");
+		return s;
+	}
+	const uint8_t dst = (uint8_t)(0x80 + pick(seed, 2)), src = (uint8_t)(0xB0 + pick(seed, 2));
+	const bool answer = pick(seed, 30) == 0;
+	s.pkt = makePacket(ROUTE_TYPE_FLOOD, answer ? PAYLOAD_TYPE_RESPONSE : PAYLOAD_TYPE_REQ,
+			   answer ? Bytes{ src, dst, 1, 2 } : Bytes{ dst, src, 1, 2 });
+	s.channel = -1;
+	return s;
+}
+
+TEST(propDisabled, "FILT-CORE-091", "Property: a filter that is off allows everything, offers no channels, and counts and learns nothing, with every part of it set")
 {
 	uint32_t seed = 0xBEEF;
 	for (int cfg = 0; cfg < 40; cfg++) {
 		PacketFilter f;
 		randomConfig(f, seed);
-		f.setAdvertRatelimit(0);
-		f.setSpamMode(SpamScorer::MODE_OFF, 0);
+		setEveryPart(f);
 		f.setEnabled(false);
-		for (int i = 0; i < 100; i++) {
-			Step s = randomStep(seed, (uint64_t)i * 500, f.numChannels());
-			CHECK(receive(f, s) == FILTER_ACT_ALLOW);
+		uint64_t now = 0;
+		for (int i = 0; i < 300; i++, now += 1000ull * pick(seed, 240)) {
+			Step s = randomTraffic(seed, now, f.numChannels());
+			CHECK(receiveWithPairs(f, s) == FILTER_ACT_ALLOW);
 			mesh::GroupChannel dest[4];
 			for (int c = 0; c < f.numChannels(); c++) {
 				CHECK(f.searchChannelsByHash(&f.channel(c).hash, dest, 4) == 0);
 			}
 		}
 		CHECK(f.airSavedMs() == 0 && f.airEvaluatedMs() == 0 && f.limiterDrops() == 0);
-		CHECK(f.budgetAborts() == 0);
+		CHECK(f.budgetAborts() == 0 && f.advertCacheCount(now) == 0);
+		CHECK(f.deadPairs(now).numUsed() == 0 && f.deadPairs(now).refusedReq() == 0);
 #if FILTER_SPAM
 		CHECK(f.spam().scored() == 0);
 #endif
@@ -227,45 +273,71 @@ TEST(propDisabled, "FILT-CORE-091", "Property: with the rules, the advert limit,
 	}
 }
 
-TEST(propRulesOff, "FILT-CORE-096", "Property: with the rules off, every verdict, counter, and offered key is that of the same filter with no rules")
+/* Two filters that decided and learned the same. */
+static void checkSame(PacketFilter &a, PacketFilter &b, uint64_t now)
 {
-	uint32_t seed = 0x72694598;
-	int dropped = 0, limited = 0, idle = 0;
-	for (int cfg = 0; cfg < 120; cfg++) {
-		PacketFilter off;
-		randomConfig(off, seed);
-		PacketFilter none = off;
-		off.setEnabled(false);
-		none.clearRules();
-		const bool active = off.advertRatelimit() != 0 || (FILTER_SPAM && off.spamMode() != SpamScorer::MODE_OFF);
-		idle += !active;
-		CHECK(off.isActive() == active && none.isActive());
-		for (int i = 0; i < 200; i++) {
-			Step s = randomStep(seed, (uint64_t)(i < 100 ? i : i + 40000) * 500, off.numChannels());
-			if (s.pkt.getPayloadType() == PAYLOAD_TYPE_ADVERT) memset(s.pkt.payload, (int)pick(seed, 9), PUB_KEY_SIZE);
-			mesh::GroupChannel a[4], b[4];
-			for (int c = 0; c < off.numChannels(); c++) {
-				CHECK(off.searchChannelsByHash(&off.channel(c).hash, a, 4) ==
-				      none.searchChannelsByHash(&off.channel(c).hash, b, 4));
-			}
-			const uint8_t v = receive(off, s);
-			CHECK(v == receive(none, s));
-			dropped += v == FILTER_ACT_DROP;
-			CHECK(off.advertCacheCount(s.now) == none.advertCacheCount(s.now));
-		}
-		limited += (int)off.limiterDrops();
-		CHECK(off.limiterDrops() == none.limiterDrops() && off.budgetAborts() == 0);
-		CHECK(off.airSavedMs() == none.airSavedMs());
-		CHECK(off.airEvaluatedMs() == (active ? none.airEvaluatedMs() : 0));
-#if FILTER_SPAM
-		CHECK(off.spam().scored() == none.spam().scored() && off.spam().flagged() == none.spam().flagged());
-		CHECK(off.spam().dropped() == none.spam().dropped());
-#endif
-		for (int r = 0; r < off.numRules(); r++) {
-			CHECK(off.ruleStats(r).hits == 0 && off.ruleStats(r).throttle_pass == 0 && off.ruleStats(r).air_ms == 0);
-		}
+	for (int r = 0; r < a.numRules(); r++) {
+		CHECK(a.ruleStats(r).hits == b.ruleStats(r).hits && a.ruleStats(r).air_ms == b.ruleStats(r).air_ms);
+		CHECK(a.ruleStats(r).throttle_pass == b.ruleStats(r).throttle_pass);
 	}
-	CHECK(limited > 100 && dropped >= limited && idle > 0 && idle < 120);
+	CHECK(a.airSavedMs() == b.airSavedMs() && a.airEvaluatedMs() == b.airEvaluatedMs());
+	CHECK(a.limiterDrops() == b.limiterDrops() && a.advertCacheCount(now) == b.advertCacheCount(now));
+	CHECK(a.budgetAborts() == b.budgetAborts());
+	const DeadPairs &p = a.deadPairs(now), &q = b.deadPairs(now);
+	CHECK(p.numUsed() == q.numUsed() && p.numDead() == q.numDead() && p.refusedReq() == q.refusedReq());
+	CHECK(p.probes() == q.probes() && p.timedOut() == q.timedOut());
+#if FILTER_SPAM
+	CHECK(a.spam().scored() == b.spam().scored() && a.spam().flagged() == b.spam().flagged());
+	CHECK(a.spam().dropped() == b.spam().dropped());
+#endif
+	CHECK(saveBytes(a) == saveBytes(b));
+}
+
+TEST(propOffLeavesNoTrace, "FILT-CORE-096", "Property: switched on again, a filter decides and counts as one that heard nothing while they were both off")
+{
+	uint32_t seed = 0x0FF096;
+	int missed = 0;
+	uint32_t limited = 0, refused = 0, spam = 0;
+	for (int cfg = 0; cfg < 30; cfg++) {
+		PacketFilter a;
+		randomConfig(a, seed);
+		setEveryPart(a);
+		PacketFilter b = a;
+		uint64_t now = 0;
+		for (int phase = 0; phase < 6; phase++) {
+			const bool on = phase % 2 == 0;
+			for (PacketFilter *f : { &a, &b }) {   /* as `filter on` and `filter off` do */
+				const bool switched_on = on && !f->isEnabled();
+				f->setEnabled(on);
+				f->resumeDeadPairs(now);
+				if (switched_on) f->restartSpamScorer((uint32_t)(now / 1000));
+			}
+			PacketFilter still_on = a;
+			still_on.setEnabled(true);
+			for (int i = 0; i < 300; i++, now += 1000ull * pick(seed, 240)) {   /* about 10 hours */
+				Step s = randomTraffic(seed, now, a.numChannels());
+				Step t = s;
+				const uint8_t v = receiveWithPairs(a, s);
+				if (on) {
+					CHECK(receiveWithPairs(b, t) == v);
+				} else {
+					CHECK(v == FILTER_ACT_ALLOW);
+					missed += receiveWithPairs(still_on, t) == FILTER_ACT_DROP;
+				}
+			}
+			checkSame(a, b, now);
+			if (!on && pick(seed, 4) == 0) now += 8ull * 24 * 3600 * 1000;   /* the pairs time out */
+		}
+		limited += a.limiterDrops();
+		refused += a.deadPairs(now).refusedReq();
+#if FILTER_SPAM
+		spam += a.spam().dropped();
+#endif
+	}
+	/* each part had work to do, and so would a filter left on have had */
+	fprintf(stderr, "dropped while on: %u adverts, %u requests, %u texts; let through while off: %d\n", (unsigned)limited,
+		(unsigned)refused, (unsigned)spam, missed);
+	CHECK(limited > 100 && refused > 100 && (spam > 100 || !FILTER_SPAM) && missed > 1000);
 }
 
 TEST(propPersist, "FILT-CORE-092", "Property: save then load preserves every verdict and counter over a packet sequence")

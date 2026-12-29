@@ -1,8 +1,8 @@
 /*
  * SPDX-License-Identifier: MIT
  * The filter's hooks in the repeater's receive path (support/filter_mesh.h, a copy of the firmware's wiring) for
- * what the reference has since 06cfe802: the RSSI record, the dead pairs, and the spam scorer; and, since 72694598,
- * what works with the rules off.
+ * what the reference has since 06cfe802: the RSSI record, the dead pairs, and the spam scorer; and what `filter off`
+ * stops, which is everything (PARITY #30).
  */
 
 #include "test.h"
@@ -148,12 +148,14 @@ TEST(mesh_hook_deadpair, "FILT-MESH-033",
 	CHECK(n.relays(once, t + 3) && !n.relays(once, t + 3));
 	CHECK(pairs(n).numUsed() == 1 && pairs(n).slot(0).streak == 1);
 
-	/* the rules off: refused as ever; dead pairs off: relayed */
+	/* the filter or dead pairs off: relayed as ever */
 	kill(0x81, 0xB2);
-	CHECK(n.cli("off") == "OK - filter off");
-	CHECK(!n.relays(n.between(PAYLOAD_TYPE_REQ, 0x81, 0xB2), t + 2));
-	CHECK(n.cli("deadpair off") == "OK - deadpair off");
-	CHECK(n.relays(n.between(PAYLOAD_TYPE_REQ, 0x81, 0xB2), t + 3));
+	for (const char *word : { "", "deadpair " }) {
+		n.cli((std::string(word) + "off").c_str());
+		CHECK(n.relays(n.between(PAYLOAD_TYPE_REQ, 0x81, 0xB2), t + 2));
+		n.cli((std::string(word) + "on").c_str());
+		CHECK(!n.relays(n.between(PAYLOAD_TYPE_REQ, 0x81, 0xB2), t + 2));
+	}
 }
 
 TEST(mesh_hook_spam, "FILT-MESH-034",
@@ -199,69 +201,79 @@ TEST(mesh_hook_spam, "FILT-MESH-034",
 #endif
 }
 
-TEST(mesh_hook_rules_off, "FILT-MESH-036",
-     "With the rules off, the advert limit, dead pairs, and the scorer each still refuse a packet and bill its airtime, one at a time")
+TEST(mesh_hook_filter_off, "FILT-MESH-036",
+     "With the filter off, a drop rule, the advert limit, dead pairs, and the scorer, all at work before, refuse, bill, and decrypt nothing; on or enable all brings each back")
 {
-	Node n;
-	CHECK(n.cli("add") == "OK - rule 0 added");   /* drops everything while the rules are on */
-	CHECK(!n.relays(n.between(PAYLOAD_TYPE_REQ, 0x80, 0xB1), 0));
-	CHECK(n.cli("off") == "OK - filter off" && n.cli("stats reset") == "OK - filter stats reset");
-	uint64_t saved = 0, evaluated = 0;
-	const auto billed = [&](uint64_t save, uint64_t evaluate) {   /* since the last call */
-		const bool same = n.filter().airSavedMs() == saved + save && n.filter().airEvaluatedMs() == evaluated + evaluate;
-		saved = n.filter().airSavedMs();
-		evaluated = n.filter().airEvaluatedMs();
-		return same;
-	};
-	uint32_t ts = TS;
-	PacketSpec spec;
-	spec.hops = 1;
-	const auto advert = [&] { return makeSignedAdvert(identityFromSeed(0x33), ts++, fromHex("81"), spec); };
-	const auto text = [&](const char *sender) {
-		return makeGroupText(publicChannel(), ts++, sender, "Free solar panel quote today visit example.com now", spec);
-	};
+	for (const char *turn_on : { "on", "enable all" }) {
+		Node n;
+		uint32_t ts = TS;
+		int people = 0;
+		PacketSpec spec;
+		spec.hops = 1;
+		const auto advert = [&] { return makeSignedAdvert(identityFromSeed(0x33), ts++, fromHex("81"), spec); };
+		const auto request = [&] { return n.between(PAYLOAD_TYPE_REQ, 0x80, 0xB1); };
+		const auto message = [&] { return n.between(PAYLOAD_TYPE_TXT_MSG, 0x70, 0xA1); };
+		const auto refusedTexts = [&](int64_t at) {   /* of one line from four new names */
+			int refused = 0;
+			for (int i = 0; i < 4; i++) {
+				const std::string who = "NewName" + std::to_string(people++);
+				refused += !n.relays(makeGroupText(publicChannel(), ts++, who.c_str(),
+								   "Free solar panel quote today visit example.com now", spec), at);
+			}
+			return refused;
+		};
+		uint64_t saved = 0, evaluated = 0;
+		const auto billed = [&](uint64_t save, uint64_t evaluate) {   /* since the last call */
+			const bool same = n.filter().airSavedMs() == saved + save && n.filter().airEvaluatedMs() == evaluated + evaluate;
+			saved = n.filter().airSavedMs();
+			evaluated = n.filter().airEvaluatedMs();
+			return same;
+		};
 
-	/* all four off: nothing is counted */
-	CHECK(n.relays(advert(), 0) && n.relays(advert(), 0) && n.relays(text("Alice"), 0));
-	CHECK(n.mesh.seen.cand == 0 && billed(0, 0));
-
-	/* the advert limit; no message is decrypted for it */
-	CHECK(n.cli("ratelimit advert 1") == "OK - advert ratelimit 1h");
-	CHECK(n.relays(advert(), 0));
-	CHECK(!n.relays(advert(), 0) && n.mesh.seen.check == FILTER_ACT_DROP);
-	CHECK(billed(100, 200) && n.filter().limiterDrops() == 1);
-	CHECK(n.relays(text("Alice"), 0) && n.mesh.seen.cand == 0 && billed(0, 100));
-	CHECK(n.cli("ratelimit advert 0") == "OK - advert ratelimit 0h");
-	CHECK(n.relays(advert(), 0) && billed(0, 0));
-
-	/* dead pairs: the ninth request in two hours; what checkPacket() lets by is not counted for them */
-	CHECK(n.cli("deadpair on") == "OK - deadpair on");
-	for (int i = 0; i < 9; i++) CHECK(n.relays(n.between(PAYLOAD_TYPE_REQ, 0x80, 0xB1), i * 16 * MIN) == (i < 8));
-	CHECK(n.mesh.seen.check == FILTER_ACT_ALLOW && n.mesh.seen.hook == 0);
-	CHECK(billed(100, 0) && pairs(n).refusedReq() == 1);
-	CHECK(n.relays(text("Alice"), 128 * MIN) && n.mesh.seen.cand == 0);
-	CHECK(n.cli("deadpair off") == "OK - deadpair off");
-	CHECK(n.relays(n.between(PAYLOAD_TYPE_REQ, 0x80, 0xB1), 129 * MIN) && billed(0, 0));
-
+		/* on: each refuses a packet, and is billed for it (100 ms a packet) */
+		CHECK(n.cli("add type=msg") == "OK - rule 0 added");
+		CHECK(n.cli("ratelimit advert 48") == "OK - advert ratelimit 48h");
+		CHECK(n.cli("deadpair on") == "OK - deadpair on");
 #if FILTER_SPAM
-	/* the scorer, six hours on: messages are decrypted for it */
-	CHECK(n.cli("spam drop") == "OK - spam drop");
-	const int64_t late = (129 + 6 * 60) * MIN;
-	int refused = 0;
-	for (const char *who : { "AliceNew", "BobNew", "CaraNew", "DanNew" }) {
-		const bool relayed = n.relays(text(who), late);
-		CHECK(n.mesh.seen.cand == 1 && n.mesh.seen.dec == 1);
-		CHECK(n.mesh.seen.content == (relayed ? FILTER_ACT_ALLOW : FILTER_ACT_DROP) && n.mesh.seen.hook == (relayed ? 1 : -1));
-		refused += !relayed;
+		CHECK(n.cli("spam drop") == "OK - spam drop");
+#endif
+		CHECK(!n.relays(message(), 0) && billed(100, 100));
+		CHECK(n.relays(advert(), 0) && !n.relays(advert(), 0) && billed(100, 200));
+		const int64_t START = 6 * 60 * MIN;   /* the scorer has warmed up */
+		for (int i = 0; i < 9; i++) CHECK(n.relays(request(), START + i * 16 * MIN) == (i < 8));
+		CHECK(billed(100, 900) && pairs(n).numDead() == 1);
+		int refused = refusedTexts(START + 128 * MIN);
+		CHECK((refused > 0) == (FILTER_SPAM != 0) && n.mesh.seen.cand == (FILTER_SPAM ? 1 : 0));
+		CHECK(billed(100 * (uint64_t)refused, 400));
+
+		/* off: everything is relayed; nothing is decrypted, counted, or learned */
+		CHECK(n.cli("off") == "OK - filter off");
+		const std::string stats = n.cli("stats"), dead = n.cli("deadpair"), spam = n.cli("spam");
+		const int64_t OFF = START + 129 * MIN;
+		for (int i = 0; i < 9; i++) {
+			const int64_t at = OFF + i * MIN;
+			CHECK(n.relays(message(), at) && n.relays(advert(), at) && n.relays(request(), at));
+			CHECK(n.mesh.seen.check == FILTER_ACT_ALLOW && n.mesh.seen.hook == 1);
+			CHECK(refusedTexts(at) == 0);
+			CHECK(n.mesh.seen.cand == 0 && n.mesh.seen.dec == 0 && n.mesh.seen.content == -1);
+			CHECK(n.relays(n.between(PAYLOAD_TYPE_RESPONSE, 0xB1, 0x80), at));   /* revives no pair */
+			CHECK(n.relays(n.between(PAYLOAD_TYPE_REQ, 0x90, 0xC1), at));
+		}
+		CHECK(n.relays(makeSignedAdvert(identityFromSeed(0x44), ts++, fromHex("81"), spec), OFF + 9 * MIN));
+		CHECK(billed(0, 0) && n.cli("stats") == stats && n.cli("deadpair") == dead && n.cli("spam") == spam);
+		CHECK(n.filter().advertCacheCount((uint64_t)n.mesh.uptime_ms) == 1 && pairs(n).numUsed() == 1);
+
+		/* on again: as before, but for the scorer's new warm-up */
+		const int64_t ON = OFF + 10 * MIN;
+		n.mesh.uptime_ms = ON;
+		CHECK(n.cli(turn_on).compare(0, 5, "OK - ") == 0);
+		CHECK(!n.relays(message(), ON) && !n.relays(advert(), ON) && !n.relays(request(), ON) && billed(300, 300));
+		CHECK(n.relays(makeSignedAdvert(identityFromSeed(0x44), ts++, fromHex("81"), spec), ON) && billed(0, 100));
+		CHECK(refusedTexts(ON) == 0 && n.mesh.seen.cand == (FILTER_SPAM ? 1 : 0) && billed(0, 400));
+		refused = refusedTexts(ON + 6 * 60 * MIN);
+		CHECK((refused > 0) == (FILTER_SPAM != 0) && billed(100 * (uint64_t)refused, 400));
 	}
-	CHECK(refused > 0 && n.filter().spam().dropped() == (uint32_t)refused && billed(100 * (uint64_t)refused, 400));
-	CHECK(n.cli("spam off") == "OK - spam off");
-	CHECK(n.relays(text("EveNew"), late) && n.mesh.seen.cand == 0 && billed(0, 0));
-#else
+#if !FILTER_SPAM
 	fprintf(stderr, "note: this build has no spam scorer: part skipped\n");
 #endif
-
-	CHECK(n.filter().ruleStats(0).hits == 0);
-	CHECK(n.cli("on") == "OK - filter on");
-	CHECK(!n.relays(n.between(PAYLOAD_TYPE_REQ, 0x80, 0xB1), 600 * MIN) && n.filter().ruleStats(0).hits == 1);
 }

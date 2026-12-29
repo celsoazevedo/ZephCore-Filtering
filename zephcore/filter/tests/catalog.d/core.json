@@ -289,7 +289,7 @@
     },
     {
       "id": "FILT-CORE-091",
-      "name": "Property: with the rules, the advert limit, and the scorer off, everything is allowed, no channel is offered, and nothing is counted",
+      "name": "Property: a filter that is off allows everything, offers no channels, and counts and learns nothing, with every part of it set",
       "source": "zephcore/filter/tests/unit/core_property_tests.cpp"
     },
     {
@@ -314,7 +314,7 @@
     },
     {
       "id": "FILT-CORE-096",
-      "name": "Property: with the rules off, every verdict, counter, and offered key is that of the same filter with no rules",
+      "name": "Property: switched on again, a filter decides and counts as one that heard nothing while they were both off",
       "source": "zephcore/filter/tests/unit/core_property_tests.cpp"
     },
     {
@@ -469,7 +469,7 @@
     },
     {
       "id": "FILT-CORE-133",
-      "name": "With the rules, the advert limit, and the scorer off: no channel is offered, every packet is allowed, nothing is counted, billed, or remembered",
+      "name": "While off, with a drop rule, the advert limit, dead pairs, and the scorer all set: no channel is offered, every packet is allowed, and nothing is counted, billed, or learned",
       "source": "zephcore/filter/tests/unit/core_default_tests.cpp"
     },
     {
@@ -479,13 +479,18 @@
     },
     {
       "id": "FILT-CORE-135",
-      "name": "Switching the rules off leaves the advert limit as it is: a held origin is refused, counted, and billed, a new one starts its window, and each window ends on time",
+      "name": "Switching off stops the advert limit, also for an origin already cached, and starts no window; switched on again, the old window still holds and ends on time",
       "source": "zephcore/filter/tests/unit/core_default_tests.cpp"
     },
     {
       "id": "FILT-CORE-136",
       "name": "A stored region list may end in a comma: the names before it match, nothing else does",
       "source": "zephcore/filter/tests/unit/core_cov_tests.cpp"
+    },
+    {
+      "id": "FILT-CORE-137",
+      "name": "enableAllRules() enables every rule, is always an edit, and leaves the switch as it was",
+      "source": "zephcore/filter/tests/unit/core_default_tests.cpp"
     },
     {
       "id": "FILT-CORE-140",
@@ -539,7 +544,7 @@
     },
     {
       "id": "FILT-CORE-180",
-      "name": "Dead pairs in PacketFilter: off at first, gated by their own switch alone, refusals billed, counters reset with the stats",
+      "name": "Dead pairs in PacketFilter: off at first, gated by both switches, refusals billed, counters reset with the stats",
       "source": "zephcore/filter/tests/unit/core_limiter_tests.cpp"
     },
     {

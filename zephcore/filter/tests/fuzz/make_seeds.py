@@ -196,12 +196,12 @@ def new_features(out: Path) -> None:
         b"deadpair clear", b"deadpair off", b"spam shadow", b"spam threshold 42", b"spam", b"+400", b"spam drop",
         b"spam reset", b"spam off", b"off", b"enable all", b"disable all", b"insert 9 hops=1", b"replace 9 hops=1", b"stats reset"]))
 
-    # flood REQ A7 -> 11 and a flood ANON_REQ to 22, 12 times 30 minutes apart, then the answer; the rules on, and off
+    # flood REQ A7 -> 11 and a flood ANON_REQ to 22, 12 times 30 minutes apart, then the answer; the filter on, and off
     on = b"\x06" + blob(b"deadpair on")
-    for wire, rules in ((bytes.fromhex("0100") + b"\x11\xa7" + bytes(18), MODE_ON),
-                        (bytes.fromhex("0100") + b"\x11\xa7" + bytes(18), 0),
-                        (bytes.fromhex("1d00") + b"\x22" + bytes(range(50)), MODE_ON)):
-        write(out / "packet", bytes([MODE_FRESH | rules]) + struct.pack("<I", 1000) + on + b"\x18" + blob(wire) +
+    for wire, switch in ((bytes.fromhex("0100") + b"\x11\xa7" + bytes(18), MODE_ON),
+                         (bytes.fromhex("0100") + b"\x11\xa7" + bytes(18), 0),
+                         (bytes.fromhex("1d00") + b"\x22" + bytes(range(50)), MODE_ON)):
+        write(out / "packet", bytes([MODE_FRESH | switch]) + struct.pack("<I", 1000) + on + b"\x18" + blob(wire) +
               b"\x0c\x1e" + struct.pack("<H", 100) + b"\x08" + blob(wire) + b"\x14\x3c" + struct.pack("<H", 100) +
               b"\x0a\xc0\xa7\x00\x40\x01\x00" + b"\x08" + blob(wire) + b"\x09\x05" + struct.pack("<H", 100))
 
@@ -213,13 +213,14 @@ def new_features(out: Path) -> None:
           (b"\x01" + grp + b"\0\x01" + seen + b"\0\0" + blob(b"\0\0\0\0\0Alice: buy")) +
           b"\x10" + blob(bytes.fromhex("1100") + bytes(120)) + b"\0\x01" + seen)
 
-    # the keys offered for Public's hash: rules off and nothing else on, the scorer on, then the rules alone
-    write(out / "packet", bytes([MODE_FRESH]) + struct.pack("<I", 1000) + b"\x06" + blob(b"add type=txt") + b"\x03\x11\x04" +
-          b"\x06" + blob(b"spam drop") + b"\x03\x11\x04" + b"\x06" + blob(b"spam off") + b"\x24" + b"\x03\x11\x04")
+    # the keys offered for Public's hash with a rule and the scorer set: filter off, enable all, the rule alone, and off
+    write(out / "packet", bytes([MODE_FRESH]) + struct.pack("<I", 1000) + b"\x06" + blob(b"add type=txt") +
+          b"\x06" + blob(b"spam drop") + b"\x03\x11\x04" + b"\x24" + b"\x03\x11\x04" + b"\x06" + blob(b"spam off") +
+          b"\x03\x11\x04" + b"\x04" + b"\x03\x11\x04")
 
-    # 34 advert origins in one slice, each heard twice: a small build records 32 (PARITY #19); the rules on, and off
-    for rules in (MODE_ON, 0):
-        write(out / "packet", bytes([MODE_FRESH | rules]) + struct.pack("<I", 1000) + b"\x06" +
+    # 34 advert origins in one slice, each heard twice: a small build records 32 (PARITY #19); the filter on, and off
+    for switch in (MODE_ON, 0):
+        write(out / "packet", bytes([MODE_FRESH | switch]) + struct.pack("<I", 1000) + b"\x06" +
               blob(b"ratelimit advert 48") + b"".join(
                   b"\x10" + blob(bytes.fromhex("1100") + bytes([i]) * 32 + bytes(88)) + b"\0\x01" + seen + b"\x02"
                   for i in range(34)))
@@ -239,8 +240,8 @@ def new_features(out: Path) -> None:
     write(out / "mesh", b"\n".join(lines + [b"more", b"flush", b"reboot", b"more"]))
     write(out / "mesh", b"\n".join([b"cli off", b"cli add sender=zqx9"] + lines[1:] + [b"more", b"flush", b"reboot", b"more"]))
     req = b"rx hex=010011a7" + b"00" * 18 + b" snr=0 region=* air=100 stock=1 rssi=-320"
-    for rules in (b"cli on", b"cli off"):
-        write(out / "mesh", b"\n".join([rules, b"cli deadpair on"] + [req, b"adv 1200000"] * 14 +
+    for switch in (b"cli on", b"cli off"):
+        write(out / "mesh", b"\n".join([switch, b"cli deadpair on"] + [req, b"adv 1200000"] * 14 +
                                        [b"rx hex=0600a711" + b"00" * 18 + b" snr=0 region=none air=100 stock=1", req,
                                         b"more", b"cfg get", b"flush", b"cfg get"]))
 

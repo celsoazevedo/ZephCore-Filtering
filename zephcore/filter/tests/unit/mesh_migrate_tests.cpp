@@ -648,16 +648,17 @@ TEST(mesh_upgrade_new_settings, "FILT-MESH-035",
 	}
 }
 
-TEST(mesh_upgrade_rules_off, "FILT-MESH-037",
-     "Upgraded with the filter off and an advert window, dead pairs, or the scorer set: the rules stay off, and each of the others works from the first boot on")
+TEST(mesh_upgrade_filter_off, "FILT-MESH-037",
+     "Upgraded with the filter off and an advert window, dead pairs, or the scorer set: nothing runs, over a reboot too, until filter on starts all of it")
 {
-	/* off, one rule that drops everything, Public, then the block of 1.19.1-f2 (CRC: Python's binascii.crc_hqx) */
+	/* off, one rule that drops everything, Public, then the block of 1.19.1-f2 (CRC: Python's binascii.crc_hqx).
+	 * 1.19.2-f1 wrote the same file, but there an advert window, dead pairs, and the scorer ran with the filter off. */
 	const char *const PAIRS_BLOCK = "4a46581a010300 010101 6aac";
 	const char *const SPAM_BLOCK = "4a46581a010400 02020250 0d1b";
 	const char *const BOTH_BLOCK = "4a46581a010700 010101 02020250 9eda";
 	enum Name { JFILTER, FILTER_CFG, FILTER };
 	const struct {
-		Name name;   /* the file of 1.19.1-f1 and -f2, of 1.18.3-f1 to 1.19.0-f1, or of 1.18.2-f1 and -f2 */
+		Name name;   /* the file of 1.19.1-f1 to 1.19.2-f1, of 1.18.3-f1 to 1.19.0-f1, or of 1.18.2-f1 and -f2 */
 		uint8_t hours;
 		bool pairs, spam;
 		const char *block;
@@ -687,7 +688,7 @@ TEST(mesh_upgrade_rules_off, "FILT-MESH-037",
 			store.exists = true;
 			store.bytes = file;
 		}
-		/* the boot after the upgrade, and the one after that */
+		/* the boot after the upgrade, and the one after that, which `filter on` ends */
 		for (int boot = 0; boot < 2; boot++) {
 			Boot n(store);
 			FilterMeshRegion wildcard{0, "*"};
@@ -707,31 +708,44 @@ TEST(mesh_upgrade_rules_off, "FILT-MESH-037",
 				n.receive(p);
 				return n.transmitAll().size() == 1;
 			};
-			for (int i = 0; i < 2; i++) {
-				const mesh::Packet adv = makeSignedAdvert(identityFromSeed(0x33), ts++, fromHex("81"), spec);
-				CHECK(relays(adv, 1000) == (i == 0 || c.hours == 0));
-			}
-			for (int i = 0; i < 9; i++) {
-				Bytes payload(20, (uint8_t)(i + 1));
-				payload[0] = 0x80;
-				payload[1] = 0xB1;
-				const mesh::Packet req = makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_REQ, payload);
-				CHECK(relays(req, i * 16 * MIN) == (i < 8 || !c.pairs));
-			}
-			/* the warm-up counts from the boot: over after six hours */
-			int refused = 0;
-			for (int64_t at : { 6 * 60 * MIN - 1000, 6 * 60 * MIN }) {
-				for (const char *who : { "AliceNew", "BobNew", "CaraNew", "DanNew" }) {
-					refused += !relays(makeGroupText(publicChannel(), ts++, who,
-									 "Free solar panel quote today visit example.com now", spec), at);
+			/* What is refused in eight hours from `at`, whose last two begin with the scorer warmed up: a second
+			 * advert, the ninth request without an answer, and one line from new names. */
+			const auto refusals = [&](int64_t at) {
+				int adverts = 0, requests = 0, texts = 0;
+				for (int i = 0; i < 2; i++) {
+					adverts += !relays(makeSignedAdvert(identityFromSeed(0x33), ts++, fromHex("81"), spec), at + 1000);
 				}
-				if (at < 6 * 60 * MIN || !c.spam || !FILTER_SPAM) CHECK(refused == 0);
-				else CHECK(refused > 0);
-			}
-			CHECK(n.filter().ruleStats(0).hits == 0);
+				for (int i = 0; i < 9; i++) {
+					Bytes payload(20, (uint8_t)ts++);
+					payload[0] = 0x80;
+					payload[1] = 0xB1;
+					const mesh::Packet req = makePacket(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_REQ, payload);
+					requests += !relays(req, at + i * 16 * MIN);
+				}
+				for (const char *who : { "AliceNew", "BobNew", "CaraNew", "DanNew" }) {
+					const std::string name = who + std::to_string(ts);
+					texts += !relays(makeGroupText(publicChannel(), ts++, name.c_str(),
+								       "Free solar panel quote today visit example.com now", spec),
+							 at + 6 * 60 * MIN);
+				}
+				return std::vector<int>{ adverts, requests, texts > 0 };
+			};
+			CHECK(refusals(0) == std::vector<int>({ 0, 0, 0 }));
+			CHECK(n.mesh.seen.cand == 0 && n.mesh.seen.check == FILTER_ACT_ALLOW);
+			CHECK(n.filter().ruleStats(0).hits == 0 && n.filter().airEvaluatedMs() == 0);
+			const uint64_t now = (uint64_t)n.mesh.uptime_ms;
+			CHECK(n.filter().advertCacheCount(now) == 0 && n.filter().deadPairs(now).numUsed() == 0);
 			CHECK(store.bytes == file && n.mesh.msUntilPacketFilterSave() == mesh::MAINTENANCE_IDLE);
 			FilterFileStore again;
 			CHECK(filterFileSave(n.filter(), again) && again.bytes == file);
+			if (boot == 0) continue;
+
+			/* the rule, and with it out of the way each of the others that is set */
+			CHECK(n.cli("on") == "OK - filter on");
+			CHECK(!relays(makeGroupText(publicChannel(), ts++, "Alice", "hi", spec), n.mesh.uptime_ms));
+			CHECK(n.filter().ruleStats(0).hits == 1);
+			CHECK(n.cli("clear") == "OK - rules cleared (chans kept)");
+			CHECK(refusals(8 * 60 * MIN) == std::vector<int>({ c.hours ? 1 : 0, c.pairs ? 1 : 0, c.spam && FILTER_SPAM }));
 		}
 	}
 }

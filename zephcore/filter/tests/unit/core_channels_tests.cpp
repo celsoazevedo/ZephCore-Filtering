@@ -340,25 +340,10 @@ TEST(chanSearch, "FILT-CORE-065", "searchChannelsByHash: keys on the hash, alias
 		CHECK(memcmp(dest[0].secret, f.channel(z).secret, sizeof(dest[0].secret)) == 0);
 		uint8_t miss[1] = { (uint8_t)(f.channel(z).hash ^ 0xFF) };
 		if (miss[0] != f.channel(0).hash) CHECK(f.searchChannelsByHash(miss, dest, 4) == 0);
-		/* SearchChannelsByHashDisabledWhenFilterOff; the scorer is off too */
+		/* SearchChannelsByHashDisabledWhenFilterOff */
 		f.setEnabled(false);
 		CHECK(f.searchChannelsByHash(hit, dest, 4) == 0);
 	}
-#if FILTER_SPAM
-	/* SearchChannelsWithSpamOnWhileRulesOff */
-	{
-		PacketFilter f;
-		fixture(f);
-		CHECK(f.addChannel("c0", "00112233445566778899aabbccddeeff") == 1);
-		const uint8_t h[1] = { f.channel(1).hash };
-		mesh::GroupChannel dest[4];
-		f.setEnabled(false);
-		CHECK(f.searchChannelsByHash(h, dest, 4) == 0);
-		f.setSpamMode(SpamScorer::MODE_SHADOW, 0);
-		CHECK(f.searchChannelsByHash(h, dest, 4) == 1);
-		CHECK(memcmp(dest[0].secret, f.channel(1).secret, sizeof(dest[0].secret)) == 0);
-	}
-#endif
 	/* SearchChannelsSkipsAliasKeys: up to four aliases, leaving room for "other" */
 	if (fits("SearchChannelsSkipsAliasKeys", 0, 4)) {
 		PacketFilter f;
@@ -413,8 +398,8 @@ TEST(chanSearch, "FILT-CORE-065", "searchChannelsByHash: keys on the hash, alias
 		CHECK(f.searchChannelsByHash(pub, dest, 4) == 1);
 		CHECK(memcmp(dest[0].secret, publicChannel().secret, PUB_KEY_SIZE) == 0);
 	}
-	/* offered only for the scorer, or while the rules are on and an enabled one takes a group type (the reference:
-	 * while the scorer or the rules are on) */
+	/* offered only while the filter is on, for the scorer or for an enabled rule that takes a group type (the
+	 * reference: while the scorer or the rules are on, PARITY #20 and #30) */
 	if (fits("offered for one rule of two", 2, 1)) {
 		PacketFilter f;
 		fixture(f);
@@ -450,8 +435,9 @@ TEST(chanSearch, "FILT-CORE-065", "searchChannelsByHash: keys on the hash, alias
 			f.setSpamMode(mode, 0);
 			CHECK(offered());
 			f.setEnabled(false);
-			CHECK(offered());
+			CHECK(!offered());
 			f.setEnabled(true);
+			CHECK(offered());
 		}
 		f.setSpamMode(SpamScorer::MODE_OFF, 0);
 		CHECK(!offered());

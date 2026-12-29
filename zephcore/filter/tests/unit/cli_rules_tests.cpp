@@ -475,12 +475,12 @@ TEST(CliListRange, "FILT-CLI-151", "list starts at any rule of a full list, and 
 }
 
 TEST(CliEnableAll, "FILT-CLI-152",
-     "enable all is always an edit: rules enabled and on, their counters, throttle windows, and all other settings kept; its refused forms change nothing")
+     "enable all is always an edit: rules enabled, the filter on, their counters, throttle windows, and all other settings kept; its refused forms change nothing")
 {
 	const char USAGE[] = "Err - usage: enable <idx>|all, disable <idx>";
 	const char OK[] = "OK - all rules enabled";
 
-	/* no rules: it turns the rules on, and leaves the reference's first-boot file */
+	/* no rules: it turns the filter on, and leaves the reference's first-boot file */
 	CliNode n;
 	n.expect("off", "OK - filter off");
 	n.saved();

@@ -43,7 +43,7 @@
     },
     {
       "id": "FILT-MESH-009",
-      "name": "With the rules, the advert limit, dead pairs, and the scorer off, nothing is decrypted, nothing is evaluated, and everything is relayed",
+      "name": "With the filter off nothing is decrypted, nothing is evaluated, and everything is relayed",
       "source": "zephcore/filter/tests/unit/mesh_filter_tests.cpp"
     },
     {
@@ -178,12 +178,12 @@
     },
     {
       "id": "FILT-MESH-036",
-      "name": "With the rules off, the advert limit, dead pairs, and the scorer each still refuse a packet and bill its airtime, one at a time",
+      "name": "With the filter off, a drop rule, the advert limit, dead pairs, and the scorer, all at work before, refuse, bill, and decrypt nothing; on or enable all brings each back",
       "source": "zephcore/filter/tests/unit/mesh_hooks_tests.cpp"
     },
     {
       "id": "FILT-MESH-037",
-      "name": "Upgraded with the filter off and an advert window, dead pairs, or the scorer set: the rules stay off, and each of the others works from the first boot on",
+      "name": "Upgraded with the filter off and an advert window, dead pairs, or the scorer set: nothing runs, over a reboot too, until filter on starts all of it",
       "source": "zephcore/filter/tests/unit/mesh_migrate_tests.cpp"
     },
     {

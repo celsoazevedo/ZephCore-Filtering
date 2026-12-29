@@ -8,11 +8,10 @@
  * operations until the input ends; see run() for each one's bytes. Every operation runs on two copies of the
  * filter whose packet slots differ only in the bytes past the parsed path and payload: both must give the same
  * answers and keep the same state.
- * Checks after each operation: verdicts are ALLOW, DROP or FORWARD; with the rules off none of them decides or counts
- * a hit, and with the window and the scorer off too everything passes and nothing is counted; a content verdict is
- * what checkPacket() then returns for the same reception, and it never
+ * Checks after each operation: verdicts are ALLOW, DROP or FORWARD; a filter that is off allows everything
+ * and counts nothing; a content verdict is what checkPacket() then returns for the same reception, and it never
  * reaches the next packet received into the same slot; an advert admitted for relay is dropped when it comes
- * back within its window, whether the rules are on or not, unless its time slice took no more origins; only a flood request to another node is refused as a dead pair's, never one whose
+ * back within its window, unless its time slice took no more origins; only a flood request to another node is refused as a dead pair's, never one whose
  * target has just answered, and a dead pair gets one request through per hold; asking for the tables earlier
  * than needed changes nothing; the channels offered for a hash are distinct stored keys with that hash, and all
  * of them when a rule or the scorer could use the content; the state invariants hold; a load of the saved state
@@ -34,7 +33,6 @@ const uint8_t SELF_HASH = 0xEE;
 fuzz::Regions regions;
 uint64_t now_ms;
 bool have_pkt;
-bool refused_idle;   /* fuzz::checkState() */
 
 struct Counters {
 	uint32_t lim, abort, pairs, scored;
@@ -130,7 +128,6 @@ int distinctKeys(const PacketFilter &f, uint8_t hash)
 bool contentMatters(const PacketFilter &f)
 {
 	if (FILTER_SPAM && f.spamMode() != SpamScorer::MODE_OFF) return true;
-	if (!f.isEnabled()) return false;
 	for (int i = 0; i < f.numRules(); i++) {
 		const FilterRule &r = f.rule(i);
 		if (r.enabled && (r.type_mask == 0 || (r.type_mask & (FILTER_TYPE_GRP_TXT | FILTER_TYPE_GRP_DATA)))) {
@@ -138,15 +135,6 @@ bool contentMatters(const PacketFilter &f)
 		}
 	}
 	return false;
-}
-
-/* What a check with the rules off may have done: no rule decided, and nothing happened at all where nothing works. */
-void checkRulesOff(const PacketFilter &f, const Counters &before, uint8_t verdict, bool nothing_works)
-{
-	FUZZ_CHECK(verdict != FILTER_ACT_FORWARD);
-	const Counters now(f);
-	FUZZ_CHECK(now.hits == before.hits && now.abort == before.abort);
-	if (nothing_works) FUZZ_CHECK(verdict == FILTER_ACT_ALLOW && now == before);
 }
 
 /* RepeaterMesh::packetFilterReceives(), for the packet in both slots. */
@@ -185,9 +173,8 @@ bool commitBoth(uint32_t air)
 	const bool ra = ta.f.refusesRequest(&ta.pkt, now_ms, SELF_HASH, air);
 	const bool rb = tb.f.refusesRequest(&tb.pkt, now_ms, SELF_HASH, air);
 	FUZZ_CHECK(ra == rb);
-	if (!ta.f.deadPairEnabled()) FUZZ_CHECK(!ra && Counters(ta.f) == c0);
+	if (!ta.f.isEnabled() || !ta.f.deadPairEnabled()) FUZZ_CHECK(!ra && Counters(ta.f) == c0);
 	if (ra) {
-		if (fuzz::idle(ta.f)) refused_idle = true;
 		const uint8_t type = p.getPayloadType();
 		FUZZ_CHECK(p.isRouteFlood() && (type == PAYLOAD_TYPE_REQ || type == PAYLOAD_TYPE_ANON_REQ));
 		FUZZ_CHECK(p.payload[0] != SELF_HASH);
@@ -201,12 +188,16 @@ bool commitBoth(uint32_t air)
 
 uint8_t checkBoth(uint64_t t, const char *rgn, uint32_t air)
 {
+	const bool on = ta.f.isEnabled();
 	const Counters c0(ta.f);
 	const uint8_t va = ta.f.checkPacket(&ta.pkt, t, rgn, air);
 	const uint8_t vb = tb.f.checkPacket(&tb.pkt, t, rgn, air);
 	FUZZ_CHECK(va == vb);
 	FUZZ_CHECK(va == FILTER_ACT_ALLOW || va == FILTER_ACT_DROP || va == FILTER_ACT_FORWARD);
-	if (!ta.f.isEnabled()) checkRulesOff(ta.f, c0, va, fuzz::idle(ta.f));
+	if (!on) {
+		FUZZ_CHECK(va == FILTER_ACT_ALLOW);
+		FUZZ_CHECK(Counters(ta.f) == c0);
+	}
 	return va;
 }
 
@@ -259,16 +250,21 @@ void run(fuzz::Input &in)
 		const uint8_t type = (op & 0x10) ? (uint8_t)(type_in & 0x0f) : ta.pkt.getPayloadType();
 
 		receiveBoth(rssi);
+		const bool on = ta.f.isEnabled();
 		const Counters c0(ta.f);
 		fuzz::ExactBuf da(plain), db(plain);
 		const uint8_t ca = ta.f.checkContent(&ta.pkt, type, ch, da.data(), da.size(), now_ms, rgn, air);
 		const uint8_t cb = tb.f.checkContent(&tb.pkt, type, ch, db.data(), db.size(), now_ms, rgn, air);
 		FUZZ_CHECK(ca == cb);
 		FUZZ_CHECK(ca == FILTER_ACT_ALLOW || ca == FILTER_ACT_DROP || ca == FILTER_ACT_FORWARD);
-		if (!ta.f.isEnabled()) checkRulesOff(ta.f, c0, ca, !contentMatters(ta.f));
+		if (!on) {
+			FUZZ_CHECK(ca == FILTER_ACT_ALLOW);
+			FUZZ_CHECK(Counters(ta.f) == c0);
+		}
 		if (ca == FILTER_ACT_DROP && !(op & 0x20)) break;
 
-		const bool stashed = (type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA) && contentMatters(ta.f);
+		const bool stashed = on && (type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA) &&
+				     contentMatters(ta.f);
 		if (op & 0x40) {
 			const size_t i = in.u8() % ta.pkt.payload_len;
 			ta.pkt.payload[i] ^= 0x01;
@@ -289,7 +285,7 @@ void run(fuzz::Input &in)
 		ta.f.clearContentVerdict();
 		tb.f.clearContentVerdict();
 		const uint8_t v = checkBoth(now_ms, NULL, 0);
-		if (ta.f.advertRatelimit() > 0 && !fuzz::advertSliceFull(ta.f) &&
+		if (ta.f.isEnabled() && ta.f.advertRatelimit() > 0 && !fuzz::advertSliceFull(ta.f) &&
 		    ta.pkt.getPayloadType() == PAYLOAD_TYPE_ADVERT && ta.pkt.isRouteFlood()) {
 			FUZZ_CHECK(v == FILTER_ACT_DROP);
 		}
@@ -303,6 +299,10 @@ void run(fuzz::Input &in)
 		const int na = ta.f.searchChannelsByHash(&hash, da.data(), max);
 		const int nb = tb.f.searchChannelsByHash(&hash, db.data(), max);
 		FUZZ_CHECK(na == nb);
+		if (!ta.f.isEnabled()) {
+			FUZZ_CHECK(na == 0);
+			break;
+		}
 		const int want = distinctKeys(ta.f, hash);
 		FUZZ_CHECK(na == (!contentMatters(ta.f) ? 0 : want < max ? want : max));
 		for (int i = 0; i < na; i++) {
@@ -322,17 +322,24 @@ void run(fuzz::Input &in)
 		}
 		break;
 	}
-	case 4:
-		/* the rules on or off (op bit 4), or every rule on (bit 5) */
+	case 4: {
+		/* as the console does: the filter off, on (op bit 4), or on with every rule enabled (bit 5) */
+		const bool on = (op & 0x30) != 0;
 		for (PacketFilter *f : { &ta.f, &tb.f }) {
-			if (op & 0x20) f->enableAll();
-			else f->setEnabled((op & 0x10) != 0);
+			const bool switched_on = on && !f->isEnabled();
+			f->deadPairs(now_ms);
+			if (op & 0x20) f->enableAllRules();
+			f->setEnabled(on);
+			f->resumeDeadPairs(now_ms);
+			if (switched_on) f->restartSpamScorer((uint32_t)(now_ms / 1000));
 		}
+		FUZZ_CHECK(ta.f.isEnabled() == on);
 		if (op & 0x20) {
-			FUZZ_CHECK(ta.f.isEnabled() && ta.f.isDirty());
+			FUZZ_CHECK(ta.f.isDirty());
 			for (int i = 0; i < ta.f.numRules(); i++) FUZZ_CHECK(ta.f.rule(i).enabled);
 		}
 		break;
+	}
 	case 5:
 		if (op & 0x10) {
 			const int cache = ta.f.advertCacheCount(now_ms);
@@ -426,11 +433,10 @@ void run(fuzz::Input &in)
 		FUZZ_CHECK(fuzz::loadBytes(tb.f, saved) == FilterLoadResult::Loaded);
 		FUZZ_CHECK(fuzz::saveBytes(ta.f) == saved);
 		now_ms = 0;
-		refused_idle = false;
 		break;
 	}
 	}
-	fuzz::checkState(ta.f, refused_idle);
+	fuzz::checkState(ta.f);
 	FUZZ_CHECK(fuzz::fingerprint(ta.f) == fuzz::fingerprint(tb.f));
 }
 
@@ -443,7 +449,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	tb.f = ta.f;
 	now_ms = (uint64_t)in.u32() * 1000u;
 	have_pkt = false;
-	refused_idle = false;
 	fuzz::checkState(ta.f);
 
 	for (int ops = 0; !in.empty() && ops < 256; ops++) run(in);

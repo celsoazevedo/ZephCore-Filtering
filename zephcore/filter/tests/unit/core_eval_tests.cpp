@@ -1534,7 +1534,7 @@ TEST(evalStashMutations, "FILT-CORE-031", "Every config change drops the stash; 
 		case OP_ADD_CHAN: CHECK(f.addChannel("#more", NULL) == (chan_spare ? 2 : 1)); break;
 		case OP_DEL_CHAN: f.delChannel(1); break;
 		case OP_RATELIMIT: f.setAdvertRatelimit(f.advertRatelimit()); break;
-		case OP_ENABLE_ALL: f.enableAll(); break;
+		case OP_ENABLE_ALL: f.enableAllRules(); break;
 		case OP_LOAD: CHECK(loadBytes(f, saved) == FilterLoadResult::Loaded); break;
 		case OP_RESET_EMPTY: f.resetEmpty(); break;
 		case OP_RESET_STATS: f.resetStats(); break;

@@ -3,7 +3,7 @@
  * FilterCli: the reference's CLI-surface tests, transcribed.
  *
  * Expectations are the reference's test/test_packet_filter/test_packet_filter.cpp (jhuebert/MeshCore
- * repeater-filter @ 602d3f4b; FILT-CLI-033 and -034: @ 72694598); each block names its reference test. The
+ * repeater-filter @ 602d3f4b; FILT-CLI-033: @ 72694598); each block names its reference test. The
  * reference fixture boots a filter on an empty store (Public provisioned) and clears the rules; its region
  * stub resolves a prefix to the first of TestNorth, TestSouth, TestNorthEast. Where the reference sets a
  * counter directly (hits, throttle_pass), the counter is produced here by evaluating packets, which this
@@ -1545,7 +1545,7 @@ TEST(cliMove, "FILT-CLI-032", "Reference: move puts a rule at the target index w
 	}
 }
 
-TEST(cliRulesSwitchKeepsMix, "FILT-CLI-033", "Reference: off and on keep each rule's own state; enable all enables every rule, turns the rules on, and is saved")
+TEST(cliRulesSwitchKeepsMix, "FILT-CLI-033", "Reference: off and on keep each rule's own state; enable all enables every rule, turns the filter on, and is saved")
 {
 	/* RulesOffPreservesMixAndEnableAllEnablesEverything */
 	if (!fitsCli("RulesOffPreservesMixAndEnableAllEnablesEverything", 3, 1)) return;
@@ -1574,32 +1574,4 @@ TEST(cliRulesSwitchKeepsMix, "FILT-CLI-033", "Reference: off and on keep each ru
 	expectReply(t.cli("disable all"), "Err - usage: enable <idx>|all, disable <idx>");
 	expectReply(t.cli("enable all junk"), "Err - usage: enable <idx>|all, disable <idx>");
 	CHECK(t.f.isEnabled() && mix(true, true, true));
-}
-
-TEST(cliActive, "FILT-CLI-034", "Reference: the filter is active, and wants an airtime estimate, while the rules, the scorer, dead pairs, or the advert limit is on")
-{
-	/* NeedsAirtimeFollowsEachSubfeature */
-	Fixture t;
-	t.f.setEnabled(false);
-	CHECK(!t.f.isActive());
-#if FILTER_SPAM
-	expectReply(t.cli("spam shadow"), "OK - spam shadow");
-	CHECK(t.f.isActive());
-	expectReply(t.cli("spam off"), "OK - spam off");
-	CHECK(!t.f.isActive());
-#else
-	/* a mode saved by a build with the scorer */
-	t.f.setSpamMode(SpamScorer::MODE_DROP, 0);
-	CHECK(!t.f.isActive());
-#endif
-	expectReply(t.cli("deadpair on"), "OK - deadpair on");
-	CHECK(t.f.isActive());
-	expectReply(t.cli("deadpair off"), "OK - deadpair off");
-	CHECK(!t.f.isActive());
-	expectReply(t.cli("ratelimit advert 48"), "OK - advert ratelimit 48h");
-	CHECK(t.f.isActive());
-	expectReply(t.cli("ratelimit advert 0"), "OK - advert ratelimit 0h");
-	CHECK(!t.f.isActive());
-	expectReply(t.cli("on"), "OK - filter on");
-	CHECK(t.f.isActive());
 }

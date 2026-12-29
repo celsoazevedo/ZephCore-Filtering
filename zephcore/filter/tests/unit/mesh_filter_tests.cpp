@@ -190,10 +190,10 @@ TEST(mesh_filter_verdict_scope, "FILT-MESH-008", "A content verdict never carrie
 	CHECK(n.filter().ruleStats(0).hits == 1);
 }
 
-TEST(mesh_filter_off, "FILT-MESH-009", "With the rules, the advert limit, dead pairs, and the scorer off, nothing is decrypted, nothing is evaluated, and everything is relayed")
+TEST(mesh_filter_off, "FILT-MESH-009", "With the filter off nothing is decrypted, nothing is evaluated, and everything is relayed")
 {
-	/* FILTER.md: "filter off" stops the rules; the other three are off on a fresh node. The reference offers no channel
-	 * keys while the rules and the scorer are off. */
+	/* FILTER.md: "filter off" turns off all filters; the reference offers no channel keys while its rules and scorer are
+	 * off */
 	Node n;
 	CHECK(n.cli("add") == "OK - rule 0 added");
 	CHECK(n.cli("off") == "OK - filter off");

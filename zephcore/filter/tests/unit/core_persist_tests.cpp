@@ -1790,7 +1790,7 @@ TEST(persistDirty, "FILT-CORE-079", "Edits mark the config dirty exactly where t
 		case DEL_CHAN_BAD: f.delChannel(2); break;
 		case ENABLE_SAME: f.setEnabled(true); break;
 		case ENABLE_CHANGE: f.setEnabled(false); break;
-		case ENABLE_ALL: case ENABLE_ALL_EMPTY: f.enableAll(); break;   /* all of it enabled already */
+		case ENABLE_ALL: case ENABLE_ALL_EMPTY: f.enableAllRules(); break;   /* enabled already */
 		case RATELIMIT: f.setAdvertRatelimit(5); break;
 		case RATELIMIT_SAME: f.setAdvertRatelimit(4); break;
 		case CLEAR_CACHE: f.clearAdvertCache(); break;

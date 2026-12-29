@@ -164,12 +164,7 @@
     },
     {
       "id": "FILT-CLI-033",
-      "name": "Reference: off and on keep each rule's own state; enable all enables every rule, turns the rules on, and is saved",
-      "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
-    },
-    {
-      "id": "FILT-CLI-034",
-      "name": "Reference: the filter is active, and wants an airtime estimate, while the rules, the scorer, dead pairs, or the advert limit is on",
+      "name": "Reference: off and on keep each rule's own state; enable all enables every rule, turns the filter on, and is saved",
       "source": "zephcore/filter/tests/unit/cli_reference_tests.cpp"
     },
     {
@@ -429,12 +424,12 @@
     },
     {
       "id": "FILT-CLI-144",
-      "name": "Dead pairs are followed and refused while deadpair is on, the rules on or off; deadpair off keeps what was learned",
+      "name": "Dead pairs are followed and refused only while the filter and deadpair are both on; what was learned stays",
       "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
     },
     {
       "id": "FILT-CLI-145",
-      "name": "After an idle week every command finds the old pairs timed out already, the rules on or off, unless dead pairs were switched off",
+      "name": "After an idle week every command finds the old pairs timed out already, unless the filter or dead pairs were switched off",
       "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
     },
     {
@@ -449,7 +444,7 @@
     },
     {
       "id": "FILT-CLI-148",
-      "name": "A rule that decides a message wins over the scorer, which still scores it; one that lets it pass does not, nor one while the rules are off",
+      "name": "A rule that decides a message wins over the scorer, which still scores it; one that lets it pass does not",
       "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
     },
     {
@@ -459,7 +454,7 @@
     },
     {
       "id": "FILT-CLI-150",
-      "name": "filter on and filter off do not touch the scorer: its warm-up, history, counters, and verdicts go on",
+      "name": "filter on and enable all start the scorer afresh, as spam off and its mode do; while the filter is on they do not touch it",
       "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
     },
     {
@@ -469,12 +464,17 @@
     },
     {
       "id": "FILT-CLI-152",
-      "name": "enable all is always an edit: rules enabled and on, their counters, throttle windows, and all other settings kept; its refused forms change nothing",
+      "name": "enable all is always an edit: rules enabled, the filter on, their counters, throttle windows, and all other settings kept; its refused forms change nothing",
       "source": "zephcore/filter/tests/unit/cli_rules_tests.cpp"
     },
     {
       "id": "FILT-CLI-153",
-      "name": "With the rules off, the advert limit, dead pairs, and the scorer each work on their own setting, alone or together",
+      "name": "With the filter off, drop rules, the advert limit, dead pairs, and the scorer do nothing, alone or together; on or enable all brings each back as it was",
+      "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
+    },
+    {
+      "id": "FILT-CLI-154",
+      "name": "While off, every setting can be changed, is an edit, and is in the saved file; it starts to work when the filter is switched on",
       "source": "zephcore/filter/tests/unit/cli_scorer_tests.cpp"
     }
   ]
