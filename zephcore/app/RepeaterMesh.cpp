@@ -110,11 +110,11 @@ static void radio_set_tx_power(uint8_t power_dbm) {
 #endif
 
 #ifndef SERVER_RESPONSE_DELAY
-  #define SERVER_RESPONSE_DELAY 300
+  #define SERVER_RESPONSE_DELAY 0
 #endif
 
 #ifndef TXT_ACK_DELAY
-  #define TXT_ACK_DELAY 200
+  #define TXT_ACK_DELAY 0
 #endif
 
 #define FIRMWARE_VER_LEVEL       2
@@ -132,7 +132,7 @@ static void radio_set_tx_power(uint8_t power_dbm) {
 #define ANON_REQ_TYPE_OWNER        0x02
 #define ANON_REQ_TYPE_BASIC        0x03   // just remote clock
 
-#define CLI_REPLY_DELAY_MILLIS      600
+#define CLI_REPLY_DELAY_MILLIS      0   // the reply queues behind its ACK at the same priority
 
 #define LAZY_CONTACTS_WRITE_DELAY    5000
 #define REPLAY_BOOT_SLACK            10   // seconds below the boot clock where replay marks start
@@ -159,7 +159,7 @@ void RepeaterMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, fl
   // update neighbour info
   neighbour->id = id;
   neighbour->advert_timestamp = timestamp;
-  neighbour->heard_timestamp = getRTCClock()->getCurrentTime();
+  neighbour->heard_timestamp = k_uptime_seconds();  // ZEPHCORE: uptime, a clock set must not move ages
   neighbour->snr = (int8_t)(snr * 4);
   neighbour->side = _side;  // ZEPHCORE
 #endif
@@ -167,10 +167,8 @@ void RepeaterMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, fl
 
 // ZEPHCORE: ours. A repeater has one side, so this never changes anything there.
 void RepeaterMesh::noteClientSide(ClientInfo* client) {
-  int idx = (int)(client - acl.getClientByIdx(0));
-  if (idx < 0 || idx >= MAX_CLIENTS) return;
-  if (_shared.client_side[idx] != _side) {
-    _shared.client_side[idx] = _side;
+  if (client->side != _side) {
+    client->side = _side;
     client->out_path_len = OUT_PATH_UNKNOWN;
   }
 }
@@ -311,48 +309,36 @@ uint8_t RepeaterMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t
   return 13;
 }
 
-// ZEPHCORE: ours. Reply path bounded by the bytes actually received.
 uint8_t RepeaterMesh::handleAnonRegionsReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data, size_t data_len) {
   if (anon_limiter.allow(getRTCClock()->getCurrentTime())) {
+    // request data has: {reply-path-len}{reply-path}
     if (data_len < 1) return 0;
     reply_path_len = *data++;
-    data_len--;
-    /* data is anon-req-supplied; bound copy with remaining data_len.
-     * If the claimed path is longer than the bytes provided, copyPath
-     * rejects (returns 0) and leaves reply_path stale — fall back to a
-     * flood reply instead of emitting a corrupt direct path (F2).
-     * path_len == 0 is a valid zero-hop direct reply, so don't treat
-     * its (also-0) return as a rejection. */
-    if (reply_path_len != 0 &&
-        mesh::Packet::copyPath(reply_path, data, data_len, reply_path_len) == 0) {
-      reply_path_len = OUT_PATH_UNKNOWN;
-    }
+    if (!mesh::Packet::isValidPathLen(reply_path_len)) return 0;  // reject - bad encoding
+    // reject if the declared path overruns the received payload
+    if (1 + (size_t)(reply_path_len & 63) * ((reply_path_len >> 6) + 1) > data_len) return 0;
+
+    mesh::Packet::writePath(reply_path, data, reply_path_len);
 
     memcpy(reply_data, &sender_timestamp, 4);
     uint32_t now = getRTCClock()->getCurrentTime();
     memcpy(&reply_data[4], &now, 4);
 
-    return 8 + region_map.exportNamesTo((char*)&reply_data[8], sizeof(reply_data) - 12, REGION_DENY_FLOOD);
+    return 8 + region_map.exportNamesTo((char*)&reply_data[8], mesh::MAX_DATAGRAM_DATA - 8, REGION_DENY_FLOOD);
   }
   return 0;
 }
 
-// ZEPHCORE: ours. Reply path bounded by the bytes actually received.
 uint8_t RepeaterMesh::handleAnonOwnerReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data, size_t data_len) {
   if (anon_limiter.allow(getRTCClock()->getCurrentTime())) {
+    // request data has: {reply-path-len}{reply-path}
     if (data_len < 1) return 0;
     reply_path_len = *data++;
-    data_len--;
-    /* data is anon-req-supplied; bound copy with remaining data_len.
-     * If the claimed path is longer than the bytes provided, copyPath
-     * rejects (returns 0) and leaves reply_path stale — fall back to a
-     * flood reply instead of emitting a corrupt direct path (F2).
-     * path_len == 0 is a valid zero-hop direct reply, so don't treat
-     * its (also-0) return as a rejection. */
-    if (reply_path_len != 0 &&
-        mesh::Packet::copyPath(reply_path, data, data_len, reply_path_len) == 0) {
-      reply_path_len = OUT_PATH_UNKNOWN;
-    }
+    if (!mesh::Packet::isValidPathLen(reply_path_len)) return 0;  // reject - bad encoding
+    // reject if the declared path overruns the received payload
+    if (1 + (size_t)(reply_path_len & 63) * ((reply_path_len >> 6) + 1) > data_len) return 0;
+
+    mesh::Packet::writePath(reply_path, data, reply_path_len);
 
     memcpy(reply_data, &sender_timestamp, 4);
     uint32_t now = getRTCClock()->getCurrentTime();
@@ -364,28 +350,22 @@ uint8_t RepeaterMesh::handleAnonOwnerReq(const mesh::Identity& sender, uint32_t 
   return 0;
 }
 
-// ZEPHCORE: ours. Reply path bounded by the bytes actually received.
 uint8_t RepeaterMesh::handleAnonClockReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data, size_t data_len) {
   if (anon_limiter.allow(getRTCClock()->getCurrentTime())) {
+    // request data has: {reply-path-len}{reply-path}
     if (data_len < 1) return 0;
     reply_path_len = *data++;
-    data_len--;
-    /* data is anon-req-supplied; bound copy with remaining data_len.
-     * If the claimed path is longer than the bytes provided, copyPath
-     * rejects (returns 0) and leaves reply_path stale — fall back to a
-     * flood reply instead of emitting a corrupt direct path (F2).
-     * path_len == 0 is a valid zero-hop direct reply, so don't treat
-     * its (also-0) return as a rejection. */
-    if (reply_path_len != 0 &&
-        mesh::Packet::copyPath(reply_path, data, data_len, reply_path_len) == 0) {
-      reply_path_len = OUT_PATH_UNKNOWN;
-    }
+    if (!mesh::Packet::isValidPathLen(reply_path_len)) return 0;  // reject - bad encoding
+    // reject if the declared path overruns the received payload
+    if (1 + (size_t)(reply_path_len & 63) * ((reply_path_len >> 6) + 1) > data_len) return 0;
+
+    mesh::Packet::writePath(reply_path, data, reply_path_len);
 
     memcpy(reply_data, &sender_timestamp, 4);
     uint32_t now = getRTCClock()->getCurrentTime();
     memcpy(&reply_data[4], &now, 4);
     reply_data[8] = 0;  // features
-    if (_prefs.disable_fwd) {
+    if (repeatOff()) {  // ZEPHCORE
       reply_data[8] |= 0x80;
     }
     return 9;
@@ -393,8 +373,9 @@ uint8_t RepeaterMesh::handleAnonClockReq(const mesh::Identity& sender, uint32_t 
   return 0;
 }
 
-// ZEPHCORE: ours. ZephCore telemetry, stats and ACL paging.
-int RepeaterMesh::handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len) {
+// ZEPHCORE: ours. ZephCore telemetry, stats and ACL paging; the reply is cut to
+// max_len (maxReplyLen()), where upstream loses a longer one.
+int RepeaterMesh::handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len, size_t max_len) {
   memcpy(reply_data, &sender_timestamp, 4);
 
   if (payload[0] == REQ_TYPE_GET_STATUS) {
@@ -425,7 +406,7 @@ int RepeaterMesh::handleRequest(ClientInfo* sender, uint32_t sender_timestamp, u
   if (payload[0] == REQ_TYPE_GET_TELEMETRY_DATA) {
     uint8_t perm_mask = ~(payload[1]); // NEW: first reserved byte (of 4), is now inverse mask to apply to permissions
 
-    telemetry.reset();
+    telemetry.reset(max_len - 4);
     telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)_board.getBattMilliVolts() / 1000.0f);
 
     // query other sensors -- target specific
@@ -457,7 +438,7 @@ int RepeaterMesh::handleRequest(ClientInfo* sender, uint32_t sender_timestamp, u
     uint8_t res2 = payload[2];
     if (res1 == 0 && res2 == 0) {
       uint8_t ofs = 4;
-      for (int i = 0; i < acl.getNumClients() && (size_t)(ofs + 7) <= sizeof(reply_data) - 4; i++) {
+      for (int i = 0; i < acl.getNumClients() && (size_t)(ofs + 7) <= max_len; i++) {
         auto c = acl.getClientByIdx(i);
         if (c->permissions == 0) continue;
         memcpy(&reply_data[ofs], c->id.pub_key, 6);
@@ -519,12 +500,13 @@ int RepeaterMesh::handleRequest(ClientInfo* sender, uint32_t sender_timestamp, u
       int results_count = 0;
       int results_offset = 0;
       uint8_t results_buffer[130];
+      int results_max = MIN((int)sizeof(results_buffer), (int)max_len - 8);
       for (int index = 0; index < count && index + offset < neighbours_count; index++) {
         int entry_size = pubkey_prefix_length + 4 + 1;
-        if (results_offset + entry_size > (int)sizeof(results_buffer)) break;
+        if (results_offset + entry_size > results_max) break;
 
         auto neighbour = sorted_neighbours[index + offset];
-        uint32_t heard_seconds_ago = getRTCClock()->getCurrentTime() - neighbour->heard_timestamp;
+        uint32_t heard_seconds_ago = k_uptime_seconds() - neighbour->heard_timestamp;  // ZEPHCORE
         memcpy(&results_buffer[results_offset], neighbour->id.pub_key, pubkey_prefix_length);
         results_offset += pubkey_prefix_length;
         memcpy(&results_buffer[results_offset], &heard_seconds_ago, 4);
@@ -548,7 +530,7 @@ int RepeaterMesh::handleRequest(ClientInfo* sender, uint32_t sender_timestamp, u
 
   if (payload[0] == REQ_TYPE_GET_OWNER_INFO) {
     sprintf((char*)&reply_data[4], "%s\n%s\n%s", FIRMWARE_VERSION, _prefs.node_name, _prefs.owner_info);
-    return 4 + strlen((char*)&reply_data[4]);
+    return 4 + StrHelper::utf8CutLen((char*)&reply_data[4], max_len - 4);
   }
 
   return 0;
@@ -607,7 +589,7 @@ bool RepeaterMesh::allowPacketForward(const mesh::Packet *packet) {
   // ZEPHCORE: the packet filter is consulted before the stock checks.
   if (packetFilterDrops(packet)) return false;
 #endif
-  if (_prefs.disable_fwd) return false;
+  if (repeatOff()) return false;  // ZEPHCORE
   if (packet->isRouteFlood()
       && mesh::isFloodHopLimitExceeded(packet, _prefs.flood_max, _prefs.flood_max_unscoped, _prefs.flood_max_advert)) {
     return false;
@@ -647,7 +629,7 @@ bool RepeaterMesh::allowPacketForward(const mesh::Packet *packet) {
   if (!packetFilterCommits(packet)) return false;
 #else
   if (packet->isRouteFlood()) {
-    bool refused = _filter.onRequest(packet, filterNow(), _prefs.fwd_filter, self_id.pub_key[0]);
+    bool refused = _filter.onRequest(packet, filterNow(), _prefs.fwd_filter, self_id.pub_key[0], _prefs.fwd_sweep);
     packetLogRequest(packet, refused);
     if (refused) return false;
   }
@@ -771,10 +753,12 @@ static void filter_log_event(FwdFilter::Event ev, const FwdFilter::Slot& s, uint
 void RepeaterMesh::filterLogTable() {
 #if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_LOGGING)
   zc_console_line_start();
-  printk("FLT t=%u ev=sum on=%u pairs=%d dead=%d refused_req=%u refused_anon=%u probes=%u timed_out=%u\n",
+  printk("FLT t=%u ev=sum on=%u pairs=%d dead=%d refused_req=%u refused_anon=%u probes=%u timed_out=%u "
+         "sweep=%u sweepers=%d refused_sweep=%u\n",
          k_uptime_get_32(), (unsigned)_prefs.fwd_filter, _filter.numUsed(), _filter.numDead(),
          (unsigned)_filter.refusedReq(), (unsigned)_filter.refusedAnon(), (unsigned)_filter.probes(),
-         (unsigned)_filter.timedOut());
+         (unsigned)_filter.timedOut(), (unsigned)_prefs.fwd_sweep, _filter.numSweepers(filterNow()),
+         (unsigned)_filter.refusedSweep());
   _filter_dump_slot = 0;
   _filter_dump_at = futureMillis(0);
 #endif
@@ -814,7 +798,9 @@ void RepeaterMesh::packetLogRequest(const mesh::Packet* packet, bool refused) {
   char hex[MAX_HASH_SIZE * 2 + 1];
   packet->calculatePacketHash(hash);
   mesh::Utils::toHex(hex, hash, MAX_HASH_SIZE);
-  const char* verdict = refused ? "refuse" : ((s->flags & FwdFilter::F_DEAD) && _prefs.fwd_filter) ? "probe" : "fwd";
+  const char* verdict = _filter.lastSwept() ? "sweep"
+                        : refused ? "refuse"
+                        : ((s->flags & FwdFilter::F_DEAD) && _prefs.fwd_filter) ? "probe" : "fwd";
   zc_console_line_start();
   printk("FLT t=%u ev=req hash=%s pair=%s type=%d hops=%u verdict=%s on=%u dead=%d streak=%u rate=%u\n",
          k_uptime_get_32(), hex, pair, packet->getPayloadType(), (unsigned)packet->getPathHashCount(), verdict,
@@ -959,12 +945,12 @@ void RepeaterMesh::onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret, c
         return;
       }
       reply_len = handleLoginReq(sender, secret, timestamp, &data[4], packet->isRouteFlood());
-    } else if (data[4] == ANON_REQ_TYPE_REGIONS && packet->isRouteDirect()) {
-      reply_len = handleAnonRegionsReq(sender, timestamp, &data[5], (len > 5) ? (len - 5) : 0);
-    } else if (data[4] == ANON_REQ_TYPE_OWNER && packet->isRouteDirect()) {
-      reply_len = handleAnonOwnerReq(sender, timestamp, &data[5], (len > 5) ? (len - 5) : 0);
-    } else if (data[4] == ANON_REQ_TYPE_BASIC && packet->isRouteDirect()) {
-      reply_len = handleAnonClockReq(sender, timestamp, &data[5], (len > 5) ? (len - 5) : 0);
+    } else if (data[4] == ANON_REQ_TYPE_REGIONS && packet->isRouteDirect() && len > 5) {
+      reply_len = handleAnonRegionsReq(sender, timestamp, &data[5], len - 5);
+    } else if (data[4] == ANON_REQ_TYPE_OWNER && packet->isRouteDirect() && len > 5) {
+      reply_len = handleAnonOwnerReq(sender, timestamp, &data[5], len - 5);
+    } else if (data[4] == ANON_REQ_TYPE_BASIC && packet->isRouteDirect() && len > 5) {
+      reply_len = handleAnonClockReq(sender, timestamp, &data[5], len - 5);
     } else {
       reply_len = 0;
     }
@@ -977,7 +963,7 @@ void RepeaterMesh::onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret, c
      * and — under flood.max.unscoped=0 — silently undeliverable. */
     ClientInfo* client = acl.getClient(sender.pub_key, PUB_KEY_SIZE);
     bool have_out_path = client != nullptr && client->out_path_len != OUT_PATH_UNKNOWN
-        && _shared.client_side[client - acl.getClientByIdx(0)] == _side;  // ZEPHCORE: learned on this side
+        && client->side == _side;  // ZEPHCORE: learned on this side
 
     switch (mesh::chooseReplyRoute(packet->isRouteFlood(),
                  reply_path_len != OUT_PATH_UNKNOWN, have_out_path)) {
@@ -1072,7 +1058,7 @@ void RepeaterMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender
     // or CLI (LLD 07 section 28).
     if (timestamp > client->last_req_timestamp) { // prevent replay attacks
       noteClientSide(client);  // ZEPHCORE
-      int reply_len = handleRequest(client, timestamp, &data[4], len - 4);
+      int reply_len = handleRequest(client, timestamp, &data[4], len - 4, mesh::maxReplyLen(packet));
       if (reply_len == 0) return; // invalid command
 
       client->last_req_timestamp = timestamp;
@@ -1199,7 +1185,7 @@ bool RepeaterMesh::onPeerPathRecv(mesh::Packet *packet, int sender_idx, const ui
 void RepeaterMesh::onControlDataRecv(mesh::Packet* packet) {
   uint8_t type = packet->payload[0] & 0xF0;    // just test upper 4 bits
   if (type == CTL_TYPE_NODE_DISCOVER_REQ && packet->payload_len >= 6
-      && !_prefs.disable_fwd && discover_limiter.allow(rtc_clock.getCurrentTime())
+      && !repeatOff() && discover_limiter.allow(rtc_clock.getCurrentTime())
       && !isHiddenNode()   // this node wishes to NOT be discoverable
   ) {
     int i = 1;
@@ -1441,6 +1427,14 @@ void RepeaterMesh::applyTempRadioParams(float freq, float bw, uint8_t sf, uint8_
   revert_radio_at = futureMillis(2000 + timeout_mins * 60 * 1000); // schedule when to revert radio params
 }
 
+// ZEPHCORE: ours.
+void RepeaterMesh::flushPendingWrites() {
+  if (_store && dirty_contacts_expiry) {
+    acl.save(_store->getFS());
+    dirty_contacts_expiry = 0;
+  }
+}
+
 // ZEPHCORE: ours. Zephyr storage.
 bool RepeaterMesh::formatFileSystem() {
   if (_store) {
@@ -1530,7 +1524,7 @@ void RepeaterMesh::formatNeighborsReply(char* reply) {
     char hex[10];
     mesh::Utils::toHex(hex, neighbour->id.pub_key, 4);
 
-    uint32_t secs_ago = getRTCClock()->getCurrentTime() - neighbour->heard_timestamp;
+    uint32_t secs_ago = k_uptime_seconds() - neighbour->heard_timestamp;  // ZEPHCORE
     sprintf(dp, "%s:%u:%d", hex, secs_ago, neighbour->snr);
     while (*dp) dp++;
     if (_tag_neighbour_side) {  // ZEPHCORE: forwarder role
@@ -1642,7 +1636,7 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
   _cli.setReplyHeaderUsed(hdr_used);
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK) && IS_ENABLED(CONFIG_MQTT_LIB)
-  if (handleUplinkCommand(command, reply)) {
+  if (handleUplinkCommand(command, reply, CLI_REMOTE_REPLY_SIZE - hdr_used)) {
     return;
   }
 #endif
@@ -1656,11 +1650,17 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
   // table is kept and grows whether it is on or off.
   {
     FwdFilter::Cmd res = _filter.command(command, reply, CLI_REMOTE_REPLY_SIZE - hdr_used, filterNow(),
-                                         _prefs.fwd_filter);
+                                         _prefs.fwd_filter, _prefs.fwd_sweep);
     if (res == FwdFilter::CMD_ON || res == FwdFilter::CMD_OFF) {
       uint8_t on = res == FwdFilter::CMD_ON ? 1 : 0;
       if (_prefs.fwd_filter != on) {
         _prefs.fwd_filter = on;
+        savePrefs();
+      }
+    } else if (res == FwdFilter::CMD_SWEEP_ON || res == FwdFilter::CMD_SWEEP_OFF) {
+      uint8_t on = res == FwdFilter::CMD_SWEEP_ON ? 1 : 0;
+      if (_prefs.fwd_sweep != on) {
+        _prefs.fwd_sweep = on;
         savePrefs();
       }
     } else if (res == FwdFilter::CMD_CLEARED) {
@@ -1947,12 +1947,6 @@ void RepeaterMesh::timeSyncTick() {
    * 0 = unset sentinel. */
   int64_t delta = _timesync.lastStepDelta();
   if (delta > 0) {
-#if MAX_NEIGHBOURS > 0
-    for (int i = 0; i < MAX_NEIGHBOURS; i++) {
-      if (neighbours[i].heard_timestamp == 0) continue;
-      neighbours[i].heard_timestamp += (uint32_t)delta;
-    }
-#endif
     for (int i = 0; i < acl.getNumClients(); i++) {
       ClientInfo* c = acl.getClientByIdx(i);
       if (c->last_activity == 0) continue;

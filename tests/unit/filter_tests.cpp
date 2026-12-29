@@ -39,6 +39,16 @@ static FwdFilter::Cmd run(FwdFilter& f, const char* line, char* r, uint16_t now 
     return f.command(line, r, 161, now, on);
 }
 
+struct Mem { std::vector<uint8_t> b; size_t pos = 0; };
+static bool memPut(const uint8_t* buf, size_t len, void* ctx) {
+    Mem* m = (Mem*)ctx; m->b.insert(m->b.end(), buf, buf + len); return true;
+}
+static bool memGet(uint8_t* buf, size_t len, void* ctx) {
+    Mem* m = (Mem*)ctx;
+    if (m->pos + len > m->b.size()) return false;
+    memcpy(buf, &m->b[m->pos], len); m->pos += len; return true;
+}
+
 TEST(filter_dead_rule, "UNIT-FILTER-001", "A pair is dead after 8 unanswered requests over 2 h; one per hour passes") {
     FwdFilter f;
     Packet p = req(0x80, 0xB1);
@@ -82,6 +92,7 @@ TEST(filter_reply, "UNIT-FILTER-002", "Any reply from the target revives the pai
     uint8_t types[] = {PAYLOAD_TYPE_RESPONSE, PAYLOAD_TYPE_PATH, PAYLOAD_TYPE_TXT_MSG};
     for (uint8_t ty : types) {
         Packet r = reply(ty, 0xB1, 0x80, ty == PAYLOAD_TYPE_PATH ? ROUTE_TYPE_FLOOD : ROUTE_TYPE_DIRECT);
+        f.clear();
         burst(f, p, t, 10, 15);
         CHECK(f.numDead() == 1);
         f.markSaved();
@@ -100,6 +111,47 @@ TEST(filter_reply, "UNIT-FILTER-002", "Any reply from the target revives the pai
     Packet r = reply(PAYLOAD_TYPE_RESPONSE, 0x3E, 0xAF);
     g.noteReply(&r, t);
     CHECK(g.numDead() == 0);
+}
+
+TEST(filter_answered, "UNIT-FILTER-012", "Forged requests cannot kill an answered pair for 7 days, across a restart") {
+    const uint16_t WEEK = FwdFilter::ANSWERED_SPAN_MIN;
+    FwdFilter f;
+    Packet p = req(0x80, 0xB1);
+    Packet r = reply(PAYLOAD_TYPE_RESPONSE, 0xB1, 0x80);
+    CHECK(!f.onRequest(&p, 0, true, SELF));
+    f.noteReply(&r, 1);
+    // One request every 15 min and no reply: all pass, hourly ticks included.
+    uint16_t t = 2;
+    for (; t < 3000; t += 15) {
+        CHECK(!f.onRequest(&p, t, true, SELF));
+        if (t % 60 < 15) f.hourly(t);
+    }
+    CHECK(f.numDead() == 0);
+    // The protection and its age survive a restart.
+    Mem m;
+    CHECK(f.save(memPut, &m, t));
+    FwdFilter g;
+    CHECK(g.load(memGet, &m, m.b.size(), 0));
+    CHECK(g.slot(0).flags & FwdFilter::F_ANSWERED); CHECK(!(g.slot(0).flags & FwdFilter::F_SPAN));
+    uint16_t start = (uint16_t)(0 - (t - 2));        // the streak's first request, on the new clock
+    uint16_t u = 0;
+    for (; (uint16_t)(u - start) < WEEK; u += 15) CHECK(!g.onRequest(&p, u, true, SELF));
+    CHECK(g.numDead() == 0);
+    // Seven days without a reply: dead like any other pair.
+    CHECK(g.onRequest(&p, u, true, SELF)); CHECK(g.numDead() == 1);
+    // A dead answered pair is still dead after a restart; a reply revives it for another 7 days.
+    Mem d;
+    CHECK(g.save(memPut, &d, u));
+    FwdFilter h;
+    CHECK(h.load(memGet, &d, d.b.size(), 0)); CHECK(h.numDead() == 1);
+    CHECK(h.onRequest(&p, 1, true, SELF));
+    h.noteReply(&r, 2);
+    uint16_t v = 3;
+    CHECK(burst(h, p, v, 40, 15) == 0); CHECK(h.numDead() == 0);
+    // Only the answered pair is protected: the same requester to another target dies after 2 h.
+    Packet q = req(0x81, 0xB1);
+    v = 700;
+    CHECK(burst(h, q, v, 10, 15) > 0); CHECK(h.numDead() == 1);
 }
 
 TEST(filter_untracked, "UNIT-FILTER-003", "Only flood REQ and ANON_REQ to others are tracked") {
@@ -188,16 +240,6 @@ TEST(filter_hourly, "UNIT-FILTER-005", "Hourly: rates halve, pairs unheard for 7
     CHECK(g.numUsed() == 1);
 }
 
-struct Mem { std::vector<uint8_t> b; size_t pos = 0; };
-static bool memPut(const uint8_t* buf, size_t len, void* ctx) {
-    Mem* m = (Mem*)ctx; m->b.insert(m->b.end(), buf, buf + len); return true;
-}
-static bool memGet(uint8_t* buf, size_t len, void* ctx) {
-    Mem* m = (Mem*)ctx;
-    if (m->pos + len > m->b.size()) return false;
-    memcpy(buf, &m->b[m->pos], len); m->pos += len; return true;
-}
-
 TEST(filter_persist, "UNIT-FILTER-006", "Save and load keep pairs and their ages; anything else loads empty") {
     FwdFilter f;
     uint16_t t = 100;
@@ -230,11 +272,12 @@ TEST(filter_persist, "UNIT-FILTER-006", "Save and load keep pairs and their ages
     FwdFilter h;
     CHECK(h.load(memGet, &old, old.b.size(), 0));
     CHECK(h.numUsed() == 0 && h.dirty());
-    // Not a v2 table: refused, and the table is empty.
+    // Not a v3 table: refused, and the table is empty.
     std::vector<std::vector<uint8_t>> bad = {
         {}, {'F', 1, 0, 0, 0, 0},                     // the old blacklist format
-        {'F', 2, 1, 0}, {'X', 2, 0, 0}, {'F', 2, 0, 1},
-        {'F', 2, 200, 0},
+        {'F', 2, 0, 0},                               // v2: no answered mark
+        {'F', 3, 1, 0}, {'X', 3, 0, 0}, {'F', 3, 0, 1},
+        {'F', 3, 200, 0},
     };
     Mem extra = m; extra.b.push_back(0); bad.push_back(extra.b);
     for (auto& b : bad) {
@@ -252,14 +295,14 @@ TEST(filter_commands, "UNIT-FILTER-007", "filter status, on, off, dead, top and 
     CHECK(run(f, "get filter", r) == FwdFilter::CMD_NOT_OURS);
     CHECK(run(f, "filters", r) == FwdFilter::CMD_NOT_OURS);
     CHECK(run(f, "filter", r) == FwdFilter::CMD_DONE);
-    CHECK(strcmp(r, "> on, pairs 0/128, dead 0, refused req:0 anon:0, probes 0, timed out 0") == 0);
+    CHECK(strcmp(r, "> on, pairs 0/128, dead 0, refused req:0 anon:0, probes 0, timed out 0, sweepers on 0, refused 0") == 0);
     CHECK(run(f, "filter status", r, 0, false) == FwdFilter::CMD_DONE); CHECK(strncmp(r, "> off,", 6) == 0);
     CHECK(run(f, "filter on", r) == FwdFilter::CMD_ON);
     CHECK(run(f, "filter off ", r) == FwdFilter::CMD_OFF);
     CHECK(run(f, "filter dead", r) == FwdFilter::CMD_DONE); CHECK(strcmp(r, "> (none)") == 0);
     CHECK(run(f, "filter top", r) == FwdFilter::CMD_DONE); CHECK(strcmp(r, "> (none)") == 0);
     CHECK(run(f, "filter rpt add dead", r) == FwdFilter::CMD_DONE);
-    CHECK(strcmp(r, "Err - filter [on|off|status|dead|top|clear]") == 0);
+    CHECK(strcmp(r, "Err - filter [on|off|status|dead|top|clear|sweepers on|off]") == 0);
 
     uint16_t t = 0;
     Packet p = req(0x80, 0xB1);
@@ -273,11 +316,11 @@ TEST(filter_commands, "UNIT-FILTER-007", "filter status, on, off, dead, top and 
     run(f, "filter top", r);
     CHECK(strcmp(r, "> b1>80 6/h dead 3e2fc4ff>af 2/h u3") == 0);
     run(f, "filter", r);
-    CHECK(strcmp(r, "> on, pairs 2/128, dead 1, refused req:3 anon:0, probes 0, timed out 0") == 0);
+    CHECK(strcmp(r, "> on, pairs 2/128, dead 1, refused req:3 anon:0, probes 0, timed out 0, sweepers on 0, refused 0") == 0);
 
-    // A long list stops at the reply size with '+'.
+    // A long list stops at the reply size with '+' (one requester per pair: no sweeper).
     for (int i = 0; i < 40; i++) {
-        Packet q = req((uint8_t)i, 0x55);
+        Packet q = req(0x55, (uint8_t)(0x60 + i));
         uint16_t v = 0;
         burst(f, q, v, 10, 15);
     }
@@ -319,4 +362,127 @@ TEST(filter_events, "UNIT-FILTER-008", "The event hook sees deaths, probes, answ
     f.hourly((uint16_t)(206 + FwdFilter::TIMEOUT_MIN));
     CHECK(g_events.find("timeout:") == 0);
     CHECK(f.numUsed() == 0);
+}
+
+/* One request each to `n` targets from `first`, `gap` minutes apart from `t`; returns how many were refused. */
+static int sweepTargets(FwdFilter& f, uint8_t src, uint8_t first, int n, uint16_t& t, uint16_t gap, bool sweep = true) {
+    int refused = 0;
+    for (int i = 0; i < n; i++, t += gap) {
+        Packet p = req((uint8_t)(first + i), src);
+        refused += f.onRequest(&p, t, true, SELF, sweep) ? 1 : 0;
+    }
+    return refused;
+}
+
+TEST(filter_sweeper, "UNIT-FILTER-009", "A requester unanswered by 8+ targets 16 times over 2 h is held to one request per hour") {
+    FwdFilter f;
+    uint16_t t = 0;
+    // 16 requests to 16 targets reach 150 min: the 17th, at 160, finds a sweeper.
+    CHECK(sweepTargets(f, 0xBF, 0x01, 16, t, 10) == 0);
+    CHECK(f.numSweepers(t) == 1);
+    CHECK(sweepTargets(f, 0xBF, 0x11, 4, t, 10) == 4);             // 160..190, last forward at 150
+    CHECK(f.lastSwept()); CHECK(f.refusedSweep() == 4);
+    CHECK(f.refusedReq() == 0 && f.numDead() == 0);                 // not the pair rule
+    t = 210;
+    CHECK(sweepTargets(f, 0xBF, 0x30, 1, t, 0) == 0);              // the hour's request
+    CHECK(sweepTargets(f, 0xBF, 0x31, 1, t, 10) == 1);
+    // Another requester is not held.
+    CHECK(sweepTargets(f, 0x22, 0x31, 1, t, 0) == 0);
+    // A message to the requester's byte from a node it never asked (another node
+    // with the same hash talking) leaves it a sweeper.
+    Packet chat = reply(PAYLOAD_TYPE_TXT_MSG, 0xBF, 0x38, ROUTE_TYPE_FLOOD);
+    f.noteReply(&chat, t);
+    CHECK(f.numSweepers(t) == 1);
+    CHECK(sweepTargets(f, 0xBF, 0x41, 1, t, 1) == 1);
+    // A reply from a target it asked clears it; it must sweep again to be held.
+    Packet r = reply(PAYLOAD_TYPE_RESPONSE, 0xBF, 0x05);
+    f.noteReply(&r, t);
+    CHECK(f.numSweepers(t) == 0);
+    CHECK(sweepTargets(f, 0xBF, 0x40, 1, t, 1) == 0);
+
+    // Too few targets is the pair rule's business, not a sweep.
+    FwdFilter g;
+    t = 0;
+    for (int i = 0; i < 30; i++, t += 10) {
+        Packet p = req((uint8_t)(0x80 + i % 3), 0xB1);
+        g.onRequest(&p, t, true, SELF);
+    }
+    CHECK(g.numSweepers(t) == 0); CHECK(g.refusedSweep() == 0);
+
+    // Off (switch or whole filter): tracked, nothing held by it.
+    for (int mode = 0; mode < 2; mode++) {
+        FwdFilter h;
+        t = 0;
+        int refused = 0;
+        for (int i = 0; i < 30; i++, t += 10) {
+            Packet p = req((uint8_t)(0x01 + i), 0xBF);
+            refused += h.onRequest(&p, t, mode == 1 ? false : true, SELF, mode == 0 ? false : true) ? 1 : 0;
+        }
+        CHECK(refused == 0); CHECK(h.numSweepers(t) == 1);
+    }
+}
+
+TEST(filter_sweeper_answered, "UNIT-FILTER-010", "A sweeper's answered targets pass; a held probe is not counted as one") {
+    FwdFilter f;
+    uint16_t t = 0;
+    Packet good = req(0x60, 0xBF);
+    f.onRequest(&good, t, true, SELF);
+    Packet r = reply(PAYLOAD_TYPE_RESPONSE, 0xBF, 0x60);
+    f.noteReply(&r, ++t);
+    t = 10;
+    sweepTargets(f, 0xBF, 0x01, 20, t, 10);                         // sweeper from 170
+    CHECK(f.numSweepers(t) == 1);
+    for (int i = 0; i < 5; i++, t++) CHECK(!f.onRequest(&good, t, true, SELF));
+    Packet other = req(0x61, 0xBF);
+    CHECK(f.onRequest(&other, t, true, SELF));
+    // A dead pair of the sweeper: its hourly probe is due, but the requester's hold wins.
+    FwdFilter g;
+    t = 0;
+    Packet dead = req(0x80, 0xBF);
+    burst(g, dead, t, 8, 15);                                       // 0..105, streak 8
+    sweepTargets(g, 0xBF, 0x01, 10, t, 5);                          // 120..165; held from 160, last forward 155
+    CHECK(g.numSweepers(t) == 1);
+    uint32_t held = g.refusedSweep();
+    uint16_t at = (uint16_t)(105 + FwdFilter::HOLD_MIN + 5);        // the pair's hold is over, the requester's is not
+    CHECK(g.onRequest(&dead, at, true, SELF));
+    CHECK(g.numDead() == 1 && g.probes() == 0 && g.refusedSweep() == held + 1 && g.refusedReq() == 0);
+}
+
+TEST(filter_sweeper_table, "UNIT-FILTER-011", "16 requesters: sweepers keep their slot; idle ones go after a day; clear and listing") {
+    FwdFilter f;
+    uint16_t t = 0;
+    sweepTargets(f, 0xBF, 0x01, 20, t, 10);
+    for (int i = 0; i < 40; i++) {                                  // one-off requesters
+        Packet p = req(0x01, (uint8_t)(0x10 + i));
+        f.onRequest(&p, t, true, SELF);
+    }
+    CHECK(f.numSweepers(t) == 1);
+    Packet a = anon(0x20, 0x5FAA2D0B);
+    for (int i = 0; i < 20; i++, t += 10) { a.payload[0] = (uint8_t)(0x20 + i); f.onRequest(&a, t, true, SELF); }
+    CHECK(f.numSweepers(t) == 2);
+    char r[161];
+    run(f, "filter dead", r, t);
+    CHECK(strncmp(r, "> bf>* u", 8) == 0 || strncmp(r, "> 5faa2d0b>* u", 14) == 0);
+    CHECK(strstr(r, "bf>* u") && strstr(r, "5faa2d0b>* u20 10m"));
+    run(f, "filter", r, t);
+    CHECK(strstr(r, ", sweepers on 2, refused ") != nullptr);
+    // Unheard for a day: forgotten at the hourly tick (bf last heard at 190, 5faa2d0b at 390).
+    uint16_t day = (uint16_t)(390 + FwdFilter::RQ_IDLE_MIN - 1);
+    f.hourly(day);
+    CHECK(f.numSweepers(day) == 1);
+    CHECK(strstr((run(f, "filter dead", r, day), r), "bf>*") == nullptr);
+    f.hourly((uint16_t)(day + 1));
+    CHECK(f.numSweepers((uint16_t)(day + 1)) == 0);
+    // filter clear forgets requesters too.
+    FwdFilter g;
+    t = 0;
+    sweepTargets(g, 0xBF, 0x01, 20, t, 10);
+    CHECK(run(g, "filter clear", r, t) == FwdFilter::CMD_CLEARED);
+    CHECK(g.numSweepers(t) == 0 && g.refusedSweep() == 0);
+    CHECK(sweepTargets(g, 0xBF, 0x40, 1, t, 1) == 0);
+    // The switch.
+    CHECK(run(g, "filter sweepers off", r) == FwdFilter::CMD_SWEEP_OFF);
+    CHECK(run(g, "filter  sweepers on ", r) == FwdFilter::CMD_SWEEP_ON);
+    r[0] = 0; g.command("filter status", r, 161, 0, true, false);
+    CHECK(strstr(r, ", sweepers off 0, refused 0") != nullptr);
 }

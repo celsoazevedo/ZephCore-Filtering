@@ -20,14 +20,9 @@ LOG_MODULE_REGISTER(zephcore_observer, CONFIG_ZEPHCORE_OBSERVER_LOG_LEVEL);
 #include <time.h>
 
 #include <ZephyrMQTTPublisher.h>
+#include <ZephyrWiFiStation.h>
 #include <helpers/PacketLog.h>
 
-/* Forward declaration — implemented in ZephyrWiFiStation.c */
-extern "C" {
-	bool zc_wifi_station_is_connected(void);
-	void zc_wifi_station_reconnect(void);
-	const char *zc_wifi_station_ssid(void);
-}
 
 namespace mesh {
 
@@ -434,29 +429,26 @@ bool ObserverMesh::handleCLI(const char *command, char *reply, int reply_size)
 			float f = (float)atof(val);
 			/* Accept Hz (e.g. 869618000) or MHz (e.g. 869.618) */
 			if (f > 1000000.0f) f /= 1000000.0f;
-			/* 300..1000 MHz is not the radio's limit — it is what
-			 * RepeaterDataStore::loadPrefs() accepts on the way back in.
-			 * Anything outside it saves fine and is then silently reset to
-			 * defaults on the next boot, taking bw/sf/cr/tx_power with it, so
-			 * refuse it here rather than hand back a value that won't survive. */
-			if (f >= 300.0f && f <= 1000.0f) {
+			/* The range loadPrefs() accepts: anything outside it would be
+			 * reset to defaults on the next boot, with bw/sf/cr/tx_power. */
+			if (f >= ZC_RADIO_FREQ_MIN_MHZ && f <= ZC_RADIO_FREQ_MAX_MHZ) {
 				_prefs.freq = f;
 				_store->savePrefs(_prefs);
 				((LoRaRadio *)_radio)->reconfigure();
 				snprintf(reply, reply_size, "freq=%.3f MHz", (double)_prefs.freq);
 			} else {
-				snprintf(reply, reply_size, "ERR freq must be 300-1000 MHz");
+				snprintf(reply, reply_size, "ERR freq must be 150-2500 MHz");
 			}
 
 		} else if ((val = find_val(rest, "sf")) != nullptr) {
 			int sf = atoi(val);
-			if (sf >= 7 && sf <= 12) {
+			if (sf >= 5 && sf <= 12) {
 				_prefs.sf = (uint8_t)sf;
 				_store->savePrefs(_prefs);
 				((LoRaRadio *)_radio)->reconfigure();
 				snprintf(reply, reply_size, "sf=%u", _prefs.sf);
 			} else {
-				snprintf(reply, reply_size, "ERR sf must be 7-12");
+				snprintf(reply, reply_size, "ERR sf must be 5-12");
 			}
 
 		} else if ((val = find_val(rest, "bw")) != nullptr) {
@@ -509,6 +501,12 @@ bool ObserverMesh::handleCLI(const char *command, char *reply, int reply_size)
 
 		} else if (!_creds) {
 			snprintf(reply, reply_size, "ERR creds not initialized");
+
+		} else if ((val = find_val(rest, "wifi.ssid")) != nullptr && !zc_wifi_ssid_valid(val)) {
+			snprintf(reply, reply_size, "ERR " ZC_WIFI_SSID_RANGE);
+
+		} else if ((val = find_val(rest, "wifi.psk")) != nullptr && !zc_wifi_psk_valid(val)) {
+			snprintf(reply, reply_size, "ERR " ZC_WIFI_PSK_RANGE);
 
 		} else if ((val = find_val(rest, "wifi.ssid")) != nullptr) {
 			strncpy(_creds->wifi_ssid, val, sizeof(_creds->wifi_ssid) - 1);

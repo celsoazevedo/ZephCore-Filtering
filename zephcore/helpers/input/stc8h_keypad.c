@@ -47,10 +47,7 @@ LOG_MODULE_REGISTER(stc8h_keypad, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
 /* Register map: see dts/bindings/input/zephcore,stc8h-keypad.yaml. The key
  * register is 0x01, not the 0x05 the reference header names (0x05 reads
  * 0xFF). It overlaps the battery registers, hence the IRQ-gated key reads. */
-#define STC8H_REG_BATTERY 0x01 /* 0x01..0x04, little-endian millivolts */
 #define STC8H_REG_KEY     0x01
-#define STC8H_REG_STATE   0x06
-#define STC8H_STATE_SLEEP 0x01
 
 #define STC8H_KEY_NONE    0x00
 #define STC8H_KEY_INVALID 0x88 /* helper MCU's "invalid key" marker */
@@ -63,6 +60,7 @@ struct stc8h_config {
 };
 
 struct stc8h_data {
+	struct input_common_data common;
 	const struct device *dev;
 	struct gpio_callback irq_cb;
 	struct k_work_delayable work;
@@ -101,35 +99,6 @@ static int stc8h_read_reg(const struct stc8h_config *cfg, uint8_t reg, uint8_t *
 	return i2c_write_read_dt(&cfg->i2c, &reg, 1, val, 1);
 }
 
-/* Battery millivolts as measured by the helper MCU. Not consumed yet — the
- * board reads its own cell through the host ADC — but the registers exist and
- * a second opinion is cheap to expose. */
-int stc8h_keypad_battery_mv(const struct device *dev, uint16_t *mv)
-{
-	const struct stc8h_config *cfg = dev->config;
-	uint8_t reg = STC8H_REG_BATTERY;
-	uint8_t buf[4];
-	int ret;
-
-	if (!mv) {
-		return -EINVAL;
-	}
-	ret = i2c_write_read_dt(&cfg->i2c, &reg, 1, buf, sizeof(buf));
-	if (ret < 0) {
-		return ret;
-	}
-	*mv = (uint16_t)(buf[0] | ((uint16_t)buf[1] << 8));
-	return 0;
-}
-
-int stc8h_keypad_sleep(const struct device *dev)
-{
-	const struct stc8h_config *cfg = dev->config;
-	const uint8_t cmd[2] = { STC8H_REG_STATE, STC8H_STATE_SLEEP };
-
-	return i2c_write_dt(&cfg->i2c, cmd, sizeof(cmd));
-}
-
 static void stc8h_report(const struct device *dev, uint8_t raw)
 {
 	/* Printable characters are offset out of the INPUT_KEY_* code space —
@@ -138,15 +107,17 @@ static void stc8h_report(const struct device *dev, uint8_t raw)
 	if (raw >= 0x20 && raw <= 0x7E) {
 		uint16_t code = ZEPHCORE_INPUT_ASCII_BASE + raw;
 
-		input_report_key(dev, code, 1, false, K_NO_WAIT);
-		input_report_key(dev, code, 0, true, K_NO_WAIT);
+		input_report_key(dev, code, 1);
+		input_report_key(dev, code, 0);
+		input_sync(dev);
 		return;
 	}
 
 	for (size_t i = 0; i < ARRAY_SIZE(key_map); i++) {
 		if (key_map[i].raw == raw) {
-			input_report_key(dev, key_map[i].code, 1, false, K_NO_WAIT);
-			input_report_key(dev, key_map[i].code, 0, true, K_NO_WAIT);
+			input_report_key(dev, key_map[i].code, 1);
+			input_report_key(dev, key_map[i].code, 0);
+			input_sync(dev);
 			return;
 		}
 	}

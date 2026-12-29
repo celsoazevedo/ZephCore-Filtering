@@ -22,7 +22,6 @@ LOG_MODULE_REGISTER(zephcore_server_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #include <zephyr/sys/ring_buffer.h>
 #include <zephyr/drivers/hwinfo.h>
 #include <zephyr/sys/reboot.h>
-#include "oled_power.h"
 #include "boot_prefs.h"
 
 /* BLE controller assert handler — BT is compiled even for the servers (via zephcore_common.conf) */
@@ -47,6 +46,7 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)
 
 #include "server_main_common.h"
 #include "mesh_events.h"
+#include <app/LowBattery.h>
 #include "../adapters/datastore/ZephyrFsFormat.h"
 #include <helpers/LoopWakeStats.h>
 #include <helpers/pm_sleep_guard.h>
@@ -76,6 +76,9 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)
 #if IS_ENABLED(CONFIG_ZEPHCORE_WIFI_OTA)
 #include "wifi_ota.h"
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_GDFU)
+#include "gdfu_target.h"
+#endif
 
 /* LED configuration */
 /* With a PWM LED, led0 is the same pin and belongs to the PWM driver. */
@@ -96,7 +99,8 @@ static const struct gpio_dt_spec led1 = GPIO_DT_SPEC_GET(LED1_NODE, gpios);
 #define MESH_EVENT_INIT_ADVERT   BIT(MESH_EVENT_ROLE_BASE)      /* Deferred boot advert — send on main thread */
 #define MESH_EVENT_WAKE          BIT(MESH_EVENT_ROLE_BASE + 1)  /* Off-main state set; run loop() promptly */
 #define MESH_EVENT_RADIACODE     BIT(MESH_EVENT_ROLE_BASE + 2)  /* Radiacode BLE step or timer (ZephyrRadiacode.h) */
-#define MESH_EVENT_ALL           (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE | MESH_EVENT_CLI_RX | MESH_EVENT_MAINTENANCE | MESH_EVENT_GPS_ACTION | MESH_EVENT_TX_DRAIN | MESH_EVENT_INIT_ADVERT | MESH_EVENT_WAKE | MESH_EVENT_RADIACODE)
+#define MESH_EVENT_PERSIST       BIT(MESH_EVENT_ROLE_BASE + 3)  /* Flush deferred writes: a reboot/power-off waits on it */
+#define MESH_EVENT_ALL           (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE | MESH_EVENT_CLI_RX | MESH_EVENT_MAINTENANCE | MESH_EVENT_GPS_ACTION | MESH_EVENT_TX_DRAIN | MESH_EVENT_INIT_ADVERT | MESH_EVENT_WAKE | MESH_EVENT_RADIACODE | MESH_EVENT_PERSIST)
 
 /* Maintenance is deadline-driven: after every pass a one-shot is armed for the
  * mesh's soonest deadline. MAINTENANCE_BACKSTOP_MS caps the wait,
@@ -154,6 +158,33 @@ K_TIMER_DEFINE(maintenance_timer, maintenance_timer_fn, NULL);
 #ifdef ZEPHCORE_LORA
 static const ServerRole *server_role;
 static void refresh_ui_radio_state(void);
+
+/* The thread running server_event_loop(), once it is running. */
+static k_tid_t mesh_thread;
+static K_SEM_DEFINE(persist_done, 0, 1);
+
+/* Bounds a reboot/power-off requested off the main thread, as the companion's:
+ * past this the node goes down anyway rather than hang on a wedged main thread. */
+#define PERSIST_WAIT_MS 5000
+
+/* zephyr_poweroff.h: every clean reboot and power-off path calls this. */
+extern "C" void zephcore_persist_before_off(void)
+{
+	if (!server_role) {
+		return;
+	}
+	if (!mesh_thread || k_current_get() == mesh_thread) {
+		server_role->flush_pending();
+		return;
+	}
+	/* The mesh state belongs to the main thread: hand the flush over. */
+	k_sem_reset(&persist_done);
+	k_event_post(&mesh_events, MESH_EVENT_PERSIST);
+	if (k_sem_take(&persist_done, K_MSEC(PERSIST_WAIT_MS)) != 0) {
+		LOG_WRN("persist before off: main thread did not flush in %d ms",
+			PERSIST_WAIT_MS);
+	}
+}
 #endif
 
 /* Print string to USB serial */
@@ -514,51 +545,21 @@ static void refresh_ui_radio_state(void)
 }
 #endif
 
-#ifdef ZEPHCORE_LORA
-/* RX gain, duty cycle, CAD and side detectors from one radio's prefs. */
-static void apply_radio_prefs(mesh::LoRaRadio &radio, NodePrefs *prefs, CommonCLICallbacks *callbacks)
-{
-	/* Apply RX boost and duty cycle from prefs */
-	radio.setRxBoost(prefs->rx_boost != 0);
-	radio.setFemRxEnable(prefs->fem_rxgain != 0);
-	radio.enableRxDutyCycle(prefs->rx_duty_cycle != 0);
-	radio.setCadParams(prefs->cad_auto != 0, prefs->cad_offset,
-				prefs->probe_interval, prefs->cad_busycap,
-				prefs->cad_base);
-	/* Write back the (offset, base) actually in force.  setCadParams() may
-	 * have re-anchored the offset across a base-table change, and the pair
-	 * has to be persisted for the NEXT upgrade to have an anchor of its own.
-	 * Guarded so a node whose base has not moved never writes flash at boot. */
-	if (prefs->cad_base != radio.cadBasePeak() ||
-	    prefs->cad_offset != radio.getCadOffset()) {
-		prefs->cad_offset = radio.getCadOffset();
-		prefs->cad_base = radio.cadBasePeak();
-		callbacks->savePrefs();
-	}
-
-	/* LR2021 side detectors (multi-SF RX) from prefs.  extra_sf is a
-	 * zero-terminated list; a rejected set (SF/BW changed since it was
-	 * saved) just leaves the feature off, and non-LR2021 radios report it
-	 * unsupported. */
-	{
-		uint8_t n = 0;
-		while (n < EXTRA_SF_MAX && prefs->extra_sf[n] != 0) n++;
-		if (n > 0 && !radio.configSideDetectors(prefs->extra_sf, n)) {
-			LOG_WRN("extra.sf %u SFs rejected for current SF/BW — side detectors off", n);
-		}
-	}
-}
-#endif
-
 /* Server event loop */
 static void server_event_loop(void)
 {
 	LOG_INF("starting event-driven loop");
+#ifdef ZEPHCORE_LORA
+	mesh_thread = k_current_get();
+#endif
 
 	/* Print startup banner (no prompt - Arduino style) */
 	cli_print("\r\n=== ZephCore ");
 	cli_print(server_role->name);
 	cli_print(" ===\r\n");
+
+	/* Eco kept from the last run applies before the first wait. */
+	low_battery_tick();
 
 	/* Arm the first maintenance wake; every pass below re-arms it. */
 	arm_maintenance_wake();
@@ -568,6 +569,14 @@ static void server_event_loop(void)
 		uint32_t events = k_event_wait(&mesh_events, MESH_EVENT_ALL, false, K_FOREVER);
 		k_event_clear(&mesh_events, events);
 		loopWakeNote(events);
+
+#ifdef ZEPHCORE_LORA
+		/* A reboot/power-off on another thread is waiting for this. */
+		if (events & MESH_EVENT_PERSIST) {
+			server_role->flush_pending();
+			k_sem_give(&persist_done);
+		}
+#endif
 
 		/* GPS state transitions must run on main thread (GNSS driver
 		 * modem_chat blocks on system work queue semaphore). */
@@ -662,6 +671,9 @@ static void server_event_loop(void)
 #endif /* ZEPHCORE_HAS_UI */
 		}
 
+		/* Rides on whatever woke the loop. */
+		low_battery_tick();
+
 		/* Re-arm for the soonest deadline this pass left behind.  Done for
 		 * every wake, not just maintenance ones: a CLI command, an inbound
 		 * packet or a GPS fix can all create or clear a deadline. */
@@ -704,6 +716,21 @@ int server_main(const ServerRole &role)
 #if DT_NODE_HAS_PROP(DT_ALIAS(led1), gpios)
 	if (gpio_is_ready_dt(&led1)) {
 		gpio_pin_configure_dt(&led1, GPIO_OUTPUT_INACTIVE);
+	}
+#endif
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_GDFU)
+	/* `start gdfu` asked for this boot: no mesh, display dark, GPS off. */
+	if (gdfu_target_take_request()) {
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+		if (mc_display_init() == 0) {
+			mc_display_off();
+		}
+#endif
+		gps_park();
+		gdfu_target_run();
+		(void)rtc_clock.getCurrentTime();  /* backs the time up for the next boot */
+		sys_reboot(SYS_REBOOT_COLD);
 	}
 #endif
 
@@ -756,9 +783,6 @@ int server_main(const ServerRole &role)
 	 * transitions to STATUS page.  Display sleeps after auto-off timeout;
 	 * user button is the only wake source for a server. */
 	ui_init();
-#if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
-	oled_sleep();
-#endif
 
 	/* Log environment sensor availability */
 	if (env_sensors_available()) {
@@ -812,6 +836,7 @@ int server_main(const ServerRole &role)
 	 * settings: CLI readback looked correct but the hardware stayed on EU.
 	 * Every role binds this way; begin() refuses to start without it. */
 	data_store.loadPrefs(*role.prefs);
+	low_battery_boot(zephyr_board, rtc_clock, *role.prefs, *role.callbacks);
 	lora_radio.setPrefs(role.prefs);
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_FORWARDER)
 	/* Side b: prefs_b.json over a copy of side a, so a missing file (first
@@ -826,7 +851,7 @@ int server_main(const ServerRole &role)
 
 	/* LED gate and GPS duty from prefs.  After loadPrefs() and ui_init(),
 	 * before begin() -- see boot_prefs.h. */
-	apply_boot_prefs(role.prefs, true);
+	apply_boot_prefs(role.prefs, BOOT_GPS_TIME_SYNC);
 #if IS_ENABLED(CONFIG_ZEPHCORE_RADIACODE)
 	if (radiacode_init(radiacode_event_callback) == 0) {
 		radiacode_set_duty(role.prefs->rad_duty);
@@ -859,7 +884,9 @@ int server_main(const ServerRole &role)
 	/* ESP32 light sleep: `powersaving off` holds a sleep lock. No-op elsewhere. */
 	zc_pm_set_powersaving(prefs->powersaving_enabled != 0);
 
-	apply_radio_prefs(lora_radio, prefs, role.callbacks);
+	if (lora_radio.applyBootPrefs()) {
+		role.callbacks->savePrefs();
+	}
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_FORWARDER)
 	/* Side b's name: side a's with "-B" until one is set. */
 	if (!prefs_b_loaded) {
@@ -867,7 +894,9 @@ int server_main(const ServerRole &role)
 			 prefs->node_name);
 		role.callbacks_b->savePrefs();
 	}
-	apply_radio_prefs(lora_radio_b, role.prefs_b, role.callbacks_b);
+	if (lora_radio_b.applyBootPrefs()) {
+		role.callbacks_b->savePrefs();
+	}
 #endif
 
 	/* Physical mounting orientation, from prefs.  Both are immediate and

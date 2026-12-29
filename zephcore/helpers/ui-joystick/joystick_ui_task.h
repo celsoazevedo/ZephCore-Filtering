@@ -38,6 +38,15 @@
 /* Key event queue depth */
 #define JOYSTICK_KEY_QUEUE_DEPTH  24
 
+/* Compose targets below 0: no channel slot, but a channel to be added */
+#define COMPOSE_NONE            (-1)
+#define COMPOSE_JOIN_HASHTAG    (-2)
+#define COMPOSE_JOIN_PRIVATE    (-3)  /* its name, then COMPOSE_JOIN_KEY */
+#define COMPOSE_CREATE_PRIVATE  (-4)
+#define COMPOSE_JOIN_KEY        (-5)
+
+#define CHANNEL_KEY_HEX_LEN  32  /* a 128-bit key, as the app shares it */
+
 class JoystickUITask {
 public:
 	JoystickUITask();
@@ -156,18 +165,26 @@ public:
 	void setComposeChannel(int idx, const char *name);
 	void setComposeContact(const ContactInfo &contact);
 	bool sendComposedMessage(const char *text);
+	/* The input screen is adding a channel, not writing a message. */
+	bool isChannelInput() const { return _compose_channel_idx < COMPOSE_NONE; }
+	enum ChannelInputResult { CHANNEL_INPUT_DONE, CHANNEL_INPUT_NEXT, CHANNEL_INPUT_RETRY };
+	/* NEXT: the name is taken, ask for the key. RETRY: leave the text to be corrected. */
+	ChannelInputResult submitChannelInput(const char *text);
 	int getRecentlyHeard(AdvertPath *dest, int max) const;
 	void clearDiscoverSignals();
 	int getDiscoverCount() const;
 	bool getDiscoverByIdx(int idx, uint8_t *pubkey_out, int8_t &snr_out, int8_t &snr_remote_out,
 		uint8_t *path_len_out = nullptr) const;
 	bool addRepeaterContact(const uint8_t *pubkey);
+	/* A contact was changed in place: save the contacts (lazy write). */
+	void contactsChanged();
 	void cancelContactPing();
 
 	/* Mesh access (for screens, safe in mesh thread) */
 	BaseChatMesh *getMesh() const { return _mesh; }
-	mesh::ZephyrRTCClock *getRTC() const { return _rtc; }
 	NodePrefs *getPrefs() const { return _prefs; }
+	/* A stored UTC timestamp in the user's time zone, for display only. */
+	uint32_t localTime(uint32_t utc) const;
 	JoystickDisplay &getDisplay() { return _display; }
 
 	/* Battery cache (updated via ui_set_battery from ui_refresh_battery's render-path call) */
@@ -185,7 +202,6 @@ public:
 
 	/* An app is connected on some transport (fed from main companion loop) */
 	void setAppConnected(bool connected) { _app_connected = connected; }
-	bool isAppConnected() const { return _app_connected; }
 	void setBLEEnabled(bool enabled) { _ble_enabled = enabled; }
 
 #ifdef CONFIG_ZEPHCORE_COMPANION_WIFI
@@ -312,7 +328,7 @@ private:
 		bool failed;
 		uint8_t recipient_pubkey[PUB_KEY_SIZE];
 		char recipient_name[32];
-		uint32_t expected_ack;
+		uint32_t expected_ack[MAX_SEND_ATTEMPTS];  /* 0 = attempt not sent */
 		uint32_t timestamp;
 		char text[MAX_TEXT_LEN + 1];
 		uint8_t attempt;
@@ -391,6 +407,7 @@ private:
 	bool _compose_is_contact;
 	int _compose_channel_idx;
 	char _compose_channel_name[32];
+	char _join_channel_name[32];  /* COMPOSE_JOIN_KEY: the name entered before it */
 	char _compose_contact_name[32];
 	uint8_t _compose_contact_pubkey[PUB_KEY_SIZE];
 

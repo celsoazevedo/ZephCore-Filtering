@@ -54,6 +54,7 @@ LOG_MODULE_REGISTER(zephcore_ui_actions, CONFIG_ZEPHCORE_UI_ACTIONS_LOG_LEVEL);
 #define UI_ACTION_DISPLAY_ROTATE_SAVE BIT(13)
 #define UI_ACTION_INPUT_ROTATE_SAVE BIT(14)
 #define UI_ACTION_BLE_OTA_OPEN      BIT(15)
+#define UI_ACTION_PREFS_SAVE        BIT(16)
 
 /* Module-local pointers, set by init */
 static CompanionMesh *s_mesh;
@@ -133,6 +134,12 @@ extern "C" void mesh_save_brightness(uint8_t brightness)
 {
 	atomic_set(&pending_brightness, (atomic_val_t)brightness);
 	atomic_or(&pending_ui_actions, UI_ACTION_BRIGHTNESS_SAVE);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_save_prefs(void)
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_PREFS_SAVE);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
 
@@ -227,6 +234,11 @@ extern "C" void mesh_ble_ota_open(void)
 	 * mesh_ble_ota_remaining_s() for the result. */
 	atomic_or(&pending_ui_actions, UI_ACTION_BLE_OTA_OPEN);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" bool mesh_ota_is_gdfu_proxy(void)
+{
+	return s_board->gdfuBootloader() == mesh::ZephyrBoard::GDFU_BL_PROXY;
 }
 
 extern "C" uint32_t mesh_ble_ota_remaining_s(void)
@@ -357,7 +369,7 @@ extern "C" void mesh_handle_ui_actions(void)
 		need_save = true;
 	}
 
-	if (need_save || (actions & UI_ACTION_SAVE_RESTART)) {
+	if (need_save || (actions & (UI_ACTION_PREFS_SAVE | UI_ACTION_SAVE_RESTART))) {
 		s_data_store->savePrefs(s_mesh->prefs);
 		LOG_INF("prefs saved (button action)");
 	}
@@ -399,11 +411,10 @@ extern "C" void mesh_housekeeping_ui_refresh(void)
 
 		gps_get_position(&gpos);
 		if (!gpos.valid) {
-			ui_set_gps_data(false, (uint8_t)gpos.satellites,
-					0, 0, 0);
+			ui_set_gps_satellites((uint8_t)gpos.satellites);
 		}
 	} else {
-		ui_set_gps_data(false, 0, 0, 0, 0);
+		ui_set_gps_satellites(0);
 	}
 
 	/* Update GPS state machine info (state, last fix age, next search) */
@@ -432,7 +443,7 @@ extern "C" void mesh_housekeeping_ui_refresh(void)
 				if (now_rtc >= recent_adverts[i].recv_timestamp) {
 					age_s = now_rtc - recent_adverts[i].recv_timestamp;
 				}
-				ui_add_recent(recent_adverts[i].name, 0, age_s);
+				ui_add_recent(recent_adverts[i].name, age_s);
 			}
 		}
 	}

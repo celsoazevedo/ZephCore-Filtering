@@ -3,6 +3,9 @@
 #include <BaseChatMesh.h>
 #include <cstring>
 #include <AdvertDataHelpers.h>
+#include <RoutingPolicy.h>
+#include <stdexcept>
+#include <utility>
 
 extern int (*test_mac_then_decrypt)(const uint8_t*, uint8_t*, const uint8_t*, int);
 extern bool test_sha256_zeros;
@@ -361,5 +364,108 @@ TEST(flood_ack_path_priority, "UNIT-CHAT-012",
     for (auto& q : pool.queued) {
         if (q.first == PAYLOAD_TYPE_TXT_MSG) CHECK(q.second == 4);         // hop count after our hash is added
         else CHECK(q.second == 0);
+    }
+}
+
+TEST(flood_hop_count_limit, "UNIT-CHAT-015", "A flood with 62 one-byte hops is forwarded as 63; one with 63 is not, as the count has 6 bits") {
+    for (int hops : {62, 63}) {
+        ChatFixture f; f.mesh.forward = true;
+        uint8_t seed[SEED_SIZE]; memset(seed, 7, sizeof(seed));
+        f.mesh.self_id.fromSeed(seed);
+        f.mesh.begin();
+        std::vector<uint8_t> raw = {uint8_t((PAYLOAD_TYPE_ACK << 2) | ROUTE_TYPE_FLOOD), uint8_t(hops)};
+        raw.insert(raw.end(), hops, uint8_t(f.mesh.self_id.pub_key[0] ^ 0x5A));
+        raw.insert(raw.end(), {0xDE, 0xAD, 0xBE, 0xEF});
+        f.radio.incoming.push_back(raw);
+        f.mesh.loop();
+        f.clock.now += 5000; f.mesh.loop();
+        CHECK(f.radio.sent.size() == (hops == 62 ? 1u : 0u));
+        if (hops == 62) CHECK(f.radio.sent[0][1] == 63);
+    }
+}
+TEST(multi_ack_once, "UNIT-CHAT-016", "The multipart and the plain form of one ACK count as one packet, forwarded or delivered, in either order") {
+    struct SeenTables : mesh::MeshTables {             // keyed as the packet hash: type and payload
+        std::vector<std::vector<uint8_t>> seen;
+        static std::vector<uint8_t> key(const mesh::Packet* p) {
+            std::vector<uint8_t> k{p->getPayloadType()};
+            k.insert(k.end(), p->payload, p->payload + p->payload_len); return k;
+        }
+        bool wasSeen(const mesh::Packet* p) override { return std::find(seen.begin(), seen.end(), key(p)) != seen.end(); }
+        void markSeen(const mesh::Packet* p) override { seen.push_back(key(p)); }
+        void clear(const mesh::Packet*) override {}
+    };
+    struct AckMesh : ChatMesh {
+        using ChatMesh::ChatMesh;
+        int acks = 0;
+        ContactInfo* processAck(const uint8_t*) override { ++acks; return nullptr; }
+    };
+    for (bool relay : {true, false}) for (bool multi_first : {true, false}) {
+        test_support::Clock clock; test_support::Radio radio; StaticPoolPacketManager pool;
+        Rng rng; Rtc rtc; SeenTables tables;
+        AckMesh mesh{radio, clock, rng, rtc, pool, tables};
+        mesh.forward = true;
+        uint8_t seed[SEED_SIZE]; memset(seed, 7, sizeof(seed));
+        mesh.self_id.fromSeed(seed);
+        mesh.begin();
+        auto recv = [&](uint8_t type, std::vector<uint8_t> payload) {
+            std::vector<uint8_t> raw = {uint8_t((type << 2) | ROUTE_TYPE_DIRECT), uint8_t(relay ? 2 : 0)};
+            if (relay) raw.insert(raw.end(), {mesh.self_id.pub_key[0], 0x22});
+            raw.insert(raw.end(), payload.begin(), payload.end());
+            radio.incoming.push_back(raw);
+            mesh.loop();
+        };
+        for (bool multi : {multi_first, !multi_first}) {
+            if (multi) recv(PAYLOAD_TYPE_MULTIPART, {uint8_t((1 << 4) | PAYLOAD_TYPE_ACK), 0xDE, 0xAD, 0xBE, 0xEF});
+            else recv(PAYLOAD_TYPE_ACK, {0xDE, 0xAD, 0xBE, 0xEF});
+        }
+        for (int i = 0; i < 4; ++i) { clock.now += 2000; radio.completion = true; mesh.loop(); mesh.loop(); }
+        if (relay) CHECK(radio.sent.size() == 1);      // multi.acks 0 on this relay: one plain ACK
+        else CHECK(mesh.acks == 1 && radio.sent.empty());
+    }
+}
+
+TEST(stored_contacts_over_limit, "UNIT-CHAT-014", "With more contacts on flash than fit, the favourites and the most recently changed ones are loaded, in any stored order") {
+    const int extra = 40;
+    for (bool newest_first : {false, true}) {
+        ChatFixture f;
+        for (int n = 0; n < MAX_CONTACTS + extra; ++n) {
+            int age = newest_first ? n : MAX_CONTACTS + extra - 1 - n;   // 0 = changed last
+            ContactInfo c = makeContact(0, ADV_TYPE_CHAT, "x");
+            memset(c.id.pub_key, 0x55, PUB_KEY_SIZE);
+            c.id.pub_key[0] = uint8_t(age); c.id.pub_key[1] = uint8_t(age >> 8);
+            c.lastmod = 1700000000u - uint32_t(age);
+            c.flags = age >= MAX_CONTACTS + extra - 3 ? 0x01 : 0;        // the three oldest are favourites
+            f.mesh.addStoredContact(c);
+        }
+        CHECK(f.mesh.getNumContacts() == MAX_CONTACTS);
+        for (int age = 0; age < MAX_CONTACTS + extra; ++age) {
+            uint8_t key[PUB_KEY_SIZE]; memset(key, 0x55, sizeof(key));
+            key[0] = uint8_t(age); key[1] = uint8_t(age >> 8);
+            bool expected = age < MAX_CONTACTS - 3 || age >= MAX_CONTACTS + extra - 3;
+            CHECK((f.mesh.lookupContactByPubKey(key, PUB_KEY_SIZE) != nullptr) == expected);
+        }
+    }
+}
+TEST(max_reply_len, "UNIT-POLICY-004", "maxReplyLen() is exactly what a reply packet takes, for every path length") {
+    ChatFixture f;
+    ContactInfo to = makeContact(0x11, ADV_TYPE_CHAT, "a");
+    uint8_t secret[PUB_KEY_SIZE] = {}, data[MAX_PACKET_PAYLOAD] = {};
+    // The stub cipher throws: reaching it means the length was accepted.
+    auto accepted = [&](const mesh::Packet &req, size_t len) {
+        try {
+            return (req.isRouteFlood()
+                ? f.mesh.createPathReturn(to.id, secret, req.path, req.path_len, PAYLOAD_TYPE_RESPONSE, data, len)
+                : f.mesh.createDatagram(PAYLOAD_TYPE_RESPONSE, to.id, secret, data, len)) != nullptr;
+        } catch (const std::runtime_error&) { return true; }
+    };
+    for (uint8_t route : {ROUTE_TYPE_DIRECT, ROUTE_TYPE_FLOOD}) {
+        for (auto [size, hops] : {std::pair<int, int>{1, 0}, {1, 5}, {2, 12}, {3, 21}}) {
+            mesh::Packet req;
+            req.header = route | (PAYLOAD_TYPE_REQ << PH_TYPE_SHIFT);
+            req.setPathHashSizeAndCount(size, hops);
+            size_t max = mesh::maxReplyLen(&req);
+            CHECK(accepted(req, max));
+            CHECK(!accepted(req, max + 1));
+        }
     }
 }

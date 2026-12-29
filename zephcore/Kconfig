@@ -17,7 +17,7 @@ config ESP32_WIFI_NET_ALLOC_SPIRAM
 # the heap from measurement instead (72 KB, HEAP_MEM_POOL_SIZE in
 # wifi_companion.conf): measured 2026-09-24 on a XIAO ESP32-S3 built without
 # PSRAM, peak 61.6 KB under devdocs/tools/mem_load.py, and heap exhaustion under
-# a ~10k frames/s flood recovers (devdocs/lld/08-connectivity.md §13). Saves
+# a ~10k frames/s flood recovers (docs/lld/08-connectivity.md §13). Saves
 # ~12 KB of DRAM, spent on contacts. S3 only: C3/C6 and the classic ESP32 run
 # different BLE controllers with different heap needs, not measured here.
 config HEAP_MEM_POOL_IGNORE_MIN
@@ -38,7 +38,7 @@ config ESP32_WIFI_DYNAMIC_TX_BUFFER_NUM
 # contacts added and dumped): companion peak 3008 B on nRF52 (T1000-E), 3828 B
 # on ESP32-S3 with WiFi. 6144 for the companion (the LoRa-E5 companion already
 # ran 6144); the servers keep 8192 (region CLI, uplink). A conf fragment still
-# overrides (stm32wl_common 6144, observer 4096). Ahead of Kconfig.zephyr so it
+# overrides (stm32wl_common 6144). Ahead of Kconfig.zephyr so it
 # beats Zephyr's own default.
 config MAIN_STACK_SIZE
 	default 6144 if ZEPHCORE_ROLE_COMPANION
@@ -276,6 +276,12 @@ config ZEPHCORE_ADVERT_TAG
 
 if ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER || ZEPHCORE_ROLE_SENSOR
 
+config ZEPHCORE_LOW_BATTERY
+	def_bool y
+	help
+	  The server roles' low-battery mode (app/LowBattery.h): `set lowbatt`,
+	  `set lowbatt.mv` and `set eco`. Compiled in, off until turned on.
+
 config ZEPHCORE_REPEATER_UPLINK
 	bool "Enable repeater WiFi+MQTT uplink"
 	depends on ZEPHCORE_ROLE_REPEATER && SOC_FAMILY_ESPRESSIF_ESP32
@@ -426,9 +432,10 @@ if ZEPHCORE_ROLE_COMPANION
 
 config ZEPHCORE_MAX_CONTACTS
 	int "Maximum number of contacts"
-	default 350
+	default 250
 	help
-	  Maximum number of contacts that can be stored.
+	  Maximum number of contacts that can be stored. When flash holds more,
+	  the favourites and the most recently changed ones are loaded.
 
 config ZEPHCORE_MAX_CHANNELS
 	int "Maximum number of channels"
@@ -440,7 +447,8 @@ config ZEPHCORE_OFFLINE_QUEUE_SIZE
 	int "Offline message queue size"
 	default 256
 	help
-	  Size of the offline message queue for incoming messages.
+	  Messages a companion keeps while no app is connected, at full length
+	  (173 bytes of RAM each); shorter ones leave room for more.
 	  Arduino MeshCore uses 256 for both T1000-E and Wio Tracker.
 
 config ZEPHCORE_ACK_TABLE_SIZE
@@ -651,16 +659,8 @@ config ZEPHCORE_NOISE_FLOOR_INTERVAL_MS
 	  both (see set probe.interval); this value applies when that pref is 0,
 	  i.e. CAD probing is switched off but the floor sampler still has to run.
 
-	  This used to be implicit: the sampler ran once per housekeeping tick, so
-	  it inherited that 5 s period.  The sampler lives in shared radio code, so
-	  roles that still tick periodically (companion, room server) keep 5000 —
-	  raising it there would change their RF tracking for no power gain, since
-	  their housekeeping timer wakes them at 5 s regardless.
-
-	  Repeaters use 15 s, matching the default probe.interval pref (set in
-	  initNodePrefs(), helpers/NodePrefs.h) — the only other recurring radio
-	  deadline — so the two do not interleave into separate wakes any more
-	  often than they have to.
+	  The same 15 s for every role, matching the default probe.interval pref
+	  (initNodePrefs(), helpers/NodePrefs.h).
 
 	  On a repeater this is one of the two shortest recurring deadlines, so it
 	  bounds how long the SoC can sleep between wakes.  Raising it stretches
@@ -724,12 +724,10 @@ choice ZEPHCORE_RADIO_TYPE
 	  Select the LoRa radio driver.
 
 config ZEPHCORE_RADIO_NATIVE
-	bool "Zephyr native LoRa driver (SX126x, SX127x, LLCC68, STM32WL)"
+	bool "Zephyr native LoRa driver (SX126x, LLCC68, STM32WL)"
 	help
-	  Uses Zephyr's built-in LoRa driver. Supports all radios that Zephyr
-	  has device tree bindings for:
+	  Uses Zephyr's built-in LoRa driver, for:
 	    SX126x:  SX1261, SX1262, SX1268
-	    SX127x:  SX1272, SX1276, SX1278
 	    LLCC68:  Semtech LLCC68
 	    STM32WL: STM32WL SUBGHZ radio (SX126x-based)
 	  Used by: RAK4631, Wio Tracker L1, all XIAO + Wio-SX1262 boards
@@ -765,7 +763,6 @@ config ZEPHCORE_RADIO_SX127X
 	    - Instantaneous RSSI (hwGetCurrentRSSI returns -80 dBm sentinel)
 	    - Preamble detection (always false — TX won't abort mid-preamble)
 	    - RX boost (no-op — SX127x has no dedicated boost register)
-	    - AGC reset (no-op — the backend manages AGC internally)
 	    - BUSY pin (false — SX127x has no BUSY signal)
 
 	  Used by: TTGO LoRa32, Heltec LoRa32 V1/V2, and any board with
@@ -792,15 +789,17 @@ config ZEPHCORE_MAX_TX_POWER_DBM
 	  Example: Station G2 caps at 19 dBm to stay below PA P1dB (35 dBm).
 
 config ZEPHCORE_SX126X_HELTEC_REG_PATCH
-	bool "SX1262 AGC lockup fix (undocumented register 0x8B5 bit 0)"
+	bool "SX1262 AGC fix (undocumented register 0x8A3)"
 	depends on ZEPHCORE_RADIO_NATIVE
 	default y if DT_HAS_SEMTECH_SX1262_ENABLED
 	help
-	  Sets bit 0 of undocumented register 0x8B5 while awake during radio
-	  configuration and retains it across warm sleep and AGC recalibration.
-	  It prevents an AGC lockup under strong off-channel interference. On by
-	  default on every SX1262, as upstream MeshCore (SX126X_REGISTER_PATCH,
-	  first described by Heltec in MeshCore PR#1398); a board may set it to n.
+	  Clears undocumented register 0x8A3 while awake during radio
+	  configuration, and retains it across warm sleep. This prevents an AGC
+	  lockup under strong off-channel interference and lets the gain step
+	  down next to a strong transmitter instead of overloading the receiver.
+	  ST does the same on the STM32WL. On by default on every SX1262; a
+	  board may set it to n. Replaces bit 0 of register 0x8B5, which stops
+	  the lockup only.
 	  The symbol keeps its first, Heltec-only name.
 
 endmenu # Radio Configuration
@@ -922,8 +921,7 @@ config ZEPHCORE_LORA_RX_DUTY_CYCLE
 	  Floods are usually re-heard via updated repeaters; direct
 	  messages from legacy nodes are the real exposure.
 
-	  Duty cycle mode also resets AGC state on entry via
-	  Calibrate(ALL), pins the boosted RX gain into the warm-start
+	  Duty cycle mode also pins the boosted RX gain into the warm-start
 	  retention list (datasheet sec 9.6, mandatory for SetRxDutyCycle),
 	  and runs a parked-RX watchdog that re-arms the cycle after a
 	  false preamble detect (inspect via CLI "get dc.restarts").
@@ -931,9 +929,7 @@ config ZEPHCORE_LORA_RX_DUTY_CYCLE
 	  LR1110/LR20xx use the same chip-level SetRxDutyCycle MODE_RX
 	  (identical preamble-detect-and-extend mechanism) sized by the same
 	  adapter math; the LR1110's earlier "broken" status was a window-
-	  sizing bug, not a chip defect. Both are wired but HW-unverified —
-	  confirm no packet loss on a live board before trusting in
-	  production. LR1110 has no infinite-park failure mode (its DC uses a
+	  sizing bug, not a chip defect. LR1110 has no infinite-park failure mode (its DC uses a
 	  bounded 2*rx+sleep timeout), so it re-arms via the normal RX-timeout
 	  path rather than the SX126x watchdog.
 
@@ -968,12 +964,10 @@ config ZEPHCORE_LORA_DC_MARGIN_PCT
 	  shared by every radio (SX126x / LR11xx / LR20xx).  Set to 0 to
 	  restore the old zero-margin behaviour.
 
-	  Lowered from 15% to 5% on 2026-08-21.  What justifies it: the clock
-	  half of the error is bounded, not open-ended.  RC64k is recalibrated
-	  by Calibrate(ALL) (SX126X_CALIBRATE_RC64K is bit 0 of 0x7F) whenever
-	  agcMaintenance() sees the chip temperature move AGC_RECAL_TEMP_DELTA_C
-	  (5 C), so the drift this must absorb is what accrues inside a 5 C
-	  window, not across the whole operating range since boot.
+	  Lowered from 15% to 5% on 2026-08-21.  The sleep timer is
+	  recalibrated every 5 C (IMAGE_CAL_TEMP_DELTA_C) on boards with an MCU
+	  temperature sensor.  On the others this margin has to absorb its
+	  drift since boot (LLD 03 sec 37).
 
 	  What it costs, at SF7/BW62.5/P=32 on a 5 ms-TCXO board: absolute slack
 	  against the catch budget falls from 4608 us (15%) to 1536 us (5%), and
@@ -982,7 +976,7 @@ config ZEPHCORE_LORA_DC_MARGIN_PCT
 	  percentage, because the derate applies to the whole budget while the
 	  clock error acts only on the sleep portion.
 
-	  The part NOT bounded by the temperature recalibration is the
+	  No recalibration bounds the other part of the error, the
 	  wake-transition estimate in hwWakeupTimeUs() -- a programmed TCXO delay
 	  (deterministic) plus ~1 ms of context restore and PLL lock that the
 	  datasheet itself calls "not accurate and may vary".  At 5% that term
@@ -1042,7 +1036,7 @@ config ZEPHCORE_LORA_RETENTION_DEBUG
 	  nothing in the log, which is precisely the failure this check makes
 	  visible.
 
-	  The check runs after RX_DONE and before sx126x_restart_rx() rewrites
+	  The check runs after RX_DONE and before sx126x_rx_start() rewrites
 	  the gain, so it observes the value the packet was actually received
 	  with rather than the one we are about to reapply.
 
@@ -1080,8 +1074,8 @@ config ZEPHCORE_GPS_POLL_INTERVAL_SEC
 	default 300
 	range 10 86400
 	help
-	  How often to wake GPS and acquire a fix.
-	  Default 300 seconds (5 minutes).
+	  How often to wake GPS and acquire a fix, unless "set gps duty" /
+	  "gps period" set another value.  Default 300 seconds (5 minutes).
 
 config ZEPHCORE_GPS_FIX_TIMEOUT_SEC
 	int "GPS fix acquisition timeout in seconds"
@@ -1330,6 +1324,22 @@ config ZEPHCORE_BLE_OTA_WINDOW_S
 	default 600
 	depends on ZEPHCORE_BLE_OTA
 
+config ZEPHCORE_GDFU
+	bool "GDFU target: firmware update over GFSK radio"
+	default y
+	depends on ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER || ZEPHCORE_ROLE_SENSOR
+	depends on MCUBOOT_IMG_MANAGER && LORA_SX126X_NATIVE
+	depends on SOC_FAMILY_ESPRESSIF_ESP32   # the inflater in its ROM
+	depends on HWINFO
+	select LORA_GFSK
+	select CRC
+	help
+	  "start gdfu" reboots into a mode that receives a firmware image from a
+	  GDFU proxy (https://github.com/jbrazio/gdfu-bootloader) into MCUboot
+	  slot1, as the GDFU bootloader does on nRF52. On in every ESP32 server
+	  role build that has an update slot and an SX126x. Companions are left
+	  out: the smallest ones lack the RAM for the inflater.
+
 endmenu
 
 menu "UI Configuration"
@@ -1349,7 +1359,7 @@ config ZEPHCORE_UI_MULTI_TAP
 	help
 	  Enable the multi-tap input filter that counts rapid taps
 	  within a configurable window and emits different key codes
-	  based on tap count. Supports 1-4 tap levels via devicetree.
+	  based on tap count. Supports 1-5 tap levels via devicetree.
 	  Single-tap has ~400ms latency (waits for window to expire).
 
 config ZEPHCORE_UI_BUZZER
@@ -1407,15 +1417,15 @@ config ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
 	  housekeeping tick (no extra polling) and is skipped while externally
 	  powered (USB/charger) via MainBoard::isExternalPowered().
 
-	  3300 mV is ~10% SoC on the default LiPo curve (battery_curve.c) — a
-	  protective floor that still leaves headroom for the under-load voltage
+	  3200 mV is 5% on the default LiPo curve (battery_curve.c):
+	  a protective floor that still leaves headroom for the under-load voltage
 	  sag during a TX burst. Requires CONFIG_POWEROFF to actually power down.
 
 	  This is only the boot DEFAULT: the value is copied into prefs and is
 	  tunable at runtime over the USB CLI ("set autoshutdown <mv>" /
 	  "get autoshutdown", 0 = off or 1-5000 mV), persisted to flash.
 
-	  Defaults ON (3300) for nRF52 only: that is where isExternalPowered()
+	  Defaults ON (3200) for nRF52 only: that is where isExternalPowered()
 	  reads VBUS, so the "plugged in" gate actually works. ESP32 / MG24 /
 	  nRF54L stay at 0 (off) — isExternalPowered() is a stub there, so a
 	  USB/mains-powered node could otherwise self-shutdown on a low ADC

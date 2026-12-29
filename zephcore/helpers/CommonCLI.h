@@ -37,6 +37,8 @@ class MeshTimeSync;
 class CommonCLICallbacks {
 public:
 	virtual void savePrefs() = 0;
+	/* After `set name`: publish it where it shows outside the mesh. */
+	virtual void onNodeNameChanged() {}
 	virtual const char* getFirmwareVer() = 0;
 	virtual const char* getBuildDate() = 0;
 	virtual const char* getRole() = 0;
@@ -140,11 +142,10 @@ class CommonCLI {
 
 	uint8_t _reply_hdr_used;  /* see setReplyHeaderUsed() */
 
-	/* Bytes a handler may write at `reply`, terminator included: the whole
-	 * local buffer, or what is left of a remote one after the caller's header. */
+	/* Bytes a handler may write at `reply`, terminator included: what is left
+	 * of the caller's buffer after its header. */
 	size_t replyCap(uint32_t sender_timestamp) const {
-		return (sender_timestamp == 0) ? CLI_REPLY_SIZE
-					       : (CLI_REMOTE_REPLY_SIZE - _reply_hdr_used);
+		return (sender_timestamp == 0 ? CLI_REPLY_SIZE : CLI_REMOTE_REPLY_SIZE) - _reply_hdr_used;
 	}
 
 	mesh::RTCClock* getRTCClock() { return _rtc; }

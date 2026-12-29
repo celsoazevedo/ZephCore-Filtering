@@ -52,23 +52,20 @@ LoRaRadio::LoRaRadio(const struct device *lora_dev, MainBoard &board)
 	  _calibration_threshold(0),
 	  _noise_floor_next_ms(0), _noise_floor_retries(0),
 	  _measure_interval_ms(CONFIG_ZEPHCORE_NOISE_FLOOR_INTERVAL_MS),
-	  _sample_rssi(0), _sample_channel_quiet(false), _sample_fresh(false),
+	  _sample_channel_quiet(false), _sample_fresh(false),
 	  _rx_entry_cyc(0),
 	  _rssi_bursts(0), _rssi_spread_sum(0), _rssi_degenerate(0),
-	  _cad(*this), _probe_interval_s(0), _cad_last_decay_ms(0),
+	  _cad(*this), _probe_interval_s(0),
 	  _rx_duty_cycle_enabled(IS_ENABLED(CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE)),
 	  _cad_symbols(LBT_CAD_SYMBOLS),
 	  _rx_boost_enabled(kLoRaRadioOps.set_rx_boost != nullptr),
 	  _dc_last_rx_us(0), _dc_last_sleep_us(0),
-	  _agc_rx_count_shadow(0), _agc_last_activity_ms(0),
-	  _agc_rssi_last(0), _agc_rssi_frozen(0),
 	  _rssi_reads_ok(0), _rssi_reads_busy(0), _rssi_bursts_abandoned(0),
 	  _rssi_dc_blocked(0), _rssi_confirms(0), _rssi_below_min(0),
-	  _silence_last_report_ms(0),
+	  _silence_rx_count(0), _silence_since_ms(0), _silence_last_report_ms(0),
 	  _image_cal_last_temp_c(INT16_MIN),
 	  _image_cal_last_ms(0), _image_cal_wait_ms(0),
 	  _image_cal_started(false), _image_cal_confirming(false),
-	  _last_tx_start_ms(0),
 	  _lbt_clear(0), _lbt_busy(0), _lbt_err(0), _lbt_gate(0),
 	  _lbt_busy_rx(0), _lbt_busy_until(0),
 	  _last_tx(LAST_NONE), _last_tx_err(0), _last_busy_rssi{},
@@ -82,7 +79,7 @@ LoRaRadio::LoRaRadio(const struct device *lora_dev, MainBoard &board)
 	  _tx_done_cb(nullptr), _tx_done_cb_user_data(nullptr),
 	  _tx_thread_running(false), _tx_len(0),
 	  _packets_recv(0), _packets_sent(0), _packets_recv_errors(0),
-	  _rx_end_seq(0), _rx_end_ms(0), _rx_end_log{}, _rx_end_log_head(0), _rx_end_log_tail(0)
+	  _rx_end_seq(0), _rx_end_ms(0), _rx_last(0), _rx_end_log{}, _rx_end_log_head(0), _rx_end_log_tail(0)
 {
 	k_poll_signal_init(&_tx_signal);
 	k_sem_init(&_tx_start_sem, 0, 1);
@@ -109,6 +106,51 @@ uint32_t LoRaRadio::txWaitBudgetMs() const
 		return UINT32_MAX - 1000U;
 	}
 	return MAX(TX_TIMEOUT_MS, 2U * air + 1000U);
+}
+
+bool LoRaRadio::applyBootPrefs()
+{
+	setRxBoost(_prefs->rx_boost != 0);
+	setFemRxEnable(_prefs->fem_rxgain != 0);
+	enableRxDutyCycle(_prefs->rx_duty_cycle != 0);
+	setCadParams(_prefs->cad_auto != 0, _prefs->cad_offset,
+		     _prefs->probe_interval, _prefs->cad_busycap,
+		     _prefs->cad_base);
+
+	/* LR2021 side detectors (multi-SF RX); extra_sf is zero-terminated. A set
+	 * the current SF/BW does not allow leaves them off; other radios report
+	 * them unsupported. */
+	uint8_t n = 0;
+	while (n < EXTRA_SF_MAX && _prefs->extra_sf[n] != 0) n++;
+	if (n > 0 && !configSideDetectors(_prefs->extra_sf, n)) {
+		LOG_WRN("extra.sf %u SFs rejected for current SF/BW — side detectors off", n);
+	}
+
+	/* setCadParams() may have re-anchored the offset across a change of the
+	 * base table; the pair in force is the anchor of the next upgrade. */
+	if (_prefs->cad_base == cadBasePeak() && _prefs->cad_offset == getCadOffset()) {
+		return false;
+	}
+	_prefs->cad_offset = getCadOffset();
+	_prefs->cad_base = cadBasePeak();
+	return true;
+}
+
+/* Every way a transmit ends. done: the packet went out. */
+void LoRaRadio::finishTx(bool done)
+{
+	/* Latched before the RX re-arm (a full SPI reconfigure) so no dispatcher
+	 * pass sees a finished TX as pending; the _tx_active CAS in startSendRaw()
+	 * makes publishing this early safe. */
+	if (done) {
+		atomic_set(&_tx_complete, 1);
+	}
+	_board->onAfterTransmit();
+	startReceive();
+	atomic_set(&_tx_active, 0);
+	if (_tx_done_cb) {
+		_tx_done_cb(_tx_done_cb_user_data);
+	}
 }
 
 void LoRaRadio::txWaitThreadFn(void *p1, void *p2, void *p3)
@@ -140,86 +182,35 @@ void LoRaRadio::txWaitThreadFn(void *p1, void *p2, void *p3)
 						 K_POLL_MODE_NOTIFY_ONLY,
 						 &self->_tx_signal),
 		};
-
-		unsigned int signaled;
-		int result;
-		k_poll_signal_check(&self->_tx_signal, &signaled, &result);
-		if (signaled) {
-			/* A negative result is the driver reporting a lost transmit
-			 * (e.g. the SX126x chip Tx timeout), not a completed one. */
-			if (result < 0) {
-				LOG_ERR("TX wait: driver reported failure (%d) — packet lost",
-					result);
-			} else {
-				LOG_DBG("TX wait: signal already raised (result=%d)", result);
-			}
-			k_poll_signal_reset(&self->_tx_signal);
-			/* Latch before the RX re-arm (a full SPI reconfigure) so no
-			 * dispatcher pass sees a finished TX as pending; the _tx_active
-			 * CAS in startSendRaw() makes publishing this early safe. */
-			if (result >= 0) {
-				atomic_set(&self->_tx_complete, 1);
-			}
-			self->_board->onAfterTransmit();
-			self->startReceive();
-			atomic_set(&self->_tx_active, 0);
-			if (self->_tx_done_cb) {
-				self->_tx_done_cb(self->_tx_done_cb_user_data);
-			}
-			continue;
-		}
-
 		uint32_t budget_ms = self->txWaitBudgetMs();
 
+		/* Returns at once when the driver has already signalled. */
 		int ret = k_poll(events, 1, K_MSEC(budget_ms));
+
 		if (ret == -EAGAIN) {
-			LOG_ERR("TX wait: TIMEOUT after %u ms (len=%u) — packet lost",
+			LOG_ERR("TX wait: TIMEOUT after %u ms (len=%u)",
 				budget_ms, (unsigned)self->_tx_len);
-			self->_board->onAfterTransmit();
-			self->startReceive();
-			atomic_set(&self->_tx_active, 0);
-			if (self->_tx_done_cb) {
-				self->_tx_done_cb(self->_tx_done_cb_user_data);
-			}
+			self->finishTx(false);
 			continue;
 		}
 
-		if (ret == 0 && events[0].state == K_POLL_STATE_SIGNALED) {
-			/* Same verdict rule as the already-raised path above. */
-			int sig_result = 0;
-			unsigned int sig_state = 0;
+		unsigned int signaled = 0;
+		int result = 0;
 
-			k_poll_signal_check(&self->_tx_signal, &sig_state,
-					    &sig_result);
-			k_poll_signal_reset(&self->_tx_signal);
-			/* Latched before the RX re-arm, as above. */
-			if (sig_result >= 0) {
-				atomic_set(&self->_tx_complete, 1);
-			}
-			self->_board->onAfterTransmit();
-			self->startReceive();
-			atomic_set(&self->_tx_active, 0);
-			if (sig_result < 0) {
-				LOG_ERR("TX failed: driver reported %d — packet lost",
-					sig_result);
-			} else {
-				LOG_INF("TX complete, RX restarted");
-			}
+		k_poll_signal_check(&self->_tx_signal, &signaled, &result);
+		k_poll_signal_reset(&self->_tx_signal);
 
-			if (self->_tx_done_cb) {
-				self->_tx_done_cb(self->_tx_done_cb_user_data);
-			}
-		} else {
+		if (ret != 0 || !signaled) {
 			LOG_ERR("TX wait: k_poll returned %d, state=%d — recovering",
 				ret, events[0].state);
-			k_poll_signal_reset(&self->_tx_signal);
-			self->_board->onAfterTransmit();
-			self->startReceive();
-			atomic_set(&self->_tx_active, 0);
-
-			if (self->_tx_done_cb) {
-				self->_tx_done_cb(self->_tx_done_cb_user_data);
-			}
+			self->finishTx(false);
+		} else if (result < 0) {
+			/* The driver lost the transmit (e.g. the SX126x chip Tx timeout). */
+			LOG_ERR("TX failed: driver reported %d", result);
+			self->finishTx(false);
+		} else {
+			self->finishTx(true);
+			LOG_INF("TX complete, RX restarted");
 		}
 	}
 }
@@ -313,7 +304,7 @@ void LoRaRadio::rxCallbackStatic(const struct device *dev, uint8_t *data,
 /* ── Config helpers ───────────────────────────────────────────────────── */
 
 /* What the backoff slot adds to the CAD: the host's CAD-done -> SetTx step
- * plus the PA ramp (LLD 03 §16). */
+ * plus the PA ramp (LLD 03 §16; measured: §46). */
 #define LBT_TURNAROUND_US   3000U
 
 /* LBT CAD length actually used: the request, halved (not below 4) until a
@@ -714,6 +705,7 @@ void LoRaRadio::noteRxEnd(uint16_t len, int16_t rssi, int8_t snr)
 	uint32_t now = k_uptime_get_32();
 
 	/* Time before sequence: a reader that sees the new sequence sees its time. */
+	atomic_set(&_rx_last, (atomic_val_t)((now << 8) | (len > 0xFF ? 0U : len)));
 	atomic_set(&_rx_end_ms, (atomic_val_t)(now ? now : 1U));
 	atomic_inc(&_rx_end_seq);
 	if (!IS_ENABLED(CONFIG_ZEPHCORE_LBT_LOGGING)) {
@@ -727,6 +719,23 @@ void LoRaRadio::noteRxEnd(uint16_t len, int16_t rssi, int8_t snr)
 	}
 	_rx_end_log[head] = { now, len, rssi, snr };
 	atomic_set(&_rx_end_log_head, next);
+}
+
+/* Mesh thread: the end recovered from its low 24 bits (unambiguous for 4.6 h),
+ * less the packet's airtime. 0 for an error or nothing received. */
+uint32_t LoRaRadio::getLastRxStartMillis()
+{
+	uint32_t v = (uint32_t)atomic_get(&_rx_last);
+	uint32_t len = v & 0xFFU;
+
+	if (len == 0U) {
+		return 0;
+	}
+	uint32_t now = k_uptime_get_32();
+	uint32_t end = now - ((now - (v >> 8)) & 0xFFFFFFU);
+	uint32_t start = end - getEstAirtimeFor((int)len);
+
+	return start ? start : 1U;
 }
 
 extern "C" void zc_console_line_start(void);
@@ -840,7 +849,6 @@ bool LoRaRadio::sendRaw(const uint8_t *bytes, int len, bool lbt)
 	 * Released on every path. No-op without CONFIG_PM. */
 	zc_pm_block_sleep();
 	_board->onBeforeTransmit();
-	_last_tx_start_ms = k_uptime_get_32();
 
 	/* LBT: stay in RX (no cancel) so the driver's send_async takes its
 	 * RX->TX entry and restores RX itself on CAD-busy. Without LBT,
@@ -976,9 +984,10 @@ int LoRaRadio::hwGetRssiBurst(int16_t *out, int n, uint32_t spacing_us)
 
 bool LoRaRadio::isRadioReady()
 {
-	/* BUSY high means the radio cannot accept SPI commands now
-	 * (e.g. duty-cycle sleep phase on SX126x/LR11xx). */
-	return !hwIsChipBusy();
+	/* The Dispatcher asks before a transmit. BUSY in a duty cycle is its sleep
+	 * phase: nothing is being received, and the driver wakes the chip for the
+	 * LBT CAD (docs/lld/03-radio-contract.md). */
+	return _rx_duty_cycle_enabled || !hwIsChipBusy();
 }
 
 /* ── Airtime + scoring ────────────────────────────────────────────────── */
@@ -1024,7 +1033,7 @@ uint32_t LoRaRadio::getEstAirtimeFor(int len_bytes)
 
 float LoRaRadio::packetScore(float snr, int packet_len)
 {
-	int sf = _prefs->sf;
+	int sf = getActiveSpreadingFactor();
 	if (sf < 7 || sf > 12) return 0.0f;
 	if (snr < lora_snr_threshold[sf - 7]) return 0.0f;
 
@@ -1075,7 +1084,7 @@ void LoRaRadio::triggerNoiseFloorCalibrate(int threshold)
 
 	/* Chip BUSY (duty-cycle sleep). Counted (d in `get cad`): the only
 	 * record of how often the sampler is turned away. */
-	if (!isRadioReady()) {
+	if (hwIsChipBusy()) {
 		_rssi_dc_blocked++;
 		return;
 	}
@@ -1128,7 +1137,7 @@ void LoRaRadio::triggerNoiseFloorCalibrate(int threshold)
 	if (_floor_est.wantsConfirm(rssi)) {
 		k_msleep(NOISE_FLOOR_CONFIRM_DELAY_MS);
 		if (!atomic_get(&_in_recv_mode) || atomic_get(&_tx_active) ||
-		    !isRadioReady() || isReceiving()) {
+		    hwIsChipBusy() || isReceiving()) {
 			_rssi_bursts_abandoned++;
 			return;
 		}
@@ -1183,20 +1192,8 @@ void LoRaRadio::triggerNoiseFloorCalibrate(int threshold)
 	/* Publish for cadMaintenance(): the CAD probe rides on this sample
 	 * (one wake per interval, median-of-N ground truth). Judged against
 	 * the floor before this sample is folded in. */
-	_sample_rssi = rssi;
 	_sample_channel_quiet = _floor_est.isQuiet(rssi);
 	_sample_fresh = true;
-
-	/* Stuck-AGC evidence for agcIdleMaintenance(): a live front end
-	 * dithers; a desensitised one reads the same value forever. */
-	if (rssi == _agc_rssi_last) {
-		if (_agc_rssi_frozen < 0xFF) {
-			_agc_rssi_frozen++;
-		}
-	} else {
-		_agc_rssi_last = rssi;
-		_agc_rssi_frozen = 0;
-	}
 
 	/* floor_min tracks the active bandwidth (thermal noise is
 	 * 10*log10(BW)); a fixed rail would pin narrow presets high. */
@@ -1237,55 +1234,42 @@ bool LoRaRadio::isReceivingPacket()
 
 /* ── Receiver hygiene ─────────────────────────────────────────────────
  *
- * Two unrelated faults, neither handled on the packet path (rationale and
- * measurements: LLD 03 §13):
- * 1. Stuck AGC (SX126x): reset only after long silence AND a frozen
- *    noise-floor reading; the reset costs an RX window, so silence alone
- *    is not proof. The noise floor is deliberately not reset.
- * 2. Calibration drift (LR families): recalibrate once the board
- *    temperature has moved IMAGE_CAL_TEMP_DELTA_C, confirmed twice,
- *    outside the post-TX window. */
-/* Ten minutes: at 60 s it fired 4-8 times per quarter hour on a healthy
- * node, and a genuinely deaf receiver stays deaf. */
-#define AGC_IDLE_RESET_MS        600000U
-
-/* Consecutive identical noise-floor readings before silence is believed.  At
- * the default 15 s sampler interval this is two minutes of a frozen front end. */
-#define AGC_STUCK_RSSI_SAMPLES   8U
-
+ * Calibration drift: recalibrate once the board temperature has moved
+ * IMAGE_CAL_TEMP_DELTA_C, confirmed twice, never on the packet path
+ * (LLD 03 §13, §37). */
 /* How often to report an ongoing RX silence.  Diagnostic only. */
 #define SILENCE_REPORT_MS        120000U
 
-/* Half the datasheet's 10 C (SX126x DS §9.2.1, LR11xx UM), so drift is
- * corrected before the calibration is stale. */
+/* Half the 10 C of the LR11xx UM §2.1.3, so drift is corrected before the
+ * calibration is stale. The SX126x datasheet gives no figure. */
 #define IMAGE_CAL_TEMP_DELTA_C   5
 
 /* Temperature is read hourly: it cannot move IMAGE_CAL_TEMP_DELTA_C in
  * minutes, and each chip command risks a duty-cycle sleep collision. */
 #define IMAGE_CAL_POLL_MS        3600000U   /* 1 h between routine reads */
 #define IMAGE_CAL_CONFIRM_MS       15000U   /* re-read before acting on a delta */
-#define IMAGE_CAL_TX_QUIET_MS      60000U   /* let PA self-heating decay first */
 
-/* Two unrelated jobs that share one precondition (chip idle) and one
- * cadence; kept in separate functions. */
 void LoRaRadio::radioMaintenance()
 {
-	/* Never mid-TX or mid-RX: both jobs warm-sleep the chip. The RX counters
-	 * cannot see a packet landing now; isReceiving() can. */
+	/* Never mid-TX or mid-RX: the recalibration warm-sleeps the chip. The RX
+	 * counters cannot see a packet landing now; isReceiving() can. */
 	if (atomic_get(&_tx_active) || isReceiving()) {
 		return;
 	}
 
 	uint32_t now = (uint32_t)k_uptime_get_32();
 
-	/* Silence telemetry on every family (diagnostic only). */
+	/* Silence telemetry on every family (diagnostic only). Errored frames
+	 * count as activity: RF reached the demodulator. */
 	uint32_t rx_now = (uint32_t)atomic_get(&_packets_recv) +
 			  (uint32_t)atomic_get(&_packets_recv_errors);
 
-	if (rx_now != _agc_rx_count_shadow || _agc_last_activity_ms == 0) {
+	if (rx_now != _silence_rx_count || _silence_since_ms == 0) {
+		_silence_rx_count = rx_now;
+		_silence_since_ms = now ? now : 1;
 		_silence_last_report_ms = 0;   /* traffic — reset the reporter */
 	} else {
-		uint32_t silent_ms = now - _agc_last_activity_ms;
+		uint32_t silent_ms = now - _silence_since_ms;
 
 		if (silent_ms >= SILENCE_REPORT_MS &&
 		    (_silence_last_report_ms == 0 ||
@@ -1303,39 +1287,10 @@ void LoRaRadio::radioMaintenance()
 		}
 	}
 
-	agcIdleMaintenance(now);
 	imageCalMaintenance(now);
 }
 
-/* Receiver watchdog: a stuck AGC shows up as total silence. */
-void LoRaRadio::agcIdleMaintenance(uint32_t now)
-{
-	if (!hwNeedsAgcReset()) {
-		return;
-	}
-
-	/* Errored frames count as proof of life: RF reached the demodulator.
-	 * Counting only good packets would reset a node that is out of range. */
-	uint32_t rx_total = (uint32_t)atomic_get(&_packets_recv) +
-			    (uint32_t)atomic_get(&_packets_recv_errors);
-
-	if (rx_total != _agc_rx_count_shadow || _agc_last_activity_ms == 0) {
-		_agc_rx_count_shadow = rx_total;
-		_agc_last_activity_ms = now ? now : 1;
-	} else if ((now - _agc_last_activity_ms) >= AGC_IDLE_RESET_MS &&
-		   _agc_rssi_frozen >= AGC_STUCK_RSSI_SAMPLES) {
-		LOG_INF("agc: %u ms silent AND %u frozen floor samples at %d dBm — resetting AGC",
-			(unsigned)(now - _agc_last_activity_ms),
-			(unsigned)_agc_rssi_frozen, (int)_agc_rssi_last);
-		hwResetAgc();
-		/* hwResetAgc() leaves the chip out of RX by contract, so this is
-		 * a genuine re-entry and re-arms the duty cycle if one is set. */
-		startReceive();
-		_agc_last_activity_ms = now ? now : 1;
-	}
-}
-
-/* Front-end image calibration against temperature drift. */
+/* The drivers' temperature-dependent calibrations. */
 void LoRaRadio::imageCalMaintenance(uint32_t now)
 {
 	if (!hwHasDriftRecal()) {
@@ -1344,13 +1299,6 @@ void LoRaRadio::imageCalMaintenance(uint32_t now)
 
 	/* Own slow cadence, see IMAGE_CAL_POLL_MS. */
 	if (_image_cal_started && (now - _image_cal_last_ms) < _image_cal_wait_ms) {
-		return;
-	}
-
-	/* Wait out our own PA self-heating. Returns without stamping, so the
-	 * retry is the next pass, not the next poll window. */
-	if (_last_tx_start_ms != 0 &&
-	    (now - _last_tx_start_ms) < IMAGE_CAL_TX_QUIET_MS) {
 		return;
 	}
 
@@ -1393,11 +1341,19 @@ void LoRaRadio::imageCalMaintenance(uint32_t now)
 		return;
 	}
 
-	_image_cal_confirming = false;
-	LOG_INF("imagecal: chip temp moved %d C (%d -> %d) — recalibrating",
-		delta, (int)_image_cal_last_temp_c, (int)temp_c);
-	hwRecalibrate();
+	int ret = hwRecalibrate();
+
 	startReceive();
+	if (ret < 0) {
+		/* The radio was in use: still confirmed, try again shortly */
+		_image_cal_wait_ms = IMAGE_CAL_CONFIRM_MS;
+		LOG_DBG("imagecal: deferred (%d)", ret);
+		return;
+	}
+
+	_image_cal_confirming = false;
+	LOG_INF("imagecal: board temp moved %d C (%d -> %d), recalibrated",
+		delta, (int)_image_cal_last_temp_c, (int)temp_c);
 	_image_cal_last_temp_c = temp_c;
 }
 
@@ -1464,14 +1420,6 @@ void LoRaRadio::cadMaintenance()
 	}
 
 	int64_t now = k_uptime_get();
-
-	/* Periodic decay keeps the stats fresh (and counters bounded). */
-	if (_cad_last_decay_ms == 0) {
-		_cad_last_decay_ms = now;
-	} else if (now - _cad_last_decay_ms > (int64_t)CAD_STATS_DECAY_MS) {
-		_cad.decayStats();
-		_cad_last_decay_ms = now;
-	}
 
 	/* A CAD_RX probe from an earlier pass: past the chip's own deadline a
 	 * terminal interrupt (packet or cadTimeout) is guaranteed, so the
@@ -1584,13 +1532,7 @@ uint32_t LoRaRadio::msUntilNextMaintenance()
 			next, clampDeadline(_cad.pendingDeadline() - now));
 	}
 
-	/* Stats decay. _cad_last_decay_ms == 0 means the first call latches it
-	 * rather than decaying, so treat that as due now. */
-	if (_cad_last_decay_ms == 0) {
-		return 0;
-	}
-	return mesh::maintenanceSooner(
-		next, clampDeadline(_cad_last_decay_ms + (int64_t)CAD_STATS_DECAY_MS - now));
+	return next;
 }
 
 int LoRaRadio::formatCadStatus(char *buf, int cap)
@@ -1821,9 +1763,8 @@ bool LoRaRadio::setRxBoost(bool enable)
 	_rx_boost_enabled = enable;
 	LOG_INF("RX boost %s (+3dB sensitivity, +2mA)",
 		enable ? "enabled" : "disabled");
-	if (atomic_get(&_in_recv_mode)) {
-		hwSetRxBoost(enable);
-	}
+	/* In any state: the drivers write it at the next RX entry otherwise. */
+	hwSetRxBoost(enable);
 	return true;
 }
 

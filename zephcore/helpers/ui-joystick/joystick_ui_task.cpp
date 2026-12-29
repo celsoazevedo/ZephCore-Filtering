@@ -116,9 +116,7 @@ void JoystickUITask::doPendingSend(int slot_idx)
 	 * flood. The clear persists so future DMs to this contact also re-discover. */
 	if (s.attempt == MAX_SEND_ATTEMPTS - 1) {
 		recipient->out_path_len = OUT_PATH_UNKNOWN;
-		if (CompanionMesh *cm = static_cast<CompanionMesh *>(_mesh)) {
-			cm->markContactsDirtyPublic();
-		}
+		contactsChanged();
 	}
 
 	uint32_t expected_ack = 0, est_timeout = 0;
@@ -131,7 +129,7 @@ void JoystickUITask::doPendingSend(int slot_idx)
 		return;
 	}
 	ui_signal_tx();
-	s.expected_ack = expected_ack;
+	s.expected_ack[s.attempt] = expected_ack;
 	/* Allow the ACK round-trip (2× est_timeout + small grace) before retrying. */
 	s.timeout_ms = (est_timeout > 0) ? (est_timeout * 2 + 3000) : 8000;
 	schedulePendingRetry(slot_idx);
@@ -212,14 +210,13 @@ bool JoystickUITask::startPendingDM(ContactInfo &recipient, uint32_t ts, const c
 	memcpy(s.text, text, tlen);
 	s.text[tlen] = '\0';
 	s.attempt = 0;
-	s.expected_ack = 0;
+	memset(s.expected_ack, 0, sizeof(s.expected_ack));
 	s.timeout_ms = 0;
 
-	/* Local history entry now (with pending marker — addPreview uses
-	 * OUT_PATH_SENT which becomes "(>>) ContactName:"; markSentEntryStatus()
-	 * rewrites the marker on outcome). */
+	/* Local history entry now, as pending; markSentEntryStatus() records the
+	 * outcome. */
 	if (_unread) {
-		_unread->addPreview(OUT_PATH_SENT, s.recipient_name, s.text, /*initially_read=*/true);
+		_unread->addPreview(OUT_PATH_SENT, s.recipient_name, s.text, ts, /*initially_read=*/true);
 	}
 
 	doPendingSend(slot_idx);
@@ -231,7 +228,10 @@ ContactInfo *JoystickUITask::tryMatchPendingAck(uint32_t ack)
 	if (ack == 0) return nullptr;
 	for (int i = 0; i < MAX_PENDING_SENDS; i++) {
 		PendingSend &s = _pending_sends[i];
-		if (!s.active || s.expected_ack != ack) continue;
+		if (!s.active) continue;
+		bool match = false;
+		for (uint32_t expected : s.expected_ack) match = match || expected == ack;
+		if (!match) continue;
 		s.delivered = true;
 		ContactInfo *recipient = _mesh ? _mesh->lookupContactByPubKey(s.recipient_pubkey, PUB_KEY_SIZE) : nullptr;
 		completePendingSend(i);
@@ -522,12 +522,28 @@ JoystickUITask::JoystickUITask()
 {
 	memset(_alert, 0, sizeof(_alert));
 	memset(_compose_channel_name, 0, sizeof(_compose_channel_name));
+	memset(_join_channel_name, 0, sizeof(_join_channel_name));
 	memset(_compose_contact_name, 0, sizeof(_compose_contact_name));
 	memset(_compose_contact_pubkey, 0, sizeof(_compose_contact_pubkey));
 	memset(_ch_previews, 0, sizeof(_ch_previews));
 	memset(_pending_ping_pubkey, 0, sizeof(_pending_ping_pubkey));
 	_pending_ping_sent_ms = 0;
 	memset(_discover_signals, 0, sizeof(_discover_signals));
+}
+
+/* Construct in place. The tag keeps it apart from the standard placement new,
+ * which Zephyr's minimal C++ library does not have. */
+struct ScreenMemory {};
+inline void *operator new(size_t, void *mem, ScreenMemory) noexcept { return mem; }
+
+/* A screen in static memory of its own, so that the linker counts it; one call
+ * per type. */
+template <typename T, typename... Args>
+static T *make_screen(Args... args)
+{
+	alignas(T) static uint8_t mem[sizeof(T)];
+
+	return new (mem, ScreenMemory()) T(args...);
 }
 
 /* ===== begin() ===== */
@@ -578,34 +594,33 @@ void JoystickUITask::begin(BaseChatMesh *mesh, mesh::ZephyrRTCClock *rtc, NodePr
 	k_msgq_init(&_key_queue, _key_buf, sizeof(char), JOYSTICK_KEY_QUEUE_DEPTH);
 	joystick_queue_initialized = true;
 
-	/* Allocate screens */
-	_splash = new SplashScreen(this);
-	_home = new HomeScreen(this, rtc);
-	_contacts = new ContactsScreen(this, rtc);
-	_unread = new UnreadScreen(this, rtc);
-	_advert = new AdvertScreen(this, rtc);
-	_gps = new GPSSettingsScreen(this, rtc);
-	_system = new SystemScreen(this, rtc);
-	_system_time = new SystemTimeScreen(this, rtc);
-	_telemetry = new TelemetryScreen(this, rtc);
-	_tools = new ToolsScreen(this, rtc);
-	_radio_stats = new RadioStatsScreen(this);
-	_repeaters = new RepeatersScreen(this, rtc);
-	_channels = new ChannelsScreen(this, rtc);
-	_t9_input = new T9InputScreen(this);
-	_rename_node = new RenameNodeScreen(this);
-	_ble_code = new BLECodeScreen(this);
-	_stats = new StatsScreen(this);
+	_splash = make_screen<SplashScreen>(this);
+	_home = make_screen<HomeScreen>(this, rtc);
+	_contacts = make_screen<ContactsScreen>(this, rtc);
+	_unread = make_screen<UnreadScreen>(this, rtc);
+	_advert = make_screen<AdvertScreen>(this, rtc);
+	_gps = make_screen<GPSSettingsScreen>(this, rtc);
+	_system = make_screen<SystemScreen>(this, rtc);
+	_system_time = make_screen<SystemTimeScreen>(this, rtc);
+	_telemetry = make_screen<TelemetryScreen>(this, rtc);
+	_tools = make_screen<ToolsScreen>(this, rtc);
+	_radio_stats = make_screen<RadioStatsScreen>(this);
+	_repeaters = make_screen<RepeatersScreen>(this, rtc);
+	_channels = make_screen<ChannelsScreen>(this, rtc);
+	_t9_input = make_screen<T9InputScreen>(this);
+	_rename_node = make_screen<RenameNodeScreen>(this);
+	_ble_code = make_screen<BLECodeScreen>(this);
+	_stats = make_screen<StatsScreen>(this);
 #ifdef CONFIG_ZEPHCORE_COMPANION_WIFI
-	_wifi = new WifiScreen(this);
+	_wifi = make_screen<WifiScreen>(this);
 #endif
-	_stopwatch = new StopwatchScreen(this);
-	_countdown = new CountdownScreen(this);
-	_snake = new SnakeScreen(this);
+	_stopwatch = make_screen<StopwatchScreen>(this);
+	_countdown = make_screen<CountdownScreen>(this);
+	_snake = make_screen<SnakeScreen>(this);
 #ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
-	_doom = new DoomScreen(this);
+	_doom = make_screen<DoomScreen>(this);
 #endif
-	_repeater_admin = new RepeaterAdminScreen(this, rtc);
+	_repeater_admin = make_screen<RepeaterAdminScreen>(this, rtc);
 
 	setCurrScreen(_splash);
 	_initialized = true;
@@ -832,6 +847,8 @@ void JoystickUITask::loop()
 	 * Auto-lock is owned by _lock_timer (fires lockTimerCb in ISR which sets
 	 * _locked = true and signals refresh). Both are fully event-driven; no
 	 * deadline checks needed here. */
+
+	if (_countdown) _countdown->checkAlarm();
 
 	/* Catch display state transitions (mainly display.c's auto-off, which
 	 * happens behind our back) so the current screen can pause/resume any
@@ -1181,7 +1198,7 @@ void JoystickUITask::newMsg(uint8_t path_len, const char *from_name, const char 
 	if (_unread) {
 		/* A connected app (any transport) pulls the offline queue and marks it
 		 * read; keep the message in our local history but don't count as unread. */
-		_unread->addPreview(path_len, from_name, text,
+		_unread->addPreview(path_len, from_name, text, _rtc->getCurrentTime(),
 				/*initially_read=*/_app_connected);
 	}
 	/* Wake display if wake on msg is enabled and no app is connected.
@@ -1216,7 +1233,7 @@ void JoystickUITask::newChannelMsg(const char *channel_name, const char *text,
 		char ch_from[48];
 		snprintf(ch_from, sizeof(ch_from), "#%s", channel_name ? channel_name : "?");
 		/* App connected → it reads via the offline queue, don't count as unread. */
-		_unread->addPreview(path_len, ch_from, text,
+		_unread->addPreview(path_len, ch_from, text, _rtc->getCurrentTime(),
 				/*initially_read=*/_app_connected);
 	}
 	if (_wake_on_msg && !_app_connected && !_display.isOn()) {
@@ -1234,6 +1251,13 @@ void JoystickUITask::notify()
 {
 	_next_refresh = 0;
 	if (s_signal_fn) s_signal_fn();
+}
+
+uint32_t JoystickUITask::localTime(uint32_t utc) const
+{
+	/* Before 2025 the clock was not set: uptime, which has no zone. */
+	if (!_prefs || utc <= 1735689600) return utc;
+	return utc + (int32_t)tz_offset_minutes(_prefs->tz_offset) * 60;
 }
 
 /* ===== Message accessors ===== */
@@ -1311,7 +1335,7 @@ void JoystickUITask::setComposeChannel(int idx, const char *name)
 void JoystickUITask::setComposeContact(const ContactInfo &contact)
 {
 	_compose_is_contact = true;
-	_compose_channel_idx = -1;
+	_compose_channel_idx = COMPOSE_NONE;
 	_compose_channel_name[0] = '\0';
 	strncpy(_compose_contact_name, contact.name, sizeof(_compose_contact_name) - 1);
 	_compose_contact_name[sizeof(_compose_contact_name) - 1] = '\0';
@@ -1332,16 +1356,6 @@ bool JoystickUITask::sendComposedMessage(const char *text)
 		return startPendingDM(*recipient, ts, text);
 	}
 
-	if (_compose_channel_idx == -2) {
-		/* Join public #channel: PSK = SHA256(name)[0..15] */
-		uint8_t psk[16];
-		mesh::Utils::sha256(psk, sizeof(psk), (const uint8_t *)text, (int)strlen(text));
-		if (_mesh->addChannel(text, psk, sizeof(psk))) {
-			return true;
-		}
-		return false;
-	}
-
 	if (_compose_channel_idx >= 0) {
 		ChannelDetails ch;
 		if (!_mesh->getChannel(_compose_channel_idx, ch)) return false;
@@ -1355,12 +1369,52 @@ bool JoystickUITask::sendComposedMessage(const char *text)
 	return false;
 }
 
+JoystickUITask::ChannelInputResult JoystickUITask::submitChannelInput(const char *text)
+{
+	char name[sizeof(ChannelDetails::name)];
+	uint8_t psk[CHANNEL_KEY_HEX_LEN / 2];
+
+	switch (_compose_channel_idx) {
+	case COMPOSE_JOIN_HASHTAG:
+		/* PSK = SHA256(name)[0..15], '#' included */
+		snprintf(name, sizeof(name), "%s%s", text[0] == '#' ? "" : "#", text);
+		mesh::Utils::sha256(psk, sizeof(psk), (const uint8_t *)name, (int)strlen(name));
+		break;
+	case COMPOSE_JOIN_PRIVATE:
+		snprintf(_join_channel_name, sizeof(_join_channel_name), "%s", text);
+		setComposeChannel(COMPOSE_JOIN_KEY, "Key");
+		return CHANNEL_INPUT_NEXT;
+	case COMPOSE_JOIN_KEY:
+		if (strlen(text) != CHANNEL_KEY_HEX_LEN ||
+			hex2bin(text, CHANNEL_KEY_HEX_LEN, psk, sizeof(psk)) != sizeof(psk)) {
+			showAlert("Not 32 hex digits", 1500);
+			return CHANNEL_INPUT_RETRY;
+		}
+		snprintf(name, sizeof(name), "%s", _join_channel_name);
+		break;
+	default:  /* COMPOSE_CREATE_PRIVATE */
+		snprintf(name, sizeof(name), "%s", text);
+		_mesh->getRNG()->random(psk, sizeof(psk));
+		break;
+	}
+
+	if (!_mesh->addChannel(name, psk, sizeof(psk))) {
+		showAlert("Channel list full", 1500);
+		return CHANNEL_INPUT_DONE;
+	}
+	static_cast<CompanionMesh *>(_mesh)->markChannelsDirtyPublic();
+	if (_compose_channel_idx == COMPOSE_CREATE_PRIVATE) {
+		_channels->showKey(name, psk);  /* to be passed on to the others */
+	}
+	showAlert("Channel added", 1000);
+	return CHANNEL_INPUT_DONE;
+}
+
 /* ===== RepeaterAdmin callbacks ===== */
 void JoystickUITask::onRepeaterAdminLoginResult(const uint8_t *pub_key_prefix,
 		bool success, uint8_t permissions, uint32_t server_time)
 {
-	if (!_repeater_admin || _curr != _repeater_admin) return;
-	(void)pub_key_prefix;
+	if (!_repeater_admin || _curr != _repeater_admin || !_repeater_admin->isFor(pub_key_prefix)) return;
 	_repeater_admin->onLoginResult(success, permissions, server_time);
 	_next_refresh = 0;
 	ui_signal_refresh();
@@ -1369,8 +1423,7 @@ void JoystickUITask::onRepeaterAdminLoginResult(const uint8_t *pub_key_prefix,
 void JoystickUITask::onRepeaterAdminCliResponse(const uint8_t *pub_key_prefix,
 		const char *text)
 {
-	if (!_repeater_admin || _curr != _repeater_admin) return;
-	(void)pub_key_prefix;
+	if (!_repeater_admin || _curr != _repeater_admin || !_repeater_admin->isFor(pub_key_prefix)) return;
 	_repeater_admin->onCliResponse(text);
 	_next_refresh = 0;
 	ui_signal_refresh();
@@ -1490,7 +1543,14 @@ bool JoystickUITask::addRepeaterContact(const uint8_t *pubkey)
 	c.lastmod = (uint32_t)_rtc->getCurrentTime();
 	snprintf(c.name, sizeof(c.name), "!%02X%02X%02X%02X",
 			 pubkey[0], pubkey[1], pubkey[2], pubkey[3]);
-	return _mesh->addContact(c);
+	if (!_mesh->addContact(c)) return false;
+	contactsChanged();
+	return true;
+}
+
+void JoystickUITask::contactsChanged()
+{
+	static_cast<CompanionMesh *>(_mesh)->markContactsDirtyPublic();
 }
 
 void JoystickUITask::registerAdminReqTag(uint32_t tag)

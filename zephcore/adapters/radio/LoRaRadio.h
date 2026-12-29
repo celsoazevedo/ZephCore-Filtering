@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: MIT
- * LoRa radio base class — shared state and algorithms.
- * Subclasses implement hw*() primitives only.
+ * The LoRa radio of every chip family — shared state and algorithms.
+ * The hw*() primitives go through the family's table (LoRaRadioOps.h).
  */
 
 #pragma once
@@ -36,7 +36,7 @@ public:
 		_tx_done_cb_user_data = user_data;
 	}
 
-	/* Radio interface (all implemented in base) */
+	/* Radio interface */
 	void begin() override;
 	void reconfigure();
 
@@ -103,6 +103,11 @@ public:
 	/* Multi-SF receive via side detectors (LR2021 only). num = 0 disables.
 	 * False when unsupported or the set violates a chip constraint. */
 	bool configSideDetectors(const uint8_t *sfs, uint8_t num);
+
+	/* At boot, after begin(): RX gain, FEM, duty cycle, CAD and side detectors
+	 * from the prefs of setPrefs(). True when that changed the prefs (the CAD
+	 * offset was re-anchored): save them. */
+	bool applyBootPrefs();
 	int formatFreqErrorStatus(char *buf, int cap) override {
 		return _ops.format_freq_error ? _ops.format_freq_error(_dev, buf, cap) : 0;
 	}
@@ -136,13 +141,11 @@ public:
 			  uint8_t stored_base = 0) override;
 	uint8_t cadBasePeak() override;
 	void cadMaintenance() override;
-	/** Deaf-aware AGC unstick + temperature-drift recalibration.
+	/** RX-silence report + temperature-drift recalibration.
 	 *  Called from Dispatcher::maintenanceLoop(); never on the packet path. */
 	void radioMaintenance() override;
 
 private:
-	/* The two unrelated jobs radioMaintenance() drives; see its comment. */
-	void agcIdleMaintenance(uint32_t now);
 	void imageCalMaintenance(uint32_t now);
 public:
 	uint32_t msUntilNextMaintenance() override;
@@ -160,6 +163,7 @@ public:
 	int formatLastTxAttempt(char *buf, int cap) override;
 	uint32_t getRxEndSeq() override { return (uint32_t)atomic_get(&_rx_end_seq); }
 	uint32_t getLastRxEndMillis() override { return (uint32_t)atomic_get(&_rx_end_ms); }
+	uint32_t getLastRxStartMillis() override;
 
 private:
 	/* ── The radio family (LoRaRadioOps.h): the Zephyr LoRa API plus the
@@ -222,13 +226,10 @@ private:
 	uint8_t hwCadPeakMin() override { return _ops.cad_peak_min ? _ops.cad_peak_min() : 0; }
 	uint8_t hwCadPeakMax() override { return _ops.cad_peak_max ? _ops.cad_peak_max() : 0; }
 
-	/* Receiver hygiene (radioMaintenance()). Both leave the driver out of RX,
-	 * so the caller's startReceive() is a real re-entry. Only the SX126x has
-	 * the jammed-AGC fault; only the LR families specify drift recalibration. */
-	bool hwNeedsAgcReset() const { return _ops.reset_agc != nullptr; }
-	void hwResetAgc() { if (_ops.reset_agc) { _ops.reset_agc(_dev); } }
+	/* Drift recalibration (radioMaintenance()); not on SX127x. Leaves the
+	 * driver out of RX, so the caller's startReceive() is a real re-entry. */
 	bool hwHasDriftRecal() const { return _ops.recalibrate != nullptr; }
-	void hwRecalibrate() { if (_ops.recalibrate) { _ops.recalibrate(_dev); } }
+	int hwRecalibrate() { return _ops.recalibrate(_dev); }
 
 	/* Deaf time per duty-cycle wake (context restore + PLL + TCXO start), in
 	 * us, counted against the catch budget (DS §13.1.7). 1500 suits XTAL
@@ -290,10 +291,9 @@ private:
 	/* Shared cadence for every periodic radio measurement (floor sample +
 	 * CAD probe).  Runtime, from the probe.interval pref. */
 	uint32_t _measure_interval_ms;
-	/* Latest floor sample, published for cadMaintenance() so the CAD probe
-	 * shares this measurement instead of taking its own single RSSI read.
-	 * _sample_fresh is true only within the pass that produced it. */
-	int16_t _sample_rssi;
+	/* Verdict of the latest floor sample, published for cadMaintenance() so
+	 * the CAD probe shares this measurement instead of taking its own single
+	 * RSSI read. _sample_fresh is true only within the pass that produced it. */
 	bool _sample_channel_quiet;
 	bool _sample_fresh;
 	/* Cycle stamp of the last host-driven RX entry, used to skip a floor
@@ -307,7 +307,6 @@ private:
 	/* Adaptive CAD: the controller, plus the probe schedule that stays here. */
 	CadController _cad;
 	uint16_t _probe_interval_s; /* 0 = CAD probing disabled; drives _measure_interval_ms */
-	int64_t _cad_last_decay_ms;
 
 	/* Power saving */
 	bool _rx_duty_cycle_enabled;
@@ -319,18 +318,6 @@ private:
 	 * computed; UINT32_MAX rx = continuous-RX fallback active. */
 	uint32_t _dc_last_rx_us;
 	uint32_t _dc_last_sleep_us;
-
-	/* agcIdleMaintenance() bookkeeping.  RX activity is inferred by sampling the
-	 * existing packet counters rather than timestamping in the RX callback,
-	 * so nothing is added to the ISR path. */
-	uint32_t _agc_rx_count_shadow;
-	uint32_t _agc_last_activity_ms;
-
-	/* Stuck-AGC corroboration.  The noise-floor sampler already produces an
-	 * RSSI every interval; a desensitised front end reports a frozen one.
-	 * Free evidence — no extra command, no extra wake. */
-	int16_t  _agc_rssi_last;
-	uint8_t  _agc_rssi_frozen;
 
 	/* Sampler diagnostics for `get cad` (no behaviour depends on them): reads
 	 * ok/busy, bursts abandoned, and attempts refused before a burst started
@@ -344,8 +331,11 @@ private:
 	uint32_t _rssi_confirms;
 	uint32_t _rssi_below_min;
 
-	/* Silence tracking for deafness hunting.  Reports only; the recovery
-	 * decision lives in agcIdleMaintenance() and is family-gated. */
+	/* Silence tracking for deafness hunting.  Reports only.  RX activity is
+	 * inferred by sampling the existing packet counters rather than
+	 * timestamping in the RX callback, so nothing is added to the ISR path. */
+	uint32_t _silence_rx_count;
+	uint32_t _silence_since_ms;
 	uint32_t _silence_last_report_ms;
 	int16_t  _image_cal_last_temp_c;
 
@@ -355,10 +345,6 @@ private:
 	uint32_t _image_cal_wait_ms;
 	bool     _image_cal_started;
 	bool     _image_cal_confirming;
-
-	/* Start of the last TX, for the drift poll's post-TX quiet window
-	 * (start-referenced: one stamp site; seconds against a minute). */
-	uint32_t _last_tx_start_ms;
 
 	/* LBT outcome per startSendRaw() (mesh thread): CAD clear and TX started,
 	 * CAD busy, any other driver error, refused before the driver (not ready,
@@ -423,6 +409,7 @@ private:
 
 	/* TX completion thread */
 	static void txWaitThreadFn(void *p1, void *p2, void *p3);
+	void finishTx(bool done);
 	uint32_t txWaitBudgetMs() const;
 	struct k_thread _tx_wait_thread;
 	struct k_sem _tx_start_sem;
@@ -437,6 +424,10 @@ private:
 	/* Receptions ended (packet or error), for the dispatcher's wait. */
 	atomic_t _rx_end_seq;
 	atomic_t _rx_end_ms;   /* k_uptime_get_32() of the last end, 0 = none */
+	/* The last reception in one word, so a reader never pairs one packet's end
+	 * with another's length: end time (low 24 bits of uptime ms) << 8 | length,
+	 * length 0 for a CRC/header error. */
+	atomic_t _rx_last;
 	/* CONFIG_ZEPHCORE_LBT_LOGGING: reception ends with their uptime, written
 	 * by the RX callback, printed by the mesh thread (SPSC, drop when full). */
 	struct RxEndEvt { uint32_t t; uint16_t len; int16_t rssi; int8_t snr; };

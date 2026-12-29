@@ -40,11 +40,11 @@ LOG_MODULE_REGISTER(zephcore_room, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 
 #define RESP_SERVER_LOGIN_OK        0
 
-#define CLI_REPLY_DELAY_MILLIS      600
+#define CLI_REPLY_DELAY_MILLIS      0   // the reply queues behind its last ACK at the same priority
 #define LAZY_CONTACTS_WRITE_DELAY   5000
 #define REPLAY_BOOT_SLACK           10    // seconds below the boot clock where replay marks start
-#define SERVER_RESPONSE_DELAY       300
-#define TXT_ACK_DELAY               200
+#define SERVER_RESPONSE_DELAY       0
+#define TXT_ACK_DELAY               0
 
 /* Room server: post push/sync timing. Upstream defaults are conservative
  * (PUSH_NOTIFY 2000, POST_SYNC 6) which adds ~6-7s of delivery lag; lowered
@@ -183,8 +183,9 @@ mesh::Packet *RoomServerMesh::createSelfAdvert() {
 
 // ZEPHCORE: no openAppend() here: no log file on flash
 
-// ZEPHCORE: ours. ZephCore telemetry, stats and ACL paging.
-int RoomServerMesh::handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len) {
+// ZEPHCORE: ours. ZephCore telemetry, stats and ACL paging; the reply is cut to
+// max_len (maxReplyLen()), where upstream loses a longer one.
+int RoomServerMesh::handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len, size_t max_len) {
   memcpy(reply_data, &sender_timestamp, 4);
 
   if (payload[0] == REQ_TYPE_GET_STATUS) {
@@ -215,7 +216,7 @@ int RoomServerMesh::handleRequest(ClientInfo* sender, uint32_t sender_timestamp,
   if (payload[0] == REQ_TYPE_GET_TELEMETRY_DATA) {
     uint8_t perm_mask = ~(payload[1]); // NEW: first reserved byte (of 4), is now inverse mask to apply to permissions
 
-    telemetry.reset();
+    telemetry.reset(max_len - 4);
     telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)_board.getBattMilliVolts() / 1000.0f);
 
     // query other sensors -- target specific
@@ -247,7 +248,7 @@ int RoomServerMesh::handleRequest(ClientInfo* sender, uint32_t sender_timestamp,
     uint8_t res2 = payload[2];
     if (res1 == 0 && res2 == 0) {
       uint8_t ofs = 4;
-      for (int i = 0; i < acl.getNumClients() && (size_t)(ofs + 7) <= sizeof(reply_data) - 4; i++) {
+      for (int i = 0; i < acl.getNumClients() && (size_t)(ofs + 7) <= max_len; i++) {
         auto c = acl.getClientByIdx(i);
         if (c->permissions == 0) continue;
         memcpy(&reply_data[ofs], c->id.pub_key, 6);
@@ -260,7 +261,7 @@ int RoomServerMesh::handleRequest(ClientInfo* sender, uint32_t sender_timestamp,
 
   if (payload[0] == REQ_TYPE_GET_OWNER_INFO) {
     sprintf((char*)&reply_data[4], "%s\n%s\n%s", FIRMWARE_VERSION, _prefs.node_name, _prefs.owner_info);
-    return 4 + strlen((char*)&reply_data[4]);
+    return 4 + StrHelper::utf8CutLen((char*)&reply_data[4], max_len - 4);
   }
 
   return 0;
@@ -471,10 +472,10 @@ void RoomServerMesh::onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret,
     }
     memcpy(client->shared_secret, secret, PUB_KEY_SIZE);
 
-    /* Upstream schedules the write on every non-guest login; a member logging
-     * in again with nothing new (same secret, role and sync point) would
-     * rewrite an identical ACL. */
-    if (perms != PERM_ACL_GUEST &&
+    /* Upstream schedules the write on every non-guest login. Only admins are
+     * saved (saveFilter), and one logging in again with nothing new (same
+     * secret, role and sync point) would rewrite an identical ACL. */
+    if (saveFilter(client) &&
         (client->permissions != prev_perms || client->extra.room.sync_since != prev_sync_since ||
          secret_changed)) {
       if (!dirty_contacts_expiry) dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
@@ -690,7 +691,7 @@ void RoomServerMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int send
           }
         }
       } else {
-        int reply_len = handleRequest(client, sender_timestamp, &data[4], len - 4);
+        int reply_len = handleRequest(client, sender_timestamp, &data[4], len - 4, mesh::maxReplyLen(packet));
         if (reply_len > 0) {
           if (packet->isRouteFlood()) {
             mesh::Packet* path = createPathReturn(client->id, secret, packet->path, packet->path_len,
@@ -749,8 +750,8 @@ RoomServerMesh::RoomServerMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh:
     _cli(board, rtc, sensors, &region_map, &acl, &_prefs, this),
     region_map(key_store), temp_map(key_store),
     /* Failed-login rate limit: 4 wrong-password attempts per 180s.  Global
-     * rate (not per-sender) — trade-off documented in CRYPTO_AUDIT_INDEX.md
-     * Phase 4 (mitigation for upstream MeshCore#2556). */
+     * rate (not per-sender) — a mitigation for upstream
+     * MeshCore#2556. */
     login_fail_limiter(4, 180),
     telemetry(MAX_PACKET_PAYLOAD - 4) {
 
@@ -865,6 +866,14 @@ void RoomServerMesh::applyTempRadioParams(float freq, float bw, uint8_t sf, uint
   pending_cr = cr;
 
   revert_radio_at = futureMillis(2000 + timeout_mins * 60 * 1000); // schedule when to revert radio params
+}
+
+// ZEPHCORE: ours.
+void RoomServerMesh::flushPendingWrites() {
+  if (_store && dirty_contacts_expiry) {
+    acl.save(_store->getFS(), RoomServerMesh::saveFilter);
+    dirty_contacts_expiry = 0;
+  }
 }
 
 // ZEPHCORE: ours. Zephyr storage.
@@ -1090,6 +1099,7 @@ void RoomServerMesh::loop() {
       }
     }
     /* Service one client per tick (round robin). */
+    if (next_client_idx >= acl.getNumClients()) next_client_idx = 0;  // the last entry was deleted
     ClientInfo* client = acl.getClientByIdx(next_client_idx);
     bool did_push = false;
     if (client->extra.room.pending_ack == 0 && client->last_activity != 0 &&

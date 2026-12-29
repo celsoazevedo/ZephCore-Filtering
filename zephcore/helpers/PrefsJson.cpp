@@ -253,8 +253,14 @@ protected:
 		def("gps_set", _p->gps_enabled_set);
 		def("twin", _p->twin_guard);
 		def("fwd_filter", _p->fwd_filter);
+		def("fwd_sweep", _p->fwd_sweep);
 		def("rad", _p->rad_on);
 		def("rad_int", _p->rad_duty);
+		def("lowbatt", _p->lowbatt_on);
+		def("lb_eco", _p->lowbatt_eco_mv);
+		def("lb_sleep", _p->lowbatt_sleep_mv);
+		def("lb_resume", _p->lowbatt_resume_mv);
+		def("eco", _p->eco_on);
 	}
 
 public:

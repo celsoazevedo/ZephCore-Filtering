@@ -13,13 +13,13 @@
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/pwm.h>
+#include <zephyr/storage/flash_map.h>
 #include <stdio.h>
 #include <string.h>
 
 #if defined(CONFIG_SOC_SERIES_NRF52)
 #include <hal/nrf_power.h>
 /* Adafruit bootloader GPREGRET magic values */
-#define BOOTLOADER_DFU_SERIAL_MAGIC 0x4e  /* Enter serial DFU mode (CDC only) */
 #define BOOTLOADER_DFU_UF2_MAGIC    0x57  /* Enter UF2 mass storage mode (CDC + MSC) */
 #define BOOTLOADER_DFU_OTA_MAGIC    0xA8  /* Enter BLE OTA DFU mode */
 #define NRF52_GPREGRET 1
@@ -554,6 +554,39 @@ bool ZephyrBoard::startOTAUpdate(const char *id, char reply[])
 	(void)id;
 	strcpy(reply, "Error: BLE OTA not supported on this platform");
 	return false;
+#endif
+}
+
+#if PARTITION_EXISTS(uf2_partition)
+static bool bootloader_contains(const char *marker)
+{
+	const uint8_t *bl = (const uint8_t *)PARTITION_ADDRESS(uf2_partition);
+	const size_t n = strlen(marker);
+
+	for (size_t i = 0; i + n <= PARTITION_SIZE(uf2_partition); i++) {
+		if (memcmp(&bl[i], marker, n) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+#endif
+
+/* The markers are strings both GDFU images carry: the target's band marker and
+ * the Companion Bootloader's BLE name prefix. The partition only changes on a
+ * bootloader update, which reboots, so the answer is cached. */
+ZephyrBoard::GdfuBootloader ZephyrBoard::gdfuBootloader()
+{
+#if PARTITION_EXISTS(uf2_partition)
+	static int cached = -1;
+
+	if (cached < 0) {
+		cached = bootloader_contains("GDFU-RF:") ? GDFU_BL_TARGET :
+			 bootloader_contains("GDFU 0x")  ? GDFU_BL_PROXY : GDFU_BL_NONE;
+	}
+	return (GdfuBootloader)cached;
+#else
+	return GDFU_BL_NONE;
 #endif
 }
 

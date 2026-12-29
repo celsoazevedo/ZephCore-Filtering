@@ -3,8 +3,7 @@
 #
 # Times every crypto primitive the mesh uses (SHA-256, AES-128-ECB,
 # HMAC-SHA256, Ed25519, X25519), then divides the per-packet total by LoRa
-# airtime. See HANDOVER_crypto_hw_accel.md — this tool is the "measure first"
-# step that gates every option in that document.
+# airtime: measure first, before any hardware acceleration.
 #
 # It compiles src/Utils.cpp, src/Identity.cpp and src/Packet.cpp straight from
 # the main tree, so what is measured is the shipping implementation, not a
@@ -83,6 +82,7 @@ target_link_libraries(app PRIVATE monocypher)
 target_include_directories(app PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../helpers/compat
     ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/monocypher
 )
 

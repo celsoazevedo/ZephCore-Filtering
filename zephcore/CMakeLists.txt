@@ -33,7 +33,7 @@ list(APPEND BOARD_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 # Service advertises (CONFIG_BT_DIS_FW_REV_STR, generated from it below), what the
 # GitHub release is tagged/named, and what the Mesh America catalog uses as its
 # version key. The release workflow reads this line directly — keep its form.
-set(ZEPHCORE_FIRMWARE_VERSION "1.19.1-zephcore-f2")
+set(ZEPHCORE_FIRMWARE_VERSION "1.19.2-zephcore-f1")
 
 # ========== Helpers ==========
 # Append FILE to the overlay list once, keeping its FIRST position. Position is
@@ -171,6 +171,11 @@ if(ZEPHCORE_BOARD_CONF)
     zephcore_add_conf("${ZEPHCORE_BOARD_CONF}")
 endif()
 
+# ---- 32 kHz clock accuracy for the BLE controller, every nRF board ----
+if(ZEPHCORE_PLATFORM MATCHES "^nrf5")
+    zephcore_add_overlay(${_zc}/nrf_lfclk.overlay)
+endif()
+
 # ---- Auto-included per-role features (ESP32 only today) ----
 if(ZEPHCORE_PLATFORM STREQUAL "esp32")
     # CPU clock. Espressif parts idle in the tens of mA (WAITI gates the core
@@ -180,7 +185,7 @@ if(ZEPHCORE_PLATFORM STREQUAL "esp32")
     # MeshCore; hal_espressif derives ESP_DEFAULT_CPU_FREQ_MHZ from cpu@0, so no
     # module patch is needed. Every role, observers included: 80 MHz is the
     # lowest clock WiFi runs at and carries WiFi + TLS + MQTT
-    # (devdocs/lld/13-power-management.md, section 12).
+    # (docs/lld/13-power-management.md, section 12).
     zephcore_add_overlay(${_zc}/esp32_cpu_80mhz.overlay)
     message(STATUS "  ESP32 CPU: 80 MHz")
 
@@ -202,7 +207,7 @@ if(ZEPHCORE_PLATFORM STREQUAL "esp32")
     # wiring test, stays undeclared); a companion sleeps only after
     # `powersaving on`, and its build costs about 4 KB of DRAM, which a WiFi +
     # BLE companion without PSRAM gives up in contacts
-    # (devdocs/lld/13-power-management.md, section 13).
+    # (docs/lld/13-power-management.md, section 13).
     if(ZEPHCORE_BUILD_ROLE STREQUAL "repeater" AND ZEPHCORE_BOARD_LIGHT_SLEEP)
         zephcore_add_conf(${_zc}/pm_esp32.conf)
         message(STATUS "  ESP32 light sleep: auto-enabled (repeater, board declares it)")
@@ -225,7 +230,7 @@ if(ZEPHCORE_PLATFORM STREQUAL "esp32")
     # with --sysbuild, as every release is. A plain simple-boot build has no
     # slot1 and the classic ESP32 has no MCUboot, so both go without; a board
     # without the DRAM opts out with `ble_ota: false` in its zephcore.yml
-    # (devdocs/lld/08-connectivity.md, ADR 0011).
+    # (docs/lld/08-connectivity.md, ADR 0011).
     if(ZEPHCORE_BUILD_ROLE STREQUAL "companion" AND SYSBUILD AND NOT BOARD MATCHES "/esp32/"
        AND NOT ZEPHCORE_BOARD_NO_BLE_OTA)
         zephcore_add_conf(${_zc}/ble_ota.conf)
@@ -403,7 +408,6 @@ target_sources(app PRIVATE
   # Captures the reset cause before anything consumes it; every role needs it
   # at boot, so it is never conditional.
   helpers/boot_info.c
-  helpers/oled_power.c
   helpers/fatal_reboot.c
   # LED master gate ("set leds on|off"). Always compiled: helpers/ui/ui_common.c
   # only exists in UI builds, but a headless repeater still drives lora-tx-led.
@@ -427,6 +431,11 @@ target_sources(app PRIVATE
   helpers/PrefsJson.cpp
   helpers/ConfigSerializer.cpp
 )
+if(CONFIG_XTENSA)
+  # The layout of the exception frame, for the crash record's pc and lr
+  set_source_files_properties(helpers/fatal_reboot.c PROPERTIES
+    INCLUDE_DIRECTORIES ${ZEPHYR_BASE}/arch/xtensa/include)
+endif()
 
 # Boot-time hardware-RTC auto-discovery (compact raw-I2C). Always compiled so
 # the zephcore_rtc_* symbols exist on every board; it self-stubs internally
@@ -512,7 +521,7 @@ if(CONFIG_SOC_FAMILY_ESPRESSIF_ESP32)
   else()
     message(WARNING
       "ZephCore RNG: no bootloader_random source for ${CONFIG_SOC_SERIES} — "
-      "identity keygen will fall back to CPU jitter alone. Check "
+      "identity keygen has no seeded hardware RNG. Check "
       "hal/espressif components/bootloader_support/src/.")
   endif()
 endif()
@@ -599,6 +608,7 @@ if(CONFIG_ZEPHCORE_ROLE_REPEATER OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER OR CONFIG_Z
   # transport keys, and the text CLI.
   target_sources(app PRIVATE
     src/server_main_common.cpp
+    app/LowBattery.cpp
     app/RepeaterDataStore.cpp
     helpers/ClientACL.cpp
     helpers/RegionMap.cpp
@@ -876,9 +886,25 @@ if(CONFIG_ZEPHCORE_BLE_OTA)
   target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/adapters/ota)
 endif()
 
-# ========== Post-build: Generate DFU zip for OTA updates (nRF52 only) ==========
+# ========== GDFU target (GFSK radio update into MCUboot slot1) ==========
+if(CONFIG_ZEPHCORE_GDFU)
+  message(STATUS "ZephCore GDFU target: ENABLED")
+  target_sources(app PRIVATE adapters/ota/gdfu_session.c
+    adapters/ota/gdfu_inflate.c adapters/ota/gdfu_target.c)
+  target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/adapters/ota)
+  # The board's ID in a package's SoftDevice list (0xE000-0xEFFF, no real
+  # SoftDevice): the target takes only packages made for its own board, and an
+  # nRF52 bootloader refuses them.
+  string(MD5 _gdfu_hash "${CONFIG_BOARD}")
+  string(SUBSTRING "${_gdfu_hash}" 0 3 _gdfu_hash)
+  set(_gdfu_fwid "0xE${_gdfu_hash}")
+  set_source_files_properties(adapters/ota/gdfu_target.c
+    PROPERTIES COMPILE_DEFINITIONS "ZEPHCORE_GDFU_FWID=${_gdfu_fwid}")
+endif()
+
+# ========== Post-build: Generate DFU zip for OTA updates ==========
 # This runs after ALL build steps (linking, objcopy) via a custom target
-# Only applicable on nRF52 boards with Adafruit bootloader
+# nRF52 boards with the Adafruit bootloader, and builds with a GDFU target
 find_program(ADAFRUIT_NRFUTIL adafruit-nrfutil)
 if(ADAFRUIT_NRFUTIL AND ZEPHCORE_PLATFORM STREQUAL "nrf52")
   set(DFU_ZIP "${CMAKE_BINARY_DIR}/zephyr/zephyr.zip")
@@ -896,6 +922,25 @@ if(ADAFRUIT_NRFUTIL AND ZEPHCORE_PLATFORM STREQUAL "nrf52")
   # Ensure dfu_zip runs after Zephyr's final target generates the hex
   add_dependencies(dfu_zip zephyr_final)
   message(STATUS "DFU zip generation: ENABLED (adafruit-nrfutil found)")
+elseif(ADAFRUIT_NRFUTIL AND CONFIG_ZEPHCORE_GDFU)
+  # The signed update image, compressed, as a GDFU package: what `start gdfu`
+  # receives
+  set(GDFU_ZIP "${CMAKE_BINARY_DIR}/zephyr/zephyr.gdfu.zip")
+  set(GDFU_BIN "${CMAKE_BINARY_DIR}/zephyr/zephyr.signed.bin")
+  set(GDFU_PACKED "${CMAKE_BINARY_DIR}/zephyr/zephyr.gdfu.bin")
+  add_custom_target(gdfu_zip ALL
+    COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gdfu_compress.py
+      ${GDFU_BIN} ${GDFU_PACKED}
+    COMMAND ${ADAFRUIT_NRFUTIL} dfu genpkg
+      --dev-type 0x0052
+      --sd-req ${_gdfu_fwid}
+      --application ${GDFU_PACKED}
+      ${GDFU_ZIP}
+    COMMENT "Generating GDFU package: zephyr.gdfu.zip (sd-req=${_gdfu_fwid})"
+    VERBATIM
+  )
+  add_dependencies(gdfu_zip zephyr_final)
+  message(STATUS "GDFU package generation: ENABLED (adafruit-nrfutil found)")
 else()
   message(STATUS "DFU zip generation: DISABLED (adafruit-nrfutil not found)")
 endif()

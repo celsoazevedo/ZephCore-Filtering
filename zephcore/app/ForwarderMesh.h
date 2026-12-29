@@ -38,6 +38,7 @@ public:
 
 	void handleCommand(uint32_t sender_timestamp, char* command, char* reply) override;
 	void savePrefs() override;
+	void onDefaultRegionChanged(const RegionEntry* r) override;
 	const char* getRole() override { return "forwarder"; }
 
 	/* The other side hands over a packet it received; it goes out here. */
@@ -78,6 +79,7 @@ public:
 	ForwarderSide& side(uint8_t s) { return s == forwarder::SIDE_A ? _a : _b; }
 	void begin(RepeaterDataStore* store);
 	void loop();
+	void flushPendingWrites();
 
 	/* A packet from side `from` may cross to the other side; counts it. */
 	bool allowsCrossing(uint8_t from, const mesh::Packet* pkt);

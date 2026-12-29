@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "ZephyrFsChunks.h"
 #include <mesh/Identity.h>
 #include <mesh/MeshCore.h>
 #include <NodePrefs.h>
@@ -32,7 +33,8 @@ public:
 	void loadPrefs(NodePrefs &prefs);
 	void savePrefs(const NodePrefs &prefs);
 	void loadContacts(DataStoreHost *host);
-	void saveContacts(DataStoreHost *host);
+	/* With step: one chunk file per call, until step->idx is 0 again. */
+	void saveContacts(DataStoreHost *host, struct zephcore_chunks_step *step = nullptr);
 	void loadChannels(DataStoreHost *host);
 	void saveChannels(DataStoreHost *host);
 	uint8_t getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_buf[]);
@@ -49,11 +51,6 @@ public:
 	/* First boot of ZephCore on this volume: format a foreign one, repair
 	 * an old bond store. Must run before bt_enable(). */
 	void adoptVolume();
-
-	/* Check if external QSPI flash is available */
-	bool hasExternalStorage() const { return _has_ext_fs; }
-	uint32_t getExternalStorageKb() const;
-
 
 	static bool mount();
 	static void unmount();

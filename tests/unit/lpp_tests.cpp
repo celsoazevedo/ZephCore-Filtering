@@ -1,6 +1,7 @@
 // helpers/compat/CayenneLPP.h: upstream's wire format, rounded to nearest.
 #include "test.h"
 #include "CayenneLPP.h"
+#include <helpers/sensors/LPPDataHelpers.h>
 
 #include <vector>
 
@@ -57,4 +58,30 @@ TEST(lpp_radiacode_fields, "UNIT-LPP-005", "The Radiacode channel: analog 0.01, 
     l.addGenericSensor(2, 226.52f);                                   // 227 uSv
     CHECK(bytes(l) == std::vector<uint8_t>({2, 2, 0, 7, 2, 100, 0, 0, 0x03, 0x0A,
                                             2, 120, 92, 2, 100, 0, 0, 0, 227}));
+}
+
+TEST(lpp_records_fit, "UNIT-LPP-006", "Records fit when each, at its type's full size, ends within the capacity") {
+    auto fit = [](std::vector<uint8_t> b) { return LPPData::recordsFit(b.data(), uint8_t(b.size()), 14); };
+    CHECK(fit({1, LPP_VOLTAGE, 0, 10}));
+    CHECK(fit({1, LPP_VOLTAGE, 0, 10, 1, LPP_TEMPERATURE, 0, 5, 2, LPP_TEMPERATURE, 0, 5}));
+    CHECK(fit({1, LPP_GPS, 0, 0, 0, 50}));                      // a distance, 4 of the type's 9 bytes
+    CHECK(fit({1, LPP_RELATIVE_HUMIDITY, 2, 1, LPP_GPS, 0, 0, 0, 50}));   // ends at 14
+    CHECK(!fit({1, LPP_VOLTAGE, 0, 10, 1, LPP_GPS, 0, 0, 0, 50}));        // would end at 15
+    CHECK(!fit({1, LPP_DIGITAL_INPUT, 0, 1, LPP_TEMPERATURE, 0, 5, 1, LPP_TEMPERATURE, 0, 5, 1, LPP_ACCELEROMETER, 0}));
+    CHECK(fit({1, LPP_VOLTAGE, 0, 10, 1, LPP_GPS}));            // a header without data is no record
+}
+
+TEST(lpp_reply_limit, "UNIT-LPP-007", "A limited reset leaves out what does not fit; the next plain reset lifts it") {
+    CayenneLPP l(64);
+    l.reset(9);
+    CHECK(l.addVoltage(1, 4.0f) == 4);
+    CHECK(l.addGPS(1, 47.5f, 19.0f, 100.0f) == 0);
+    CHECK(l.addTemperature(1, 20.0f) == 8);
+    CHECK(l.addRelativeHumidity(1, 50.0f) == 0);
+    l.reset(500);                                                     // never more than the constructor's size
+    for (int i = 0; i < 40; i++) l.addVoltage(1, 4.0f);
+    CHECK(l.getSize() == 64);
+    l.reset(9);
+    l.reset();
+    CHECK(l.addGPS(1, 47.5f, 19.0f, 100.0f) == 11);
 }

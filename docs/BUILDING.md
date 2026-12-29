@@ -20,7 +20,7 @@ west update
 ```
 
 Optional: [adafruit-nrfutil](https://github.com/adafruit/Adafruit_nRF52_nrfutil) on the path makes nRF52
-builds also produce the DFU `.zip`. ESP32 and MG24 need their vendor blobs once:
+builds also produce the DFU `.zip`, and ESP32 builds with a GDFU target `zephyr.gdfu.zip`. ESP32 and MG24 need their vendor blobs once:
 
 ```bash
 west blobs fetch hal_espressif
@@ -41,8 +41,12 @@ west build -b <board> zephcore --pristine -- -DEXTRA_CONF_FILE="boards/common/<f
 | *(none)* | Companion | Production build: no logging, no asserts, reboot on fatal error |
 | `repeater.conf` | Repeater | On ESP32-S3/C-series this pulls in `wifi_ota.conf`, so add `--sysbuild` |
 | `room_server.conf` | Room server | |
+| `sensor.conf` | Sensor | Telemetry, alerts and recorded series; never forwards |
+| `forwarder.conf` | Forwarder | Two radios; add the board's second-radio fragment, e.g. `boards/nrf52840/rak4631/rak13300.conf` ([FORWARDER.md](FORWARDER.md)) |
 | `observer.conf` | Observer | ESP32 only (WiFi + MQTT) |
 | `kiss_modem.conf` | KISS modem | Raw packets over USB or the console port, or a UART the devicetree names `zephcore,kiss-uart`; the console is off |
+| `serial_companion.conf` | Companion over the console UART | For boards whose USB-C is a USB-UART bridge (Heltec V3): the app and the text CLI share the UART, BLE stays on |
+| `radiacode.conf` | Dose rate from a Radiacode over Bluetooth | With `repeater.conf` or `room_server.conf`; the sensor role has it wherever the board has Bluetooth |
 | `debug.conf` | Logging and asserts | Combine with any role |
 | `packet_logging.conf` | One RAW/RX/TX line per packet | Logging subsystem stays off, so the console carries only these lines and the CLI |
 | `lbt_logging.conf` | One `LBT ...` line per transmit attempt and hold-back | Diagnostic; after `packet_logging.conf`. Version gets `+lbtlog`; mctomqtt ignores the lines |
@@ -135,14 +139,14 @@ Set them in a board conf or with `-DCONFIG_...=`. The full list with help texts 
 
 | Option | Default | Meaning |
 |---|---|---|
-| `ZEPHCORE_ROLE_*` | `COMPANION` | Role choice: `COMPANION`, `REPEATER`, `ROOM_SERVER`, `OBSERVER`. Normally set by the role fragment |
+| `ZEPHCORE_ROLE_*` | `COMPANION` | Role choice: `COMPANION`, `REPEATER`, `ROOM_SERVER`, `SENSOR`, `FORWARDER`, `OBSERVER`, `KISS_MODEM`. Normally set by the role fragment |
 | `ZEPHCORE_RADIO_*` | `NATIVE` | Radio choice: `NATIVE` (Zephyr SX126x driver, LLCC68, STM32WL), `LR1110` (LR1110/1120/1121), `LR2021`, `SX127X`. Set by the board |
 | `ZEPHCORE_DEFAULT_TX_POWER_DBM` | 22 | Initial TX power; lower on boards with an external PA |
 | `ZEPHCORE_MAX_TX_POWER_DBM` | 22 | Hard cap, enforced by the radio adapter |
 | `ZEPHCORE_LORA_RX_DUTY_CYCLE` | n | Boot default for the RX duty cycle; the runtime setting is `set rxduty` |
-| `ZEPHCORE_MAX_CONTACTS` | 350 | Companion contact slots (boards short on RAM lower it) |
+| `ZEPHCORE_MAX_CONTACTS` | 250 | Companion contact slots (boards short on RAM lower it) |
 | `ZEPHCORE_MAX_CHANNELS` | 40 | Companion channel slots |
-| `ZEPHCORE_OFFLINE_QUEUE_SIZE` | 256 | Companion offline message queue |
+| `ZEPHCORE_OFFLINE_QUEUE_SIZE` | 256 | Companion offline message queue, in full-length messages (173 B each); shorter ones leave room for more |
 | `ZEPHCORE_BLE_PASSKEY` | 123456 | BLE pairing PIN |
 | `ZEPHCORE_GPS_POLL_INTERVAL_SEC` | 300 | Companion GPS interval between fixes (10 to 86400); the runtime setting is `set gps duty` |
 | `ZEPHCORE_GPS_FIRST_FIX_TIMEOUT_SEC` | 300 | Window for a fix after a full GPS power-off: boot, `gps on`, and every wake when the GPS interval is above `gps standby` |
@@ -152,6 +156,7 @@ Set them in a board conf or with `-DCONFIG_...=`. The full list with help texts 
 | `ZEPHCORE_WIFI_OTA` | n | WiFi AP + HTTP firmware update (ESP32 repeaters) |
 | `ZEPHCORE_BLE_OTA` | n | MCUmgr firmware update over BLE (ESP32 companions, `ble_ota.conf`) |
 | `ZEPHCORE_BLE_OTA_WINDOW_S` | 600 | How long `start ota` keeps the BLE OTA window open |
+| `ZEPHCORE_GDFU` | y in ESP32 server roles with an MCUboot update slot and an SX126x | Firmware update over GFSK radio, `start gdfu` |
 | `ZEPHCORE_REPEATER_UPLINK` | n | Repeater WiFi + MQTT uplink (ESP32) |
 | `ZEPHCORE_HOUSEKEEPING_INTERVAL_MS` | 5000 | Companion housekeeping tick |
 

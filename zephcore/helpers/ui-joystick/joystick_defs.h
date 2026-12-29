@@ -51,7 +51,6 @@
 #define kHeaderSepY     11    /* y position of header separator line */
 #define kContentY       14    /* y position where page content starts */
 #define kMenuLineH      11    /* vertical spacing between menu items */
-#define kBodyY          14    /* synonym for kContentY */
 #define kLineH          9     /* compact line height */
 
 /* Auto off timeout */
@@ -62,8 +61,10 @@
 
 /* UI-only path_len status markers (no wire-format meaning beyond OUT_PATH_SENT,
  * which is exposed to the BLE app). These two encode the outcome of a local
- * channel send for the joystick UI's _ch_previews ring buffer:
- *   OUT_PATH_SENT_HEARD   — at least one neighbor repeated the flood
- *   OUT_PATH_SENT_UNHEARD — feedback window elapsed without hearing a repeat */
+ * send in the joystick UI's message buffers:
+ *   OUT_PATH_SENT_HEARD   — channel: at least one neighbor repeated the flood;
+ *                           contact: acknowledged
+ *   OUT_PATH_SENT_UNHEARD — channel: feedback window elapsed without hearing a
+ *                           repeat; contact: no ACK to any attempt */
 #define OUT_PATH_SENT_HEARD    0xFD
 #define OUT_PATH_SENT_UNHEARD  0xFC

@@ -60,11 +60,11 @@ static inline mesh::LoRaRadio& getRadioDriver(mesh::Radio* radio) {
 #endif
 
 #ifndef SERVER_RESPONSE_DELAY
-  #define SERVER_RESPONSE_DELAY   300
+  #define SERVER_RESPONSE_DELAY   0  // ZEPHCORE: upstream 300 (LLD 02)
 #endif
 
 #ifndef TXT_ACK_DELAY
-  #define TXT_ACK_DELAY     200
+  #define TXT_ACK_DELAY     0  // ZEPHCORE: upstream 200; channel access is checkSend()'s (LLD 02)
 #endif
 
 #ifndef SENSOR_READ_INTERVAL_SECS
@@ -88,7 +88,7 @@ static inline mesh::LoRaRadio& getRadioDriver(mesh::Radio* radio) {
 
 #define RESP_SERVER_LOGIN_OK      0   // response to ANON_REQ
 
-#define CLI_REPLY_DELAY_MILLIS  1000
+#define CLI_REPLY_DELAY_MILLIS  0  // ZEPHCORE: upstream 1000 (LLD 02)
 
 #define LAZY_CONTACTS_WRITE_DELAY       5000
 
@@ -221,7 +221,8 @@ bool SensorMesh::telemHasChanged(ClientInfo* c) {
   return changed;
 }
 
-uint8_t SensorMesh::handleRequest(ClientInfo* from, uint32_t sender_timestamp, uint8_t req_type, uint8_t* payload, size_t payload_len) {
+// ZEPHCORE: the reply is cut to max_len (maxReplyLen()), where upstream loses a longer one.
+uint8_t SensorMesh::handleRequest(ClientInfo* from, uint32_t sender_timestamp, uint8_t req_type, uint8_t* payload, size_t payload_len, size_t max_len) {
   uint8_t perms = from->isAdmin() ? 0xFF : from->permissions;
 
   memcpy(reply_data, &sender_timestamp, 4);   // reflect sender_timestamp back in response packet (kind of like a 'tag')
@@ -229,7 +230,7 @@ uint8_t SensorMesh::handleRequest(ClientInfo* from, uint32_t sender_timestamp, u
   if (req_type == REQ_TYPE_GET_TELEMETRY_DATA) {  // allow all
     uint8_t perm_mask = ~(payload[0]);    // NEW: first reserved byte (of 4), is now inverse mask to apply to permissions
 
-    telemetry.reset();
+    telemetry.reset(max_len - 4);  // ZEPHCORE: max_len
     telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)_board.getBattMilliVolts() / 1000.0f);  // ZEPHCORE: _board
     // query other sensors -- target specific
     if ((perms & PERM_ACL_ROLE_MASK) == PERM_ACL_GUEST) {
@@ -292,7 +293,7 @@ uint8_t SensorMesh::handleRequest(ClientInfo* from, uint32_t sender_timestamp, u
     uint8_t res2 = payload[1];
     if (res1 == 0 && res2 == 0) {
       uint8_t ofs = 4;
-      for (int i = 0; i < acl.getNumClients() && (size_t)(ofs + 7) <= sizeof(reply_data) - 4; i++) {  // ZEPHCORE: (size_t), as the room server
+      for (int i = 0; i < acl.getNumClients() && (size_t)(ofs + 7) <= max_len; i++) {  // ZEPHCORE: max_len
         auto c = acl.getClientByIdx(i);
         if (c->permissions == 0) continue;  // skip deleted entries
         memcpy(&reply_data[ofs], c->id.pub_key, 6); ofs += 6;  // just 6-byte pub_key prefix
@@ -315,6 +316,8 @@ uint8_t SensorMesh::handleRequest(ClientInfo* from, uint32_t sender_timestamp, u
     }
     uint8_t reply_len;
     if (r && min_deltas_len >= 3 && min_deltas_len <= sizeof(from->extra.sensor.min_deltas)
+        && payload_len >= 8 + (size_t)min_deltas_len   // ZEPHCORE: records whole, and prev_telem holds each
+        && LPPData::recordsFit(&payload[8], min_deltas_len, sizeof(from->extra.sensor.prev_telem))
         && !(from->shared_login && hasGPSDelta(&payload[8], min_deltas_len))) {   // no movement alerts without location access
       memcpy(&from->extra.sensor.push_tag, &payload[0], 4);
       from->extra.sensor.scope_region_id = r->id;
@@ -560,7 +563,7 @@ uint8_t SensorMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* 
 
 // ZEPHCORE: ours. Region load lines, blank lines, the reply-header budget, the
 // two `setperm` formats and the replay floor (as the repeater), `set repeat on`
-// refused (D2 of devdocs/SENSOR_ROLE_PLAN.md); upstream's order otherwise.
+// refused (ADR 0017); upstream's order otherwise.
 void SensorMesh::handleCommand(ClientInfo* from, uint32_t sender_timestamp, char* command, char* reply) {
   if (region_load_active) {
     handleRegionLoadLine(from, sender_timestamp, command, reply);
@@ -763,7 +766,7 @@ void SensorMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_i
     // ZEPHCORE: requests keep their own mark, so a request cannot lock out login
     // or CLI (LLD 07 section 28).
     if (timestamp > from->last_req_timestamp) {  // prevent replay attacks
-      uint8_t reply_len = handleRequest(from, timestamp, data[4], &data[5], len - 5);
+      uint8_t reply_len = handleRequest(from, timestamp, data[4], &data[5], len - 5, mesh::maxReplyLen(packet));  // ZEPHCORE: max_len
       if (reply_len == 0) return;  // invalid command
 
       from->last_req_timestamp = timestamp;  // ZEPHCORE: was last_timestamp
@@ -1161,7 +1164,7 @@ void SensorMesh::loop() {
 
   uint32_t curr = getRTCClock()->getCurrentTime();
   if (curr >= last_read_time + read_interval_secs) {  // ZEPHCORE: was SENSOR_READ_INTERVAL_SECS, now settable
-    telemetry.reset();
+    telemetry.reset(mesh::MAX_DATAGRAM_DATA - 8);  // ZEPHCORE: what a push carries
     telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)_board.getBattMilliVolts() / 1000.0f);  // ZEPHCORE: _board
     // query other sensors -- target specific
     sensors.querySensors(0xFF, telemetry);  // allow all telemetry permissions
@@ -1256,6 +1259,13 @@ void SensorMesh::loop() {
 
 
 /* ---- ZEPHCORE: methods upstream does not have ---- */
+
+void SensorMesh::flushPendingWrites() {
+  if (_store && dirty_contacts_expiry) {
+    acl.save(_store->getFS());
+    dirty_contacts_expiry = 0;
+  }
+}
 
 void SensorMesh::savePrefs() {
   if (_store) {

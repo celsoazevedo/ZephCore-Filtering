@@ -10,14 +10,14 @@
 LOG_MODULE_REGISTER(zephcore_basechat, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 
 #ifndef SERVER_RESPONSE_DELAY
-  #define SERVER_RESPONSE_DELAY   300
+  #define SERVER_RESPONSE_DELAY   0  // ZEPHCORE: upstream 300 (LLD 02)
 #endif
 
 #ifndef TXT_ACK_DELAY
-  #define TXT_ACK_DELAY     200
+  #define TXT_ACK_DELAY     0  // ZEPHCORE: upstream 200; channel access is checkSend()'s (LLD 02)
 #endif
 
-#define CLI_REPLY_DELAY_MILLIS      600
+#define CLI_REPLY_DELAY_MILLIS      0  // ZEPHCORE: upstream 600 (LLD 02)
 
 void BaseChatMesh::sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, uint32_t delay_millis) {
   sendFlood(pkt, delay_millis);
@@ -82,7 +82,7 @@ void BaseChatMesh::bootstrapRTCfromContacts() {
 ContactInfo* BaseChatMesh::allocateContactSlot(bool transient_only) {
   // ZEPHCORE: anon (ADV_TYPE_NONE) slots are interspersed with real contacts
   // instead of reserved at the front (upstream 07648e33's restructure was not
-  // adopted, see devdocs/UPSTREAM_TRACKER.md); eviction never takes a
+  // adopted); eviction never takes a
   // favourite or an anon slot.
   int max_slots = transient_only ? (MAX_CONTACTS + MAX_ANON_CONTACTS) : MAX_CONTACTS;
   if (num_contacts < max_slots) {
@@ -207,7 +207,7 @@ void BaseChatMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, 
     
     populateContactFromAdvert(*from, id, parser, timestamp);
     from->sync_since = 0;
-    from->shared_secret_valid = false;
+    // ZEPHCORE: no shared_secret_valid (ContactInfo::getSharedSecret)
   }
 
   // update
@@ -906,8 +906,8 @@ void BaseChatMesh::resetPathTo(ContactInfo& recipient) {
 static ContactInfo* table;  // pass via global :-(
 
 static int cmp_adv_timestamp(const void *a, const void *b) {
-  int a_idx = *((int *)a);
-  int b_idx = *((int *)b);
+  int a_idx = *((const uint16_t *)a);  // ZEPHCORE: upstream int
+  int b_idx = *((const uint16_t *)b);
   if (table[b_idx].last_advert_timestamp > table[a_idx].last_advert_timestamp) return 1;
   if (table[b_idx].last_advert_timestamp < table[a_idx].last_advert_timestamp) return -1;
   return 0;
@@ -952,11 +952,28 @@ ContactInfo* BaseChatMesh::lookupContactByPubKey(const uint8_t* pub_key, int pre
 bool BaseChatMesh::addContact(const ContactInfo& contact) {
   ContactInfo* dest = allocateContactSlot(contact.type == ADV_TYPE_NONE);
   if (dest) {
-    *dest = contact;
-    dest->shared_secret_valid = false; // mark shared_secret as needing calculation
+    *dest = contact;  // ZEPHCORE: no shared_secret_valid
     return true;  // success
   }
   return false;
+}
+
+// ZEPHCORE: a contact read from flash, which may hold more than MAX_CONTACTS (a
+// build with a lower limit). Favourites stay, then those with the latest lastmod.
+void BaseChatMesh::addStoredContact(const ContactInfo& contact) {
+  if (num_contacts < MAX_CONTACTS) {
+    contacts[num_contacts++] = contact;
+    return;
+  }
+  auto below = [](const ContactInfo& a, const ContactInfo& b) {
+    bool fav_a = (a.flags & 0x01) != 0, fav_b = (b.flags & 0x01) != 0;
+    return fav_a != fav_b ? fav_b : a.lastmod < b.lastmod;
+  };
+  int lowest = 0;
+  for (int i = 1; i < num_contacts; i++) {
+    if (below(contacts[i], contacts[lowest])) lowest = i;
+  }
+  if (below(contacts[lowest], contact)) contacts[lowest] = contact;
 }
 
 bool BaseChatMesh::removeContact(ContactInfo& contact) {

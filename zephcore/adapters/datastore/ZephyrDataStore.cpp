@@ -467,7 +467,6 @@ static void record_to_contact(const uint8_t rec[CONTACT_DATA_SZ], ContactInfo &c
 	memcpy(&c.gps_lat, p, 4);                p += 4;
 	memcpy(&c.gps_lon, p, 4);                p += 4;
 	c.id = mesh::Identity(pub_key);
-	c.shared_secret_valid = false;
 }
 
 void ZephyrDataStore::loadContacts(DataStoreHost *host)
@@ -511,14 +510,18 @@ static bool next_contact_record(void *ctx, uint32_t *pos, uint8_t *rec)
 	return false;
 }
 
-void ZephyrDataStore::saveContacts(DataStoreHost *host)
+void ZephyrDataStore::saveContacts(DataStoreHost *host, struct zephcore_chunks_step *step)
 {
 	const char *path = contactsFile();
 	ContactSource src = { host, {} };
 	uint32_t written = 0;
 
-	if (!zephcore_chunks_save(path, CONTACT_DATA_SZ, next_contact_record, &src, &written)) {
+	if (!zephcore_chunks_save(path, CONTACT_DATA_SZ, next_contact_record, &src, &written,
+				  step)) {
 		LOG_ERR("saveContacts: saving %s failed", path);
+		return;
+	}
+	if (step && step->idx) {
 		return;
 	}
 	LOG_INF("saveContacts: saved %u contacts to %s (%u bytes)", (unsigned)written, path,
@@ -687,18 +690,6 @@ uint32_t ZephyrDataStore::getStorageTotalKb() const
 	const char *mp = _has_ext_fs ? EXT_MNT_POINT : MNT_POINT;
 	struct fs_statvfs sbuf;
 	if (fs_statvfs(mp, &sbuf) != 0) {
-		return 0;
-	}
-	return (sbuf.f_blocks * sbuf.f_frsize) / 1024;
-}
-
-uint32_t ZephyrDataStore::getExternalStorageKb() const
-{
-	if (!_has_ext_fs) {
-		return 0;
-	}
-	struct fs_statvfs sbuf;
-	if (fs_statvfs(EXT_MNT_POINT, &sbuf) < 0) {
 		return 0;
 	}
 	return (sbuf.f_blocks * sbuf.f_frsize) / 1024;

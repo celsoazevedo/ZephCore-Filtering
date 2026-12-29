@@ -42,7 +42,7 @@ void companion_wifi_start(const NodePrefs &prefs)
 	 * Light-sleep builds: WiFi power save on (the WiFi library gives its sleep
 	 * lock up only in power save), and no client session to wait for, so the
 	 * station blocks sleep only while the link is not ready. Other builds:
-	 * power save off, as before (devdocs/lld/13-power-management.md,
+	 * power save off, as before (docs/lld/13-power-management.md,
 	 * sections 12 and 13). */
 	zc_wifi_station_start(s_ssid, s_pwd, nullptr, ZC_PM_LIGHT_SLEEP != 0);
 	if (ZC_PM_LIGHT_SLEEP) {
@@ -66,12 +66,20 @@ void companion_wifi_ui_refresh(void)
 bool companion_wifi_cli(const char *command, NodePrefs &prefs, void (*save)(void), char *reply)
 {
 	if (memcmp(command, "set wifi.ssid ", 14) == 0) {
+		if (!zc_wifi_ssid_valid(&command[14])) {
+			strcpy(reply, "Error: " ZC_WIFI_SSID_RANGE);
+			return true;
+		}
 		StrHelper::strncpy(prefs.wifi_ssid, &command[14], sizeof(prefs.wifi_ssid));
 		save();
 		sprintf(reply, "> wifi.ssid is now %s (set wifi.pwd too, then reboot)", prefs.wifi_ssid);
 		return true;
 	}
 	if (memcmp(command, "set wifi.pwd ", 13) == 0) {
+		if (!zc_wifi_psk_valid(&command[13])) {
+			strcpy(reply, "Error: " ZC_WIFI_PSK_RANGE);
+			return true;
+		}
 		StrHelper::strncpy(prefs.wifi_pwd, &command[13], sizeof(prefs.wifi_pwd));
 		save();
 		strcpy(reply, "> wifi.pwd updated (reboot to apply)");

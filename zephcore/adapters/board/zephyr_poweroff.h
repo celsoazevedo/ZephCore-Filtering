@@ -31,7 +31,11 @@ uint8_t zephcore_shutdown_reason(void);
 
 const char *zephcore_shutdown_reason_str(uint8_t reason);
 
-/* Every load down, LoRa held in reset, the wake button armed, the power latch
+/* Every load down while the SoC stays on: UI, GPS, sensor and buzzer rails, LoRa
+ * held in reset. Only a reboot brings them back. */
+void zephcore_loads_off(void);
+
+/* zephcore_loads_off(), then the wake button armed, the power latch
  * released last, then System OFF. Does not return. */
 FUNC_NORETURN void zephcore_power_off(void);
 
@@ -40,11 +44,11 @@ FUNC_NORETURN void zephcore_power_off(void);
 void ui_before_power_off(void);
 
 /* Write out whatever the role defers to flash lazily (the companion's contacts
- * and channels), before a clean reboot or power-off. Weak no-op here; the
- * companion provides it (main_companion.cpp). Callable from any thread: off
- * the main thread it hands the work to the main thread and waits, bounded.
- * zephcore_power_off() and the ZephyrBoard reboot paths call it; so must any
- * new clean-reboot path that calls sys_reboot() directly. */
+ * and channels, a server's ACL), before a clean reboot or power-off. Weak no-op
+ * here; main_companion.cpp and server_main_common.cpp provide it. Callable from
+ * any thread: off the main thread it hands the work to the main thread and
+ * waits, bounded. zephcore_power_off() and the ZephyrBoard reboot paths call
+ * it; so must any new clean-reboot path that calls sys_reboot() directly. */
 void zephcore_persist_before_off(void);
 
 #ifdef __cplusplus

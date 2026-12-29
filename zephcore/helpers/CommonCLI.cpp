@@ -25,6 +25,9 @@ extern "C" void power_diag_line(int n, char *out, size_t cap);  /* TEMPORARY: he
 #ifdef CONFIG_ZEPHCORE_RADIACODE
 #include <adapters/sensors/ZephyrRadiacode.h>
 #endif
+#ifdef CONFIG_ZEPHCORE_LOW_BATTERY
+#include <app/LowBattery.h>
+#endif
 #ifdef ZEPHCORE_COMPANION
 #include <adapters/ble/ZephyrBLE.h>  /* ZEPHCORE_BLE_NAME_PREFIX */
 #endif
@@ -46,6 +49,9 @@ extern "C" void power_diag_line(int n, char *out, size_t cap);  /* TEMPORARY: he
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
 #include "ble_ota.h"
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_GDFU)
+#include "gdfu_target.h"
 #endif
 
 /* Radio parameter ranges come from NodePrefs.h so the CLI, the BLE companion
@@ -165,14 +171,21 @@ static bool cliNum(const char* arg, long def_val, long* out) {
 
 /* Float argument, or "default".  NaN is rejected here so range checks in the
  * callers (every comparison against NaN is false) cannot pass it through. */
-static bool cliFloat(const char* arg, float def_val, float* out) {
+static bool cliDouble(const char* arg, double def_val, double* out) {
 	const char* s = cliSkipSpace(arg);
 	if (cliIsDefault(s)) { *out = def_val; return true; }
 	char* end = NULL;
-	float v = strtof(s, &end);
+	double v = strtod(s, &end);
 	if (end == s || *cliSkipSpace(end) != '\0') return false;
 	if (v != v) return false;
 	*out = v;
+	return true;
+}
+
+static bool cliFloat(const char* arg, float def_val, float* out) {
+	double v;
+	if (!cliDouble(arg, def_val, &v)) return false;
+	*out = (float)v;
 	return true;
 }
 
@@ -426,6 +439,20 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 #else
 		strcpy(reply, "Err: no DFU bootloader on this chip - flash over SWD");
 #endif
+	} else if (strcmp(command, "start gdfu.proxy") == 0) {
+		/* GDFU Companion Bootloader only: its 0xA8 entry is the proxy. */
+		switch (static_cast<mesh::ZephyrBoard *>(_board)->gdfuBootloader()) {
+		case mesh::ZephyrBoard::GDFU_BL_PROXY:
+			strcpy(reply, "OK - rebooting to GDFU proxy");
+			scheduleReboot(REBOOT_OTA);
+			break;
+		case mesh::ZephyrBoard::GDFU_BL_TARGET:
+			strcpy(reply, "Err: GDFU target bootloader - use start ota");
+			break;
+		default:
+			strcpy(reply, "Err: no GDFU Companion Bootloader");
+			break;
+		}
 	} else if (memcmp(command, "start ota", 9) == 0) {
 #if IS_ENABLED(CONFIG_ZEPHCORE_WIFI_OTA)
 		/* ESP32: Start WiFi AP + HTTP OTA server (no reboot) */
@@ -466,6 +493,15 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 #else
 		/* No OTA path in this build: never reboot. */
 		strcpy(reply, "Err: no OTA in this build - flash over USB");
+#endif
+	} else if (strcmp(command, "start gdfu") == 0) {
+#if IS_ENABLED(CONFIG_ZEPHCORE_GDFU)
+		/* The reply of nRF52's `start ota` with the GDFU bootloader */
+		snprintf(reply, CLI_REPLY_SIZE, "OK: 0x%08lx", (unsigned long)gdfu_target_id());
+		gdfu_target_request(_prefs->freq, _prefs->tx_power_dbm);
+		scheduleReboot(REBOOT_NORMAL);
+#else
+		strcpy(reply, "Err: no GDFU target in this build");
 #endif
 	} else if (memcmp(command, "stop ota", 8) == 0) {
 #if IS_ENABLED(CONFIG_ZEPHCORE_WIFI_OTA)
@@ -975,7 +1011,7 @@ bool CommonCLI::handleRadioCmd(uint32_t sender_timestamp, const char* command, c
 		} else if (memcmp(config, "int.thresh", 10) == 0) {
 			snprintf(reply, CLI_REPLY_SIZE, "> %u", (uint32_t)_prefs->interference_threshold);
 		} else if (memcmp(config, "agc.reset.interval", 18) == 0) {
-			strcpy(reply, "Removed - Automatic AGC reset is on");
+			strcpy(reply, "Removed - AGC reset not needed");
 		} else if (memcmp(config, "multi.acks", 10) == 0) {
 			snprintf(reply, CLI_REPLY_SIZE, "> %u", (uint32_t)_prefs->multi_acks);
 		} else if (memcmp(config, "radio.fem.rxgain", 16) == 0) {
@@ -1064,8 +1100,8 @@ bool CommonCLI::handleRadioCmd(uint32_t sender_timestamp, const char* command, c
 				strcpy(reply, "Error: not supported on companion");
 			} else {
 				long v;
-				if (!cliNum(&config[11], cliDefaults()->interference_threshold, &v)) {
-					strcpy(reply, "Error: expected a number or default");
+				if (!cliNum(&config[11], cliDefaults()->interference_threshold, &v) || v < 0 || v > 255) {
+					strcpy(reply, "Error: range 0-255, or default");
 				} else {
 					_prefs->interference_threshold = (uint8_t)v;
 					savePrefs();
@@ -1074,7 +1110,7 @@ bool CommonCLI::handleRadioCmd(uint32_t sender_timestamp, const char* command, c
 			}
 		} else if (memcmp(config, "agc.reset.interval ", 19) == 0) {
 			/* Removed. The prefs byte is kept for the legacy on-disk layout. */
-			strcpy(reply, "Removed - Automatic AGC reset is on");
+			strcpy(reply, "Removed - AGC reset not needed");
 		} else if (memcmp(config, "multi.acks ", 11) == 0) {
 			long val;
 			if (cliNum(&config[11], cliDefaults()->multi_acks, &val) &&
@@ -1271,6 +1307,16 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 #endif
 #if defined(CONFIG_ZEPHCORE_ROLE_REPEATER) || defined(CONFIG_ZEPHCORE_ROLE_FORWARDER)
 	/* Repeater and forwarder: nothing else forwards floods. */
+#ifdef CONFIG_ZEPHCORE_LOW_BATTERY
+	} else if (strcmp(config, "lowbatt") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %s, eco %u sleep %u resume %u mV, now %u mV%s",
+			 _prefs->lowbatt_on ? "on" : "off", _prefs->lowbatt_eco_mv,
+			 _prefs->lowbatt_sleep_mv, _prefs->lowbatt_resume_mv,
+			 _board->getBattMilliVolts(), low_battery_auto_eco() ? ", eco" : "");
+	} else if (strcmp(config, "eco") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %s", _prefs->eco_on ? "on" :
+			 low_battery_auto_eco() ? "on (low battery)" : "off");
+#endif
 	} else if (memcmp(config, "twin.guard", 10) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %s, %u refused", _prefs->twin_guard ? "on" : "off",
 			 (unsigned)_callbacks->getTwinsRefused());
@@ -1539,7 +1585,7 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 					 _prefs->meshtimesync != 0);
 		}
 	} else {
-		snprintf(reply, CLI_REPLY_SIZE, "??: %s", config);
+		snprintf(reply, replyCap(sender_timestamp), "??: %s", config);
 	}
 }
 
@@ -1740,6 +1786,50 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 #endif
 #if defined(CONFIG_ZEPHCORE_ROLE_REPEATER) || defined(CONFIG_ZEPHCORE_ROLE_FORWARDER)
 	/* See the matching guard on the `get` side. */
+#ifdef CONFIG_ZEPHCORE_LOW_BATTERY
+	} else if (memcmp(config, "lowbatt ", 8) == 0) {
+		int on = cliOnOff(&config[8], cliDefaults()->lowbatt_on);
+		if (on < 0) {
+			strcpy(reply, "Error: must be on or off");
+		} else if (on && _board->getBattMilliVolts() == 0) {
+			strcpy(reply, "Error: this board has no battery reading");
+		} else {
+			_prefs->lowbatt_on = (uint8_t)on;
+			savePrefs();
+			snprintf(reply, CLI_REPLY_SIZE, "OK - lowbatt is now %s", on ? "ON" : "OFF");
+		}
+	} else if (memcmp(config, "lowbatt.mv ", 11) == 0) {
+		long eco = cliDefaults()->lowbatt_eco_mv;
+		long sleep = cliDefaults()->lowbatt_sleep_mv;
+		long resume = cliDefaults()->lowbatt_resume_mv;
+		char* end = nullptr;
+		if (!cliIsDefault(&config[11])) {
+			/* A missing number parses as 0, which the limits refuse. */
+			eco = strtol(&config[11], &end, 10);
+			sleep = strtol(end, &end, 10);
+			resume = strtol(end, &end, 10);
+		}
+		if ((end && *cliSkipSpace(end) != '\0') || !lowbattLimitsValid(eco, sleep, resume)) {
+			snprintf(reply, CLI_REPLY_SIZE, "Error: <eco> <sleep> <resume> mV, %d-%d, sleep < eco < resume",
+				 LOWBATT_MV_MIN, LOWBATT_MV_MAX);
+		} else {
+			_prefs->lowbatt_eco_mv = (uint16_t)eco;
+			_prefs->lowbatt_sleep_mv = (uint16_t)sleep;
+			_prefs->lowbatt_resume_mv = (uint16_t)resume;
+			savePrefs();
+			snprintf(reply, CLI_REPLY_SIZE, "OK - eco %ld sleep %ld resume %ld mV", eco, sleep, resume);
+		}
+	} else if (memcmp(config, "eco ", 4) == 0) {
+		int on = cliOnOff(&config[4], cliDefaults()->eco_on);
+		if (on < 0) {
+			strcpy(reply, "Error: must be on or off");
+		} else {
+			_prefs->eco_on = (uint8_t)on;  /* the event loop applies it */
+			savePrefs();
+			strcpy(reply, on ? "OK - eco is now ON" :
+			       low_battery_auto_eco() ? "OK - eco stays on: low battery" : "OK - eco is now OFF");
+		}
+#endif
 	} else if (memcmp(config, "twin.guard ", 11) == 0) {
 		int on = cliOnOff(&config[11], cliDefaults()->twin_guard);
 		if (on >= 0) {
@@ -1867,6 +1957,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 		if (isValidName(&config[5])) {
 			StrHelper::strncpy(_prefs->node_name, &config[5], sizeof(_prefs->node_name));
 			savePrefs();
+			_callbacks->onNodeNameChanged();
 			strcpy(reply, "OK");
 		} else {
 			strcpy(reply, "Error: name cannot contain [ ] \\ : , ? *");
@@ -1892,17 +1983,25 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			strcpy(reply, "Error: must be on or off");
 		}
 	} else if (memcmp(config, "lat ", 4) == 0) {
-		_prefs->node_lat = cliIsDefault(&config[4]) ? cliDefaults()->node_lat
-													: atof(&config[4]);
-		gpsGuardReference(_prefs);
-		savePrefs();
-		strcpy(reply, "OK");
+		double v;
+		if (cliDouble(&config[4], cliDefaults()->node_lat, &v) && v >= -90.0 && v <= 90.0) {
+			_prefs->node_lat = v;
+			gpsGuardReference(_prefs);
+			savePrefs();
+			strcpy(reply, "OK");
+		} else {
+			strcpy(reply, "Error: range -90 to 90, or default");
+		}
 	} else if (memcmp(config, "lon ", 4) == 0) {
-		_prefs->node_lon = cliIsDefault(&config[4]) ? cliDefaults()->node_lon
-													: atof(&config[4]);
-		gpsGuardReference(_prefs);
-		savePrefs();
-		strcpy(reply, "OK");
+		double v;
+		if (cliDouble(&config[4], cliDefaults()->node_lon, &v) && v >= -180.0 && v <= 180.0) {
+			_prefs->node_lon = v;
+			gpsGuardReference(_prefs);
+			savePrefs();
+			strcpy(reply, "OK");
+		} else {
+			strcpy(reply, "Error: range -180 to 180, or default");
+		}
 	} else if (memcmp(config, "flood.max.advert ", 17) == 0) {
 		long m;
 		if (cliNum(&config[17], cliDefaults()->flood_max_advert, &m) && m >= 0 && m <= 64) {
@@ -2186,7 +2285,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			snprintf(reply, CLI_REPLY_SIZE, "OK - meshtimesync %s", on ? "on" : "off");
 		}
 	} else {
-		snprintf(reply, CLI_REPLY_SIZE, "unknown config: %.230s", config);
+		snprintf(reply, replyCap(sender_timestamp), "unknown config: %s", config);
 	}
 }
 
@@ -2369,6 +2468,8 @@ void CommonCLI::handleRegionCmd(uint32_t sender_timestamp, char* command, char* 
 		auto region = _region_map->findByName(parts[2]);
 		if (region) {
 			if (_region_map->removeRegion(*region)) {
+				/* the default scope ends with its region */
+				_callbacks->onDefaultRegionChanged(_region_map->getDefaultRegion());
 				strcpy(reply, "OK");
 			} else {
 				strcpy(reply, "Err - not empty");

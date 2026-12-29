@@ -42,16 +42,14 @@
 #endif
 
 #ifndef SERVER_RESPONSE_DELAY
-  #define SERVER_RESPONSE_DELAY   300
+  #define SERVER_RESPONSE_DELAY   0
 #endif
 
 #ifndef TXT_ACK_DELAY
-  #define TXT_ACK_DELAY     200
+  #define TXT_ACK_DELAY     0
 #endif
 
 #define FIRMWARE_ROLE "room_server"
-
-#define PACKET_LOG_FILE  "/packet_log"
 
 #define MAX_POST_TEXT_LEN    (160-9)
 
@@ -118,7 +116,7 @@ class RoomServerMesh : public mesh::Mesh, public CommonCLICallbacks {
   uint8_t getUnsyncedCount(ClientInfo* client);
   bool processAck(const uint8_t *data);
   mesh::Packet* createSelfAdvert();
-  int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
+  int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len, size_t max_len);
 
   void timeSyncTick();  // ZEPHCORE
   uint32_t msUntilNextPush();  // ZEPHCORE
@@ -237,6 +235,7 @@ public:
   void clearStats() override;
   void handleCommand(uint32_t sender_timestamp, char* command, char* reply);
   void loop();
+  void flushPendingWrites();  // ZEPHCORE: the lazy ACL save, now if one is waiting
 
   // ZEPHCORE: CommonCLICallbacks additions.
   uint32_t getDefaultGpsIntervalSec() const override { return CONFIG_ZEPHCORE_REPEATER_GPS_INTERVAL_SEC; }

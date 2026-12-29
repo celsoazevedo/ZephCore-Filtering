@@ -1,4 +1,5 @@
 #include <mesh/Dispatcher.h>
+#include <mesh/LbtBackoff.h>  // ZEPHCORE: slot fallback for the frozen backoff
 
 // ZEPHCORE: packet logging (MESH_PACKET_LOGGING) lives in the roles' logRx/logTx
 // hooks, see helpers/PacketLog.h.
@@ -37,6 +38,8 @@ Dispatcher::Dispatcher(Radio& radio, MillisecondClock& ms, PacketManager& mgr)
   tx_hold = false;
   wait_rx_end = false;
   rx_end_seq_seen = 0;
+  bo_busy_at = 0;
+  bo_count_start = 0;
   tx_budget_ms = 0;
   tx_budget_frac = 0;
   last_budget_update = 0;
@@ -144,7 +147,7 @@ bool Dispatcher::isAdminPacket(const Packet* pkt) {
 }
 
 void Dispatcher::loop() {
-  // ZEPHCORE: noise-floor sampling, the radio stall watchdog and AGC hygiene run
+  // ZEPHCORE: noise-floor sampling, the radio stall watchdog and drift recal run
   // from maintenanceLoop() on their own deadlines, not on every loop() pass.
 
   if (outbound) {  // waiting for outbound send to be completed
@@ -182,7 +185,16 @@ void Dispatcher::loop() {
       _radio->onSendFinished();
       logTxFail(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
 
-      releasePacket(outbound);  // return to pool
+      // ZEPHCORE: the radio did not send it: back to the queue, once, with a
+      // fresh channel check (upstream drops it). LLD 03 §38.
+      noteTxAttempt(outbound, outbound->_zc_tx_retried ? "txfail-drop" : "txfail", 0);
+      if (!outbound->_zc_tx_retried) {
+        outbound->_zc_tx_retried = true;
+        outbound->_zc_lbt_since = 0;
+        _mgr->requeueOutbound(outbound, outbound_priority, futureMillis(0));
+      } else {
+        releasePacket(outbound);  // return to pool
+      }
       outbound = NULL;
     } else {
       return;  // can't do any more radio activity until send is complete or timed out
@@ -214,7 +226,7 @@ void Dispatcher::maintenanceLoop() {
   }
 
   _radio->cadMaintenance();    // adaptive CAD probing + staircase
-  _radio->radioMaintenance();  // AGC unstick + temperature-drift recal (sleeps the chip)
+  _radio->radioMaintenance();  // temperature-drift recal (sleeps the chip)
 
   // Surface CAD offset changes so the role persists them.
   int8_t cad_off = _radio->getCadOffset();
@@ -340,31 +352,35 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
 
 // ZEPHCORE: upstream's inline queueOutbound() from processRecvPacket().
 void Dispatcher::queueRetransmit(Packet* pkt, uint8_t priority, uint32_t delay_millis) {
+  pkt->_zc_own = false;
   stampQueued(pkt, delay_millis);  // ZEPHCORE: LBT logging, per-hop delay
   _mgr->queueOutbound(pkt, priority, futureMillis(delay_millis));
-  if (delay_millis > 0) notifyTxQueued(delay_millis);  // ZEPHCORE: wake for the deferred TX
+  if (delay_millis > 0) notifyNextDue();  // ZEPHCORE: wake for the deferred TX
 }
 
 // ZEPHCORE: duty-cycle budget gate. Defers while the remaining budget is under
 // half an MTU's airtime (as upstream) and schedules the wake for when it will be
-// enough. Due admin packets (REQ/RESPONSE/ANON_REQ/CONTROL) are exempt so a node
-// that burned its budget stays reachable for management — strictly outside
-// EN 300 220, accepted: an unreachable managed node is worse.
-bool Dispatcher::txBudgetAllowsSend(uint32_t now) {
+// enough. Exempt: a due admin packet (REQ/RESPONSE/ANON_REQ/CONTROL) of this node
+// itself, never a relayed one; only_idx is then the one queue entry that may go
+// (-1 = any). LLD 02 section 37.
+bool Dispatcher::txBudgetAllowsSend(uint32_t now, int& only_idx) {
+  only_idx = -1;
   uint8_t duty_pct = getDutyCyclePercent();
   if (duty_pct == 0) return true;
-
-  int total = _mgr->getOutboundTotal();
-  for (int i = 0; i < total; i++) {
-    Packet* pkt = _mgr->getOutboundByIdx(i);
-    if (pkt && (int32_t)(_mgr->getOutboundSchedule(i) - now) <= 0 && isAdminPacket(pkt)) {
-      return true;
-    }
-  }
 
   uint32_t est_airtime = _radio->getEstAirtimeFor(MAX_TRANS_UNIT);
   uint32_t threshold = est_airtime / MIN_TX_BUDGET_AIRTIME_DIV;
   if (tx_budget_ms >= threshold) return true;
+
+  int total = _mgr->getOutboundTotal();
+  for (int i = 0; i < total; i++) {
+    Packet* pkt = _mgr->getOutboundByIdx(i);
+    if (pkt->_zc_own && isAdminPacket(pkt) && (int32_t)(_mgr->getOutboundSchedule(i) - now) <= 0
+        && (only_idx < 0 || _mgr->getOutboundPriority(i) < _mgr->getOutboundPriority(only_idx))) {
+      only_idx = i;
+    }
+  }
+  if (only_idx >= 0) return true;
 
   uint32_t needed = threshold - tx_budget_ms;
   uint32_t delay_ms = (needed * 100U + (uint32_t)duty_pct - 1U) / (uint32_t)duty_pct;
@@ -378,6 +394,7 @@ bool Dispatcher::txBudgetAllowsSend(uint32_t now) {
 // sensitive and relaxed one step, regardless of cad.auto (persisted via
 // onCadOffsetChanged()). Any successful transmit ends the streak.
 void Dispatcher::onLbtRefused(uint32_t now, int len, uint32_t rx_seq) {
+  noteBusyAt(now);  // ZEPHCORE: frozen backoff
   uint32_t retry = getCADFailRetryDelay();
   LOG_INF("checkSend: startSendRaw refused (LBT busy), re-queuing delay=%u", retry);
   noteTxAttempt(outbound, NULL, retry);  // before the count moves: ref = refusals before this one
@@ -441,9 +458,40 @@ void Dispatcher::resetLbtStats() {
   _radio->resetLbtCounters();
 }
 
-// ZEPHCORE: first-queue stamp for the LBT lines' q=/d= (Packet::_zc_queued_ms),
-// and the cad.ceiling clock cleared (Packet::_zc_lbt_since). Only the two
-// first-queue sites call it; LBT and budget re-queues keep both.
+// ZEPHCORE: frozen backoff (LLD 02 §35). A busy channel stopped the count at
+// now: keep that time and the reception end the count ran from. Only the first
+// verdict counts: later holds inside the same reception are not the stop.
+void Dispatcher::noteBusyAt(uint32_t now) {
+  if (bo_busy_at != 0) return;
+  uint32_t end = _radio->getLastRxEndMillis();
+  bool known = end != 0 && now - end <= 2000;
+  // A hold that ran from that end stopped when it was due, not when the loop
+  // got round to it: a late wake must not lengthen the remainder.
+  uint32_t stop = now;
+  if (known && (int32_t)(next_tx_time - end) > 0 && (int32_t)(now - next_tx_time) >= 0) stop = next_tx_time;
+  bo_busy_at = stop ? stop : 1;
+  bo_count_start = known ? end : 0;
+}
+
+// The part of the count still to run once the channel is idle again: from where
+// the reception that ended last began (or the count's start, if it began
+// earlier) to where the count was stopped, in whole slots, at least one, at
+// most the window. 0 = not known (an undecoded reception, or one that began
+// after the count stopped): the caller draws afresh.
+uint32_t Dispatcher::frozenRetry() {
+  uint32_t start = _radio->getLastRxStartMillis();
+  if (start == 0 || bo_count_start == 0) return 0;
+  if ((int32_t)(start - bo_busy_at) > 0) return 0;
+  uint32_t from = (int32_t)(start - bo_count_start) > 0 ? start : bo_count_start;
+  uint32_t left = (int32_t)(bo_busy_at - from) > 0 ? bo_busy_at - from : 0;
+  uint32_t cap = getLbtWindowMs();
+  if (cap != 0 && left > cap) left = cap;
+  uint32_t slot = _radio->getLbtSlotMs();
+  if (slot == 0) slot = LBT_BACKOFF_SLOT_FALLBACK_MS;
+  left = (left + slot - 1) / slot * slot;
+  return left ? left : slot;
+}
+
 // ZEPHCORE: see Dispatcher.h.
 uint32_t Dispatcher::msSinceRxEnd(uint32_t now) const {
   uint32_t end = _radio->getLastRxEndMillis();
@@ -451,8 +499,12 @@ uint32_t Dispatcher::msSinceRxEnd(uint32_t now) const {
   return (end == 0 || lag > 2000) ? 0 : lag;
 }
 
+// ZEPHCORE: first-queue stamp for the LBT lines' q=/d= (Packet::_zc_queued_ms),
+// and the cad.ceiling clock cleared (Packet::_zc_lbt_since). Only the two
+// first-queue sites call it; LBT and budget re-queues keep both.
 void Dispatcher::stampQueued(Packet* pkt, uint32_t delay_ms) {
   pkt->_zc_lbt_since = 0;
+  pkt->_zc_tx_retried = false;
 #ifdef CONFIG_ZEPHCORE_LBT_LOGGING
   pkt->_zc_queued_ms = (uint32_t)_ms->getMillis();
   pkt->_zc_queue_delay_ms = delay_ms;
@@ -479,6 +531,19 @@ void Dispatcher::noteTxAttempt(const Packet* pkt, const char* outcome, uint32_t 
 #endif
 }
 
+// ZEPHCORE: the role keeps one wake, so it is always asked for the packet due
+// first: a wake for the one queued last would leave an earlier one waiting.
+void Dispatcher::notifyNextDue() {
+  uint32_t now = (uint32_t)_ms->getMillis();
+  int total = _mgr->getOutboundTotal();
+  int32_t next = INT32_MAX;
+  for (int i = 0; i < total; i++) {
+    int32_t wait = (int32_t)(_mgr->getOutboundSchedule(i) - now);
+    if (wait < next) next = wait;
+  }
+  if (total > 0) notifyTxQueued(next > 0 ? (uint32_t)next : 0);
+}
+
 void Dispatcher::checkSend() {
   uint32_t now = (uint32_t)_ms->getMillis();
   // ZEPHCORE: a hold ends when its time is reached, on any pass, so the stamp
@@ -493,32 +558,46 @@ void Dispatcher::checkSend() {
       lbt_busy_start = 0;
       lbt_refusals = 0;
       wait_rx_end = false;
+      bo_busy_at = 0;
+    } else {
+      notifyNextDue();  // ZEPHCORE: whatever woke us used up the one pending wake
     }
     return;
   }
 
   updateTxBudget();
 
-  if (!txBudgetAllowsSend(now)) return;  // ZEPHCORE: percentage budget, admin exempt
+  int only_idx;
+  if (!txBudgetAllowsSend(now, only_idx)) return;  // ZEPHCORE: percentage budget, own admin packets exempt
 
   // ZEPHCORE: a deferral waits for the reception it deferred to, then retries a
   // random number of LBT slots after its end, not on a timer drawn before it
-  // (devdocs/lld/02-core-mesh.md §19). A completed reception also proves the
+  // (docs/lld/02-core-mesh.md §19). A completed reception also proves the
   // radio is not stuck, so the 4 s recovery count starts over.
   uint32_t rx_seq = _radio->getRxEndSeq();
   if (wait_rx_end && rx_seq != rx_end_seq_seen) {
     wait_rx_end = false;
     cad_busy_start = 0;
-    uint32_t retry = getCADFailRetryDelay();
+    // Frozen backoff: resume the count the busy channel stopped, else a fresh
+    // draw (LLD 02 §35). fz= on the LBT line: 'y' resumed, 'n' drawn, '-' nothing frozen.
+    char fz = '-';
+    uint32_t retry = 0;
+    if (bo_busy_at != 0) {
+      retry = frozenRetry();
+      fz = retry ? 'y' : 'n';
+    }
+    bo_busy_at = 0;
+    if (retry == 0) retry = getCADFailRetryDelay();
     // From the reception's actual end: the mesh thread may have spent tens of
     // ms processing that packet first. A stale or missing stamp means now.
     uint32_t lag = msSinceRxEnd(now);
     holdTxUntil(now - lag + retry);
 #ifdef CONFIG_ZEPHCORE_LBT_LOGGING
-    char what[24];
-    snprintf(what, sizeof(what), "rx-end lag=%u", (unsigned)lag);
+    char what[32];
+    snprintf(what, sizeof(what), "rx-end lag=%u fz=%c", (unsigned)lag, fz);
     noteTxAttempt(NULL, what, retry);
 #else
+    (void)fz;
     noteTxAttempt(NULL, "rx-end", retry);
 #endif
   }
@@ -561,6 +640,7 @@ void Dispatcher::checkSend() {
       _radio->recoverRxState();  // ZEPHCORE: walk the chip REST -> fresh RX first
       noteTxAttempt(NULL, "recover", 0);
     } else {
+      noteBusyAt(now);  // ZEPHCORE: frozen backoff
       uint32_t retry = getCADFailRetryDelay();  // fallback if no reception ends
       holdTxUntil(futureMillis(retry));
       waitForRxEnd(rx_seq);
@@ -571,8 +651,14 @@ void Dispatcher::checkSend() {
   }
   cad_busy_start = 0;  // reset busy state
 
-  outbound_priority = _mgr->peekNextOutboundPriority(now);  // ZEPHCORE: kept for a re-queue
-  outbound = _mgr->getNextOutbound(now);
+  // ZEPHCORE: the priority is kept for a re-queue; over budget only the exempt packet goes.
+  if (only_idx >= 0) {
+    outbound_priority = _mgr->getOutboundPriority(only_idx);
+    outbound = _mgr->removeOutboundByIdx(only_idx);
+  } else {
+    outbound_priority = _mgr->peekNextOutboundPriority(now);
+    outbound = _mgr->getNextOutbound(now);
+  }
   if (outbound) {
     int len = 0;
     uint8_t raw[MAX_TRANS_UNIT];
@@ -599,6 +685,7 @@ void Dispatcher::checkSend() {
       // ZEPHCORE: final gate, closing the gap since the checks above. Also
       // covers a radio that published its completion but is still re-arming RX.
       if (_radio->isReceiving() || !_radio->isRadioReady() || _radio->isTxActive()) {
+        noteBusyAt(now);  // ZEPHCORE: frozen backoff
         uint32_t retry = getCADFailRetryDelay();
         noteTxAttempt(outbound, "final", retry);
         if (outbound->_zc_lbt_since == 0) outbound->_zc_lbt_since = now ? now : 1;
@@ -624,6 +711,7 @@ void Dispatcher::checkSend() {
       outbound_expiry = futureMillis(max_airtime);
       cad_busy_start = 0;  // ZEPHCORE: a transmit got out
       wait_rx_end = false;
+      bo_busy_at = 0;
       if (forced) {
         // Not a clear channel: the LBT streak (and its starvation relax) goes on.
         if (lbt_forced < UINT32_MAX) lbt_forced++;
@@ -660,12 +748,13 @@ void Dispatcher::sendPacket(Packet* packet, uint8_t priority, uint32_t delay_mil
     MESH_DEBUG_PRINTLN("%s Dispatcher::sendPacket(): ERROR: invalid packet... path_len=%d, payload_len=%d", getLogDateTime(), (uint32_t) packet->path_len, (uint32_t) packet->payload_len);
     _mgr->free(packet);
   } else {
+    packet->_zc_own = true;  // ZEPHCORE
     stampQueued(packet, delay_millis);  // ZEPHCORE: LBT logging, per-hop delay
     _mgr->queueOutbound(packet, priority, futureMillis(delay_millis));
     // ZEPHCORE: wake the loop even for delay 0. Every sender runs on the mesh
     // thread, but some from an event that does not run loop() (a UI button
     // advert); the drain event is what sends the packet then.
-    notifyTxQueued(delay_millis);
+    notifyNextDue();
   }
 }
 

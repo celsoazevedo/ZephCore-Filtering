@@ -39,12 +39,6 @@ static inline uint32_t rssi_settle_delay_us(uint16_t bw_khz)
 	return rssi_avg_window_us(bw_khz) * RSSI_SETTLE_WINDOWS;
 }
 
-/* Sampling cadence.  The sampler used to run once per housekeeping tick and so
- * inherited that 5 s period; owning an explicit interval is what let the
- * periodic tick go away (see mesh/Maintenance.h).  Both the 8-sample warmup and
- * the every-16th-sample unguarded bypass are counted in samples, so they scale
- * with this value — see the Kconfig help before changing it. */
-#define NOISE_FLOOR_INTERVAL_MS  CONFIG_ZEPHCORE_NOISE_FLOOR_INTERVAL_MS
 /* A due sample that lands mid-packet, during TX or in the duty-cycle sleep
  * window is retried after this long (the old housekeeping grid). */
 #define NOISE_FLOOR_RETRY_MS             5000
@@ -56,7 +50,9 @@ static inline uint32_t rssi_settle_delay_us(uint16_t bw_khz)
 
 /* --- TX wait thread --- */
 #define TX_WAIT_THREAD_STACK_SIZE 2048
-#define TX_WAIT_THREAD_PRIORITY   10     /* preemptible, below main thread */
+/* Above the main thread: after a transmit the radio receives only once this
+ * thread has run. */
+#define TX_WAIT_THREAD_PRIORITY   K_PRIO_COOP(8)
 #define TX_TIMEOUT_MS             5000   /* hard timeout for TX completion signal */
 
 /* --- SNR thresholds per spreading factor (SF7..SF12) --- */

@@ -54,9 +54,6 @@ CompanionMesh::CompanionMesh(mesh::Radio &radio, mesh::MillisecondClock &ms, mes
 	_contact_iter_vc = false;
 	_contact_iter_lastmod = 0;
 	_contact_iter_since = 0;
-	_offline_queue_head = 0;
-	_offline_queue_tail = 0;
-	_offline_queue_count = 0;
 	_sync_pending = false;
 	memset(_ack_table, 0, sizeof(_ack_table));
 	memset(_advert_paths, 0, sizeof(_advert_paths));
@@ -265,8 +262,12 @@ void CompanionMesh::loop()
 
 	/* Check for pending lazy contact/channel writes */
 	int64_t now = _ms->getMillis();
-	if (_dirty_contacts_expiry && now >= _dirty_contacts_expiry) {
-		flushDirtyContacts();
+	if (contactsSaveDue()) {
+		/* One chunk file per pass: the mesh runs in between (docs/lld/09-storage-prefs.md §29). */
+		_store->saveContacts(this, &_contacts_step);
+		if (!_contacts_step.idx) {
+			_dirty_contacts_expiry = 0;
+		}
 	}
 	if (_dirty_channels_expiry && now >= _dirty_channels_expiry) {
 		flushDirtyChannels();
@@ -293,6 +294,8 @@ void CompanionMesh::markContactsDirty(bool substantive)
 {
 	int64_t now = _ms->getMillis();
 
+	_contacts_step = {};  /* a save under way compares from the first file again */
+
 	/* A substantive change restarts the short delay, as upstream: a burst
 	 * (a contacts import) is written once, after its last change. */
 	if (substantive) {
@@ -312,6 +315,11 @@ void CompanionMesh::markChannelsDirty()
 	/* Channels import arrives as a burst of CMD_SET_CHANNEL writes.
 	 * Keep pushing the flush deadline so we save once after the burst. */
 	_dirty_channels_expiry = _ms->getMillis() + LAZY_WRITE_DELAY_MS;
+}
+
+bool CompanionMesh::contactsSaveDue() const
+{
+	return _dirty_contacts_expiry && _ms->getMillis() >= _dirty_contacts_expiry;
 }
 
 void CompanionMesh::flushDirtyContacts()
@@ -406,10 +414,9 @@ size_t CompanionMesh::serializeContact(uint8_t *buf, const ContactInfo &c, uint8
 	return i;
 }
 
-static bool isChannelMessage(const uint8_t *buf)
+static bool isChannelMessage(uint8_t type)
 {
-	// Channel messages have PACKET_CHANNEL_MSG_V3 (0x11) or PACKET_CHANNEL_MSG_RECV (0x08) or PACKET_CHANNEL_DATA_RECV (0x1B)
-	return buf[0] == PACKET_CHANNEL_MSG_V3 || buf[0] == PACKET_CHANNEL_MSG_RECV || buf[0] == PACKET_CHANNEL_DATA_RECV;
+	return type == PACKET_CHANNEL_MSG_V3 || type == PACKET_CHANNEL_MSG_RECV || type == PACKET_CHANNEL_DATA_RECV;
 }
 
 bool CompanionMesh::enqueuePendingChannelInfo(uint8_t idx)
@@ -454,52 +461,23 @@ void CompanionMesh::drainPendingChannelInfos()
 
 void CompanionMesh::addToOfflineQueue(const uint8_t *data, size_t len)
 {
-	LOG_DBG("addToOfflineQueue: len=%u type=0x%02x count_before=%d", (unsigned)len, data[0], _offline_queue_count);
-	if (_offline_queue_count >= OFFLINE_QUEUE_SIZE) {
-		// Queue full - try to drop oldest channel message first
-		int pos = _offline_queue_head;
-		for (int i = 0; i < _offline_queue_count; i++) {
-			int idx = (pos + i) % OFFLINE_QUEUE_SIZE;
-			if (isChannelMessage(_offline_queue[idx].buf)) {
-				// Found a channel message, remove it
-				for (int j = i; j < _offline_queue_count - 1; j++) {
-					int from = (_offline_queue_head + j + 1) % OFFLINE_QUEUE_SIZE;
-					int to = (_offline_queue_head + j) % OFFLINE_QUEUE_SIZE;
-					_offline_queue[to] = _offline_queue[from];
-				}
-				_offline_queue_tail = (_offline_queue_tail - 1 + OFFLINE_QUEUE_SIZE) % OFFLINE_QUEUE_SIZE;
-				_offline_queue_count--;
-				break;
-			}
-		}
-		// If still full (no channel messages found), drop oldest
-		if (_offline_queue_count >= OFFLINE_QUEUE_SIZE) {
-			_offline_queue_head = (_offline_queue_head + 1) % OFFLINE_QUEUE_SIZE;
-			_offline_queue_count--;
-		}
+	/* A full queue drops its oldest channel message, else its oldest one.
+	 * _sync_pending means the head: it ends when the head is dropped, or the
+	 * app's next request would confirm a message it never got. */
+	if (_offline_queue.add(data, len, isChannelMessage)) {
+		_sync_pending = false;
 	}
-	QueuedFrame *f = &_offline_queue[_offline_queue_tail];
-	f->len = (len > sizeof(f->buf)) ? sizeof(f->buf) : len;
-	memcpy(f->buf, data, f->len);
-	_offline_queue_tail = (_offline_queue_tail + 1) % OFFLINE_QUEUE_SIZE;
-	_offline_queue_count++;
-	LOG_DBG("addToOfflineQueue: count_after=%d", _offline_queue_count);
+	LOG_DBG("addToOfflineQueue: len=%u type=0x%02x count=%d", (unsigned)len, data[0], _offline_queue.count());
 }
 
 bool CompanionMesh::peekOfflineMessage(uint8_t *dest, size_t &len)
 {
-	if (_offline_queue_count == 0) return false;
-	QueuedFrame *f = &_offline_queue[_offline_queue_head];
-	len = f->len;
-	memcpy(dest, f->buf, len);
-	return true;  /* head NOT advanced — message stays in queue */
+	return _offline_queue.peek(dest, len);  /* the message stays in the queue */
 }
 
 void CompanionMesh::confirmOfflineMessage()
 {
-	if (_offline_queue_count == 0) return;
-	_offline_queue_head = (_offline_queue_head + 1) % OFFLINE_QUEUE_SIZE;
-	_offline_queue_count--;
+	_offline_queue.pop();
 }
 
 /* How long CMD_APP_START may suppress v-contact notice prompts: just the
@@ -534,7 +512,7 @@ bool CompanionMesh::vcontactMsgWaitHeld()
 void CompanionMesh::pushMsgWaiting()
 {
 	_last_msgwait_ms = _ms->getMillis();
-	LOG_INF("msgwait: prompting app, %d queued", _offline_queue_count);
+	LOG_INF("msgwait: prompting app, %d queued", _offline_queue.count());
 	sendPush(PUSH_CODE_MSG_WAITING);
 }
 
@@ -544,7 +522,7 @@ void CompanionMesh::pushMsgWaiting()
 
 void CompanionMesh::msgWaitingWatchdog()
 {
-	if (_offline_queue_count == 0) {
+	if (_offline_queue.count() == 0) {
 		return;
 	}
 	/* Inside the initial-sync window or a live contact dump — the sync itself
@@ -562,7 +540,7 @@ void CompanionMesh::msgWaitingWatchdog()
 		return;
 	}
 	LOG_WRN("msgwait watchdog: %d queued, app quiet for %ds, re-prompting",
-		_offline_queue_count, (int)((now - last) / 1000));
+		_offline_queue.count(), (int)((now - last) / 1000));
 	pushMsgWaiting();
 }
 
@@ -621,19 +599,19 @@ bool CompanionMesh::continueContactIteration()
 	}
 }
 
-void CompanionMesh::addPendingAck(uint32_t expected, int contact_idx, const ContactInfo *direct_to,
+void CompanionMesh::addPendingAck(uint32_t expected, const ContactInfo &to, bool direct,
 				 uint32_t wait_ms)
 {
 	uint32_t now_ms = (uint32_t)_ms->getMillis();
 	AckEntry e = {};
 
 	e.expected_ack = expected;
-	e.contact_idx = contact_idx;
+	memcpy(e.pub_key, to.id.pub_key, sizeof(e.pub_key));
 	e.sent_time = now_ms;
 	e.active = true;
-	if (direct_to != nullptr) {
+	if (direct) {
 		e.direct = true;
-		e.route_fp = routeFingerprint(direct_to->out_path, direct_to->out_path_len, MAX_PATH_SIZE);
+		e.route_fp = routeFingerprint(to.out_path, to.out_path_len, MAX_PATH_SIZE);
 		e.wait_ms = wait_ms;
 	}
 	for (int i = 0; i < ACK_TABLE_SIZE; i++) {
@@ -657,18 +635,16 @@ void CompanionMesh::addPendingAck(uint32_t expected, int contact_idx, const Cont
 	_ack_table[idx] = e;
 }
 
-int CompanionMesh::findAndRemoveAck(uint32_t ack, AckEntry *out)
+bool CompanionMesh::findAndRemoveAck(uint32_t ack, AckEntry *out)
 {
 	for (int i = 0; i < ACK_TABLE_SIZE; i++) {
 		if (_ack_table[i].active && _ack_table[i].expected_ack == ack) {
-			if (out) {
-				*out = _ack_table[i];
-			}
+			*out = _ack_table[i];
 			_ack_table[i].active = false;
-			return _ack_table[i].contact_idx;
+			return true;
 		}
 	}
-	return -1;
+	return false;
 }
 
 /* A direct text whose wait ran out without an ACK counts once against the route
@@ -679,14 +655,14 @@ void CompanionMesh::countMissedAcks()
 
 	for (int i = 0; i < ACK_TABLE_SIZE; i++) {
 		AckEntry &e = _ack_table[i];
-		ContactInfo ci;
 
 		if (!e.active || !e.direct || e.missed || (uint32_t)(now - e.sent_time) < e.wait_ms) {
 			continue;
 		}
 		e.missed = true;
-		if (getContactByIdx(e.contact_idx, ci)) {
-			_route_hold.missed(ci.id.pub_key, e.route_fp);
+		const ContactInfo *c = lookupContactByPubKey(e.pub_key, sizeof(e.pub_key));
+		if (c) {
+			_route_hold.missed(c->id.pub_key, e.route_fp);
 		}
 	}
 }
@@ -698,7 +674,8 @@ bool CompanionMesh::onContactLoaded(const ContactInfo &c)
 	if (lookupContactByPubKey(c.id.pub_key, PUB_KEY_SIZE)) {
 		return true;
 	}
-	return addContact(c);
+	addStoredContact(c);
+	return true;
 }
 
 bool CompanionMesh::getContactForSave(uint32_t idx, ContactInfo &c)
@@ -811,22 +788,21 @@ ContactInfo *CompanionMesh::processAck(const uint8_t *data)
 	memcpy(&ack_crc, data, 4);
 
 	AckEntry e = {};
-	int contact_idx = findAndRemoveAck(ack_crc, &e);
-	if (contact_idx >= 0) {
-		ContactInfo ci;
-		if (getContactByIdx(contact_idx, ci)) {
+	if (findAndRemoveAck(ack_crc, &e)) {
+		ContactInfo *c = lookupContactByPubKey(e.pub_key, sizeof(e.pub_key));
+		if (c) {
 			uint8_t ack_push[8];
 			memcpy(ack_push, data, 4);
 			uint32_t now = (uint32_t)_ms->getMillis();
 			uint32_t trip_time = now - e.sent_time;
 			/* A direct text acknowledged over the route still stored: it delivered */
 			if (e.direct &&
-			    routeFingerprint(ci.out_path, ci.out_path_len, MAX_PATH_SIZE) == e.route_fp) {
-				_route_hold.delivered(ci.id.pub_key, e.route_fp, now);
+			    routeFingerprint(c->out_path, c->out_path_len, MAX_PATH_SIZE) == e.route_fp) {
+				_route_hold.delivered(c->id.pub_key, e.route_fp, now);
 			}
 			put_le32(&ack_push[4], trip_time);
 			sendPush(PUSH_CODE_SEND_CONFIRMED, ack_push, 8);
-			return lookupContactByPubKey(ci.id.pub_key, PUB_KEY_SIZE);
+			return c;
 		}
 	}
 	{
@@ -863,7 +839,7 @@ void CompanionMesh::onMessageRecv(const ContactInfo &contact, mesh::Packet *pkt,
 	queueMessage(contact, TXT_TYPE_PLAIN, pkt, sender_timestamp, nullptr, 0, text);
 	pushMsgWaiting();
 #if ZEPHCORE_HAS_UI_TASK
-	notify_contact_msg_ui(contact, pkt, text, _offline_queue_count);
+	notify_contact_msg_ui(contact, pkt, text, _offline_queue.count());
 #endif
 }
 
@@ -1115,7 +1091,7 @@ void CompanionMesh::onSignedMessageRecv(const ContactInfo &contact, mesh::Packet
 	queueMessage(contact, TXT_TYPE_SIGNED_PLAIN, pkt, sender_timestamp, sender_prefix, 4, text);
 	pushMsgWaiting();
 #if ZEPHCORE_HAS_UI_TASK
-	notify_contact_msg_ui(contact, pkt, text, _offline_queue_count);
+	notify_contact_msg_ui(contact, pkt, text, _offline_queue.count());
 #endif
 }
 
@@ -1191,7 +1167,7 @@ void CompanionMesh::onChannelMessageRecv(const mesh::GroupChannel &channel, mesh
 		const char *ch_name = "";
 		if (getChannel(channel_idx, ch)) ch_name = ch.name;
 		ui_notify_channel_msg(
-			ch_name, text, timestamp, path_len, (uint16_t)_offline_queue_count
+			ch_name, text, timestamp, path_len, (uint16_t)_offline_queue.count()
 		);
 	}
 #endif
@@ -1410,7 +1386,7 @@ void CompanionMesh::onContactResponse(const ContactInfo &contact, const uint8_t 
 	if (_pending_status && len > 4 && memcmp(&_pending_status, contact.id.pub_key, 4) == 0) {
 		_pending_status = 0;
 
-		uint8_t rsp[128];
+		uint8_t rsp[MAX_FRAME_SIZE];
 		int i = 0;
 		rsp[i++] = PUSH_CODE_STATUS_RESPONSE;
 		rsp[i++] = 0;  // reserved
@@ -1428,7 +1404,7 @@ void CompanionMesh::onContactResponse(const ContactInfo &contact, const uint8_t 
 	if (len > 4 && tag == _pending_telemetry) {
 		_pending_telemetry = 0;
 
-		uint8_t rsp[128];
+		uint8_t rsp[MAX_FRAME_SIZE];
 		int i = 0;
 		rsp[i++] = PUSH_CODE_TELEMETRY_RESPONSE;
 		rsp[i++] = 0;  // reserved
@@ -1872,7 +1848,7 @@ bool CompanionMesh::handleCmdAppStart(const uint8_t *data, size_t len)
 		writeErrFrame(ERR_ILLEGAL_ARG);
 		return true;
 	}
-	LOG_INF("CMD_APP_START: session reset, %d queued", _offline_queue_count);
+	LOG_INF("CMD_APP_START: session reset, %d queued", _offline_queue.count());
 	// Reset per-session state: APP_START is the session reset for a transport
 	// with no disconnect event. Drops a stale contact iteration, a half-finished
 	// message sync and an abandoned sign buffer. Idempotent.
@@ -2020,17 +1996,8 @@ bool CompanionMesh::handleCmdSendTxtMsg(const uint8_t *data, size_t len)
 			if (result != MSG_SEND_FAILED) {
 				if (expected_ack) {
 					// Track ACK
-					int idx = -1;
-					ContactInfo ci;
-					for (int k = 0; k < getNumContacts(); k++) {
-						if (getContactByIdx(k, ci) && ci.id.matches(contact->id)) {
-							idx = k;
-							break;
-						}
-					}
-					addPendingAck(expected_ack, idx,
-						      result == MSG_SEND_SENT_DIRECT ? contact : nullptr,
-						      est_timeout);
+					addPendingAck(expected_ack, *contact,
+						      result == MSG_SEND_SENT_DIRECT, est_timeout);
 				}
 
 				// Response: RESP_CODE_SENT + is_flood(1) + expected_ack(4) + est_timeout(4)
@@ -2183,20 +2150,29 @@ bool CompanionMesh::handleCmdGetContacts(const uint8_t *data, size_t len)
 	return true;
 }
 
+void CompanionMesh::setNodeName(const char *name, size_t nlen)
+{
+	if (nlen >= sizeof(prefs.node_name)) nlen = sizeof(prefs.node_name) - 1;
+	memcpy(prefs.node_name, name, nlen);
+	prefs.node_name[nlen] = '\0';
+	_store->savePrefs(prefs);
+	publishNodeName();
+}
+
+void CompanionMesh::publishNodeName()
+{
+#if IS_ENABLED(CONFIG_BT)
+	/* Push the new name to BLE so scanners see it without a reboot. */
+	zephcore_ble_update_name(prefs.node_name);
+#endif
+	/* v-contact name tracks the node name — update the app's copy. */
+	vcontactPushAdvert();
+}
+
 bool CompanionMesh::handleCmdSetAdvertName(const uint8_t *data, size_t len)
 {
 	if (len >= 2) {
-		size_t nlen = len - 1;
-		if (nlen >= sizeof(prefs.node_name)) nlen = sizeof(prefs.node_name) - 1;
-		memcpy(prefs.node_name, &data[1], nlen);
-		prefs.node_name[nlen] = '\0';
-		_store->savePrefs(prefs);
-#if IS_ENABLED(CONFIG_BT)
-		/* Push the new name to BLE so scanners see it without a reboot. */
-		zephcore_ble_update_name(prefs.node_name);
-#endif
-		/* v-contact name tracks the node name — update the app's copy. */
-		vcontactPushAdvert();
+		setNodeName((const char *)&data[1], len - 1);
 	}
 	writeOKFrame();
 	return true;
@@ -2327,7 +2303,6 @@ bool CompanionMesh::handleCmdAddUpdateContact(const uint8_t *data, size_t len)
 			}
 		}
 		c.sync_since = 0;
-		c.shared_secret_valid = false;
 		/* The stored advert timestamp is the replay guard of adverts: the app
 		 * may raise it, never lower it. */
 		if (existing && existing->last_advert_timestamp > c.last_advert_timestamp) {
@@ -2351,13 +2326,21 @@ bool CompanionMesh::handleCmdAddUpdateContact(const uint8_t *data, size_t len)
 	return true;
 }
 
+bool CompanionMesh::deleteContact(const uint8_t *pub_key)
+{
+	ContactInfo *c = lookupContactByPubKey(pub_key, PUB_KEY_SIZE);
+	if (!c || !removeContact(*c)) {
+		return false;
+	}
+	_store->deleteBlobByKey(pub_key, PUB_KEY_SIZE);
+	markContactsDirty();
+	return true;
+}
+
 bool CompanionMesh::handleCmdRemoveContact(const uint8_t *data, size_t len)
 {
 	if (len >= 1 + PUB_KEY_SIZE) {
-		ContactInfo *c = lookupContactByPubKey(&data[1], PUB_KEY_SIZE);
-		if (c && removeContact(*c)) {
-			_store->deleteBlobByKey(&data[1], PUB_KEY_SIZE);
-			markContactsDirty();
+		if (deleteContact(&data[1])) {
 			writeOKFrame();
 		} else {
 			writeErrFrame(ERR_NOT_FOUND);
@@ -2412,7 +2395,7 @@ bool CompanionMesh::handleCmdExportContact(const uint8_t *data, size_t len)
 		}
 		if (pkt) {
 			pkt->header |= ROUTE_TYPE_FLOOD;
-			uint8_t rsp[128];
+			uint8_t rsp[MAX_FRAME_SIZE];
 			rsp[0] = PACKET_EXPORT_CONTACT;
 			uint8_t out_len = pkt->writeTo(&rsp[1]);
 			releasePacket(pkt);
@@ -2424,7 +2407,7 @@ bool CompanionMesh::handleCmdExportContact(const uint8_t *data, size_t len)
 		// Export specific contact by pubkey
 		ContactInfo *c = lookupContactByPubKey(&data[1], PUB_KEY_SIZE);
 		if (c) {
-			uint8_t rsp[128];
+			uint8_t rsp[MAX_FRAME_SIZE];
 			rsp[0] = PACKET_EXPORT_CONTACT;
 			uint8_t export_len = exportContact(*c, &rsp[1]);
 			if (export_len > 0) {
@@ -2458,19 +2441,19 @@ bool CompanionMesh::handleCmdImportContact(const uint8_t *data, size_t len)
 bool CompanionMesh::handleCmdSyncNextMessage(const uint8_t *data, size_t len)
 {
 	LOG_DBG("CMD_SYNC_NEXT_MESSAGE: queue_count=%d pending=%d",
-		_offline_queue_count, _sync_pending);
+		_offline_queue.count(), _sync_pending);
 
 	/* The app is draining — hold the watchdog off for another window. */
 	_last_sync_req_ms = _ms->getMillis();
 	LOG_INF("msgwait: app asked for next msg, %d queued",
-		_offline_queue_count);
+		_offline_queue.count());
 
 	/* Phone asking for next = implicit ACK for the previously-peeked message */
 	if (_sync_pending) {
 		confirmOfflineMessage();
 		_sync_pending = false;
 #if ZEPHCORE_HAS_UI_TASK
-		ui_set_msg_count((uint16_t)_offline_queue_count);
+		ui_set_msg_count((uint16_t)_offline_queue.count());
 #endif
 	}
 
@@ -2501,7 +2484,7 @@ bool CompanionMesh::handleCmdSyncNextMessage(const uint8_t *data, size_t len)
 		 * after the last peek, prompt for it now. */
 		_vcontact_hold_msgwait = false;
 		_vcontact_hold_expiry = 0;
-		if (_offline_queue_count > 0) {
+		if (_offline_queue.count() > 0) {
 			pushMsgWaiting();
 		}
 	}
@@ -2615,10 +2598,10 @@ bool CompanionMesh::handleCmdSetOtherParams(const uint8_t *data, size_t len)
 			prefs.telemetry_mode_loc = (data[2] >> 2) & 0x03;
 			prefs.telemetry_mode_env = (data[2] >> 4) & 0x03;
 			if (len >= 4) {
-				prefs.advert_loc_policy = data[3];
+				prefs.advert_loc_policy = data[3] <= ADVERT_LOC_PREFS ? data[3] : ADVERT_LOC_NONE;
 				LOG_INF("SET_OTHER_PARAMS: advert_loc_policy=%d", prefs.advert_loc_policy);
 				if (len >= 5) {
-					prefs.multi_acks = data[4];
+					prefs.multi_acks = saneBool<uint8_t>(data[4], 0);
 				}
 			}
 		}
@@ -2715,9 +2698,6 @@ bool CompanionMesh::handleCmdImportPrivateKey(const uint8_t *data, size_t len)
 					_store->savePrefs(prefs);
 				}
 				if (vc_was_enabled) vcontactPushAdvert();
-				/* Reload contacts to invalidate ECDH shared secrets */
-				resetContacts();
-				_store->loadContacts(this);
 				writeOKFrame();
 			} else {
 				writeErrFrame(ERR_BAD_STATE);

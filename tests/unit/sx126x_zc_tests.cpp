@@ -22,7 +22,7 @@ TEST(zc_lbt_busy_resumes, "UNIT-SX126X-ZC-001", "LBT busy from a running recepti
 	CHECK(lora_radio_zc_send_async(&r.dev, buf, 4, &sig) == -EBUSY);
 	CHECK(r.d.common.op == LORA_RADIO_OP_RX_DUTY_CYCLE && r.d.common.rx_cb == rx_cb_a);
 	CHECK(chip.count("stop_dc") == 1 && chip.count("cad_start") == 1 && chip.count("rearm_dc") == 1);
-	CHECK(chip.count("tx_start") == 0 && chip.count("sleep") == 0 && r.d.common.tx_async_signal == nullptr);
+	CHECK(chip.count("tx_start") == 0 && chip.count("idle") == 0 && r.d.common.tx_async_signal == nullptr);
 	CHECK(r.d.zc.lbt_pre_flags == LORA_RADIO_ZC_LBT_PRE_PREAMBLE && r.d.zc.rx_resume == LORA_RADIO_OP_NONE);
 	CHECK(r.unlocked());
 }
@@ -43,7 +43,7 @@ TEST(zc_lbt_from_rest, "UNIT-SX126X-ZC-003", "LBT busy on a radio at rest puts i
 	r.cadVerdict(true);
 	uint8_t buf[4]{};
 	CHECK(lora_radio_zc_send_async(&r.dev, buf, 4, nullptr) == -EBUSY);
-	CHECK(r.d.common.op == LORA_RADIO_OP_NONE && chip.count("sleep") == 1 && chip.count("stop_rx") == 0);
+	CHECK(r.d.common.op == LORA_RADIO_OP_NONE && chip.count("idle") == 1 && chip.count("stop_rx") == 0);
 	r.d.lbt = false;
 	CHECK(lora_radio_zc_send_async(&r.dev, buf, 4, nullptr) == 0 && r.d.common.op == LORA_RADIO_OP_TX);
 	CHECK(chip.count("cad_start") == 1 && r.unlocked());
@@ -68,7 +68,7 @@ TEST(zc_probe_stays_in_rx, "UNIT-SX126X-ZC-005", "A positive probe resumes the r
 	};
 	CHECK(lora_radio_zc_cad_probe(&r.dev, 3) == 2);
 	CHECK(op_when_verdict == LORA_RADIO_OP_RX_DUTY_CYCLE && r.d.common.op == LORA_RADIO_OP_RX_DUTY_CYCLE);
-	CHECK(chip.count("set_rx_bounded") == 1 && chip.count("sleep") == 0 && r.d.common.rx_cb == rx_cb_a);
+	CHECK(chip.count("set_rx_bounded") == 1 && chip.count("idle") == 0 && r.d.common.rx_cb == rx_cb_a);
 	CHECK(r.d.zc.cad_rx_state == LORA_RADIO_ZC_CAD_RX_ARMED && !r.d.zc.cad_exit_rx && r.d.zc.cad_probe_peak == 0);
 	// Its terminal interrupt resolves it, and a duty-cycle timeout it causes is not counted.
 	lora_radio_zc_irq_note(&r.dev, SX126X_IRQ_RX_TX_TIMEOUT);
@@ -86,7 +86,7 @@ TEST(zc_probe_at_rest_or_free, "UNIT-SX126X-ZC-006", "A probe with nothing to st
 		Radio r(LORA_RADIO_OP_RX);
 		r.cadVerdict(false);
 		CHECK(lora_radio_zc_cad_probe(&r.dev, 0) == 0);
-		CHECK(r.d.common.op == LORA_RADIO_OP_NONE && chip.count("sleep") == 1 && chip.count("rearm_rx") == 0);
+		CHECK(r.d.common.op == LORA_RADIO_OP_NONE && chip.count("idle") == 1 && chip.count("rearm_rx") == 0);
 		CHECK(chip.count("set_rx_bounded") == 0 && r.unlocked());
 	}
 }
@@ -190,7 +190,7 @@ TEST(zc_cad_lbt_clear, "UNIT-SX126X-ZC-011", "CAD_LBT clear hands the radio to t
 	q.lr20xxPolicy();
 	q.cadVerdict(false, SX126X_IRQ_TX_DONE);
 	CHECK(lora_radio_zc_send_async(&q.dev, buf, 4, &sig) == 0);
-	CHECK(q.d.common.op == LORA_RADIO_OP_NONE && chip.count("sleep") == 1 && chip.count("rearm_rx") == 0);
+	CHECK(q.d.common.op == LORA_RADIO_OP_NONE && chip.count("idle") == 1 && chip.count("rearm_rx") == 0);
 	CHECK(q.unlocked());
 }
 TEST(zc_cad_lbt_busy, "UNIT-SX126X-ZC-012", "CAD_LBT busy hands the radio back to the reception; no timeout transmits") {
@@ -235,4 +235,38 @@ TEST(zc_tx_timeout, "UNIT-SX126X-ZC-014", "A transmit gives the radio twice its 
 	CHECK(lora_radio_zc_send_async(&r.dev, buf, 51, nullptr) == 0);
 	CHECK(chip.count("tx_start") == 1 && chip.tx_timeout_ms == 2 * 1315 + 100);
 	CHECK(r.unlocked());
+}
+TEST(zc_tx_watchdog, "UNIT-SX126X-ZC-015", "A transmit whose end is never reported is given up before the adapter stops waiting") {
+	uint8_t buf[4]{};
+	// The adapter waits twice the airtime plus 1 s (LoRaRadio::txWaitBudgetMs())
+	auto armed = [](const Radio &r) {
+		const lora_radio_data &c = r.d.common;
+		return c.op == LORA_RADIO_OP_TX && c.tx_watchdog.scheduled &&
+		       c.tx_deadline == k_uptime_ticks() + int64_t(c.tx_watchdog.delay_ms) * 1000 &&
+		       c.tx_watchdog.delay_ms > 2 * chip.airtime_ms + 100 &&
+		       c.tx_watchdog.delay_ms < 2 * chip.airtime_ms + 1000;
+	};
+	{	// SetTx by the host
+		Radio r(LORA_RADIO_OP_RX);
+		chip.airtime_ms = 1315;
+		r.cadVerdict(false);
+		CHECK(lora_radio_zc_send_async(&r.dev, buf, 4, nullptr) == 0 && armed(r) && r.unlocked());
+	}
+	{	// CAD -> TX by the chip
+		Radio r(LORA_RADIO_OP_RX);
+		r.lr20xxPolicy();
+		r.cadVerdict(false);
+		CHECK(lora_radio_zc_send_async(&r.dev, buf, 4, nullptr) == 0 && armed(r) && r.unlocked());
+	}
+	{	// A busy channel transmits nothing
+		Radio r(LORA_RADIO_OP_RX);
+		r.cadVerdict(true);
+		CHECK(lora_radio_zc_send_async(&r.dev, buf, 4, nullptr) == -EBUSY && !r.d.common.tx_watchdog.scheduled);
+	}
+	{	// Refused by the chip
+		Radio r;
+		r.d.lbt = false;
+		chip.bus_error = -EIO;
+		CHECK(lora_radio_zc_send_async(&r.dev, buf, 4, nullptr) == -EIO && !r.d.common.tx_watchdog.scheduled);
+	}
 }

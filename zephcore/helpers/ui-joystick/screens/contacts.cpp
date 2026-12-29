@@ -143,7 +143,7 @@ void ContactsScreen::openForPubKey(const uint8_t *prefix, int prefix_len)
 		if (!_task->getMesh()->getContactByIdx(i, c)) continue;
 		if (!matchesFilter(c, _filter)) continue;
 		if (memcmp(c.id.pub_key, prefix, prefix_len) == 0) {
-			_selected = list_idx + 2;
+			_selected = list_idx + 1;
 			break;
 		}
 		list_idx++;
@@ -319,9 +319,8 @@ int ContactsScreen::render(JoystickDisplay &display)
 			char msg_safe[480];
 			sanitizeForDisplay(msg, msg_safe, sizeof(msg_safe));
 			char route_line[48];
-			buildMessageRouteLineForName("contact", _active_contact.name, path_len,
-										 route_line, sizeof(route_line));
-			return renderMessageDetailView(display, _chat_selected, total, ts,
+			buildMessageRouteLine("contact", path_len, route_line, sizeof(route_line));
+			return renderMessageDetailView(display, _chat_selected, total, _task->localTime(ts),
 										   _active_contact.name, route_line, msg_safe,
 										   _chat_detail_scroll);
 		}
@@ -339,7 +338,7 @@ int ContactsScreen::render(JoystickDisplay &display)
 			uint8_t path_len = OUT_PATH_UNKNOWN;
 			if (!_task->getContactMsgAt(_active_contact.name, i, msg, ts, &path_len)) continue;
 			char time_buf[12], msg_safe[192];
-			formatClockHM(ts, time_buf, sizeof(time_buf));
+			formatClockHM(_task->localTime(ts), time_buf, sizeof(time_buf));
 			sanitizeForDisplay(msg, msg_safe, sizeof(msg_safe));
 			y = renderMessagePreviewEntry(display, y, i == _chat_selected,
 										  time_buf, msg_safe, ROW_H, LINES_PER_MSG, 20, 10, 4);
@@ -410,7 +409,7 @@ int ContactsScreen::render(JoystickDisplay &display)
 
 	/* Contact list */
 	int contactCount = getFilteredContactCount();
-	int itemCount = 2 + contactCount;
+	int itemCount = 1 + contactCount;  /* the filter, then the contacts */
 
 	renderScreenHeader(display, "Contacts", _selected, itemCount);
 
@@ -422,16 +421,14 @@ int ContactsScreen::render(JoystickDisplay &display)
 	for (int i = start; i < itemCount && i < start + UI_RECENT_LIST_SIZE; i++) {
 		char line[48];
 		if (i == 0) {
-			snprintf(line, sizeof(line), "Settings");
-		} else if (i == 1) {
 			snprintf(line, sizeof(line), "Filter: %s", kFilterLabels[_filter & 3]);
 		} else {
 			ContactInfo c;
-			if (!getFilteredContactByIndex(i - 2, c)) continue;
+			if (!getFilteredContactByIndex(i - 1, c)) continue;
 			display.translateUTF8ToBlocks(line, c.name, sizeof(line));
 		}
-		renderMenuListText(display, y, i == _selected, line, i >= 2, 450, _header_marquee_ms);
-		if (i == 1) {
+		renderMenuListText(display, y, i == _selected, line, i >= 1, 450, _header_marquee_ms);
+		if (i == 0) {
 			display.setColor(JoystickDisplay::LIGHT);
 			display.drawRect(0, y + kLineH, display.width(), 1);
 		}
@@ -572,27 +569,23 @@ bool ContactsScreen::handleSubmenuKey(char key)
 				 * render as "direct" instead of forcing a flood-rediscover. */
 				live->out_path_len = OUT_PATH_UNKNOWN;
 				memset(live->out_path, 0, sizeof(live->out_path));
-				if (CompanionMesh *cm = static_cast<CompanionMesh *>(_task->getMesh())) {
-					cm->markContactsDirtyPublic();
-				}
+				_task->contactsChanged();
 			}
 			_task->showAlert("Path reset", 800);
 			return true;
 		}
 		if (_submenu_selected == _idx_favorite) {
-			ContactInfo c = _active_contact;
-			c.flags ^= 0x01;
-			ContactInfo old = _active_contact;
-			auto *mesh = _task->getMesh();
-			if (mesh->removeContact(old)) {
-				mesh->addContact(c);
-				_active_contact = c;
+			ContactInfo *live = _task->getMesh()->lookupContactByPubKey(
+				_active_contact.id.pub_key, PUB_KEY_SIZE);
+			if (live) {
+				live->flags ^= 0x01;
+				_active_contact = *live;
+				_task->contactsChanged();
 			}
 			return true;
 		}
 		if (_submenu_selected == _idx_delete) {
-			ContactInfo c = _active_contact;
-			_task->getMesh()->removeContact(c);
+			static_cast<CompanionMesh *>(_task->getMesh())->deleteContact(_active_contact.id.pub_key);
 			_active_contact_valid = false;
 			_mode = CMODE_LIST;
 			_task->showAlert("Deleted", 800);
@@ -601,6 +594,39 @@ bool ContactsScreen::handleSubmenuKey(char key)
 	}
 	if (key == KEY_CANCEL || key == KEY_HOME) { _mode = CMODE_LIST; return true; }
 	return false;
+}
+
+/* Store the edited path in the contact. */
+void ContactsScreen::saveEditedPath()
+{
+	ContactInfo *live = _task->getMesh()->lookupContactByPubKey(
+		_active_contact.id.pub_key, PUB_KEY_SIZE);
+	if (!live) return;
+
+	int nbytes = (int)strlen(_editpath_hexbuf) / 2;
+	/* Encode with the mesh's *current* hash size, not always
+	 * hash_size=1 — a path saved as 1-byte hops would silently
+	 * mismatch every relay's isHashMatch() once path_hash_mode>0. */
+	uint8_t hash_size = _task->getPathHashBytes();
+	int max_bytes = hash_size * 63;
+	if (max_bytes > MAX_PATH_SIZE) max_bytes = MAX_PATH_SIZE;
+	if (nbytes > max_bytes) nbytes = max_bytes;
+	if (nbytes % hash_size != 0) {
+		_task->showAlert("Bad path length", 800);
+		return;
+	}
+	uint8_t path[MAX_PATH_SIZE];
+	if ((int)hex2bin(_editpath_hexbuf, nbytes * 2, path, sizeof(path)) != nbytes) {
+		_task->showAlert("Not a hex path", 800);
+		return;
+	}
+	memcpy(live->out_path, path, nbytes);
+	/* No hops means no known path; a length of 0 would mean "direct". */
+	live->out_path_len = nbytes == 0 ? OUT_PATH_UNKNOWN
+		: (uint8_t)(((hash_size - 1) << 6) | (nbytes / hash_size));
+	_active_contact = *live;
+	_task->contactsChanged();
+	_task->showAlert(nbytes == 0 ? "Path cleared" : "Path saved", 800);
 }
 
 /* Edit path input: handleInput() in CMODE_EDITPATH. */
@@ -613,32 +639,7 @@ bool ContactsScreen::handleEditPathKey(char key)
 		}
 		if (key == KEY_ENTER) {
 			if (_editpath_confirm_sel == 0) {
-				/* save */
-				ContactInfo *live = _task->getMesh()->lookupContactByPubKey(
-					_active_contact.id.pub_key, PUB_KEY_SIZE);
-				if (live) {
-					int hlen = (int)strlen(_editpath_hexbuf);
-					int nbytes = hlen / 2;
-					/* Encode with the mesh's *current* hash size, not always
-					 * hash_size=1 — a path saved as 1-byte hops would silently
-					 * mismatch every relay's isHashMatch() once path_hash_mode>0. */
-					uint8_t hash_size = _task->getPathHashBytes();
-					int max_bytes = hash_size * 63;
-					if (max_bytes > MAX_PATH_SIZE) max_bytes = MAX_PATH_SIZE;
-					if (nbytes > max_bytes) nbytes = max_bytes;
-					if (nbytes % hash_size != 0) {
-						_task->showAlert("Bad path length", 800);
-					} else {
-						for (int i = 0; i < nbytes; i++) {
-							char b[3] = { _editpath_hexbuf[i*2], _editpath_hexbuf[i*2+1], '\0' };
-							live->out_path[i] = (uint8_t)strtol(b, nullptr, 16);
-						}
-						uint8_t hop_count = (uint8_t)(nbytes / hash_size);
-						live->out_path_len = (uint8_t)(((hash_size - 1) << 6) | (hop_count & 0x3F));
-						_active_contact = *live;
-						_task->showAlert(nbytes == 0 ? "Path cleared" : "Path saved", 800);
-					}
-				}
+				saveEditedPath();
 			}
 			_editpath_confirm_exit = false;
 			_mode = CMODE_SUBMENU;
@@ -658,31 +659,7 @@ bool ContactsScreen::handleEditPathKey(char key)
 			return true;
 		}
 		if (_editpath_t9_sel == 11) {  /* save */
-			ContactInfo *live = _task->getMesh()->lookupContactByPubKey(
-				_active_contact.id.pub_key, PUB_KEY_SIZE);
-			if (live) {
-				int hlen = (int)strlen(_editpath_hexbuf);
-				int nbytes = hlen / 2;
-				/* Encode with the mesh's *current* hash size, not always
-				 * hash_size=1 — a path saved as 1-byte hops would silently
-				 * mismatch every relay's isHashMatch() once path_hash_mode>0. */
-				uint8_t hash_size = _task->getPathHashBytes();
-				int max_bytes = hash_size * 63;
-				if (max_bytes > MAX_PATH_SIZE) max_bytes = MAX_PATH_SIZE;
-				if (nbytes > max_bytes) nbytes = max_bytes;
-				if (nbytes % hash_size != 0) {
-					_task->showAlert("Bad path length", 800);
-				} else {
-					for (int i = 0; i < nbytes; i++) {
-						char b[3] = { _editpath_hexbuf[i*2], _editpath_hexbuf[i*2+1], '\0' };
-						live->out_path[i] = (uint8_t)strtol(b, nullptr, 16);
-					}
-					uint8_t hop_count = (uint8_t)(nbytes / hash_size);
-					live->out_path_len = (uint8_t)(((hash_size - 1) << 6) | (hop_count & 0x3F));
-					_active_contact = *live;
-					_task->showAlert(nbytes == 0 ? "Path cleared" : "Path saved", 800);
-				}
-			}
+			saveEditedPath();
 			_mode = CMODE_SUBMENU;
 			return true;
 		}
@@ -729,19 +706,17 @@ bool ContactsScreen::handleInput(char key)
 
 	/* Contact list input */
 	int contactCount = getFilteredContactCount();
-	int itemCount = 2 + contactCount;
+	int itemCount = 1 + contactCount;  /* the filter, then the contacts */
 
 	if (handleCommonListNavigation(key, _selected, itemCount)) return true;
 
 	if (key == KEY_ENTER) {
-		if (_selected == 0) { return true; } /* Settings placeholder — no action yet */
-		if (_selected == 1) {
+		if (_selected == 0) {
 			_filter = (_filter + 1) % 4;
-			_selected = 1;
 			return true;
 		}
 		ContactInfo c;
-		if (getFilteredContactByIndex(_selected - 2, c)) {
+		if (getFilteredContactByIndex(_selected - 1, c)) {
 			_active_contact = c;
 			_active_contact_valid = true;
 			_submenu_selected = 0;

@@ -3,7 +3,7 @@
 # Release matrix.
 #
 #   ./build.sh nrf | nrf54l | mg24 | stm32wl | linux
-#   ./build.sh esp32 companions | repeaters
+#   ./build.sh esp32 companions | repeaters   (repeaters: every server role)
 #
 # WHICH boards are built, in which roles and variants, lives in the board
 # manifests (zephcore/boards/<platform>/<board>/zephcore.yml and
@@ -77,6 +77,10 @@ package() {
                     0x00000 build/mcuboot/zephyr/zephyr.bin \
                     0x10000 build/zephcore/zephyr/zephyr.signed.bin
                 cp build/zephcore/zephyr/zephyr.signed.bin "$out-update.bin"
+                # The same image as a GDFU package (`start gdfu`), on SX126x boards
+                if grep -q '^CONFIG_ZEPHCORE_GDFU=y' build/zephcore/zephyr/.config; then
+                    cp build/zephcore/zephyr/zephyr.gdfu.zip "$out-gdfu.zip"
+                fi
             fi
             ;;
     esac

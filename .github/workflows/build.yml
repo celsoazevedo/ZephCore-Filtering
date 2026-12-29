@@ -92,6 +92,9 @@ jobs:
         west build -b rak4631 zephcore --pristine -- -DEXTRA_CONF_FILE="boards/common/forwarder.conf;boards/nrf52840/rak4631/rak13300.conf"
         west build -b rak4631 zephcore --pristine -- -DEXTRA_CONF_FILE="boards/common/repeater.conf;boards/common/radiacode.conf"
         west build -b rak4631 zephcore --pristine -- -DEXTRA_CONF_FILE="boards/common/sensor.conf"
+        west build -b rak4631 zephcore --pristine -- -DEXTRA_CONF_FILE="boards/common/room_server.conf"
+        west build -b rak4631 zephcore/tools/crypto_bench --pristine
+        west build -b rak4631 zephcore/tools/rng_selftest --pristine
 
     - name: ccache stats
       if: always()
@@ -138,6 +141,11 @@ jobs:
 
     - name: build firmwares
       run: bash build.sh esp32 repeaters
+
+    - name: compile-only roles
+      run: |
+        west build -b xiao_esp32s3/esp32s3/procpu zephcore --pristine --sysbuild -- -DEXTRA_CONF_FILE="boards/common/repeater.conf;boards/common/repeater_uplink.conf"
+        west build -b xiao_esp32c3 zephcore --pristine -- -DEXTRA_CONF_FILE="boards/common/observer.conf"
 
     - name: ccache stats
       if: always()
@@ -282,7 +290,9 @@ jobs:
       run: bash build.sh esp32 companions
 
     - name: compile-only roles
-      run: west build -b xiao_esp32c3 zephcore --pristine -- -DEXTRA_CONF_FILE="boards/common/kiss_modem.conf"
+      run: |
+        west build -b xiao_esp32c3 zephcore --pristine -- -DEXTRA_CONF_FILE="boards/common/kiss_modem.conf"
+        west build -b heltec_wifi_lora32_v3/esp32s3/procpu zephcore --pristine -- -DEXTRA_CONF_FILE="boards/common/serial_companion.conf"
 
     - name: ccache stats
       if: always()
@@ -415,13 +425,7 @@ jobs:
 
     # An incomplete set here would delete boards from the live feed.
     - name: verify firmware set arrived
-      run: |
-        count=$(find firmware -type f 2>/dev/null | wc -l)
-        echo "Collected $count firmware files"
-        if [ "$count" -eq 0 ]; then
-          echo "::error::No firmware files downloaded — refusing to force-push an empty firmware-dist"
-          exit 1
-        fi
+      run: python zephcore/scripts/board_manifest.py verify firmware
 
     - name: generate provider catalog
       run: |

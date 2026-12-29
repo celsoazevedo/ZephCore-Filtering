@@ -11,6 +11,7 @@
 #include <helpers/TransportKeyStore.h>
 #include <ZephyrDataStore.h>
 #include <NodePrefs.h>
+#include <helpers/OfflineQueue.h>
 #include <helpers/OffgridPolicy.h>
 #include <helpers/RouteHold.h>
 #include <zephyr/kernel.h>
@@ -100,12 +101,20 @@ public:
 	void begin();
 	void loop();
 
-	int getOfflineQueueCount() const { return _offline_queue_count; }
+	int getOfflineQueueCount() const { return _offline_queue.count(); }
 
 	/* The one self-advert path (app command and UI buttons alike), so every
 	 * advert honours the location policy, path-hash mode and default scope.
 	 * False if the packet pool was full. */
 	bool sendSelfAdvert(bool flood) override;
+
+	/* Set and save the node name; Bluetooth and the v-contact follow. */
+	void setNodeName(const char *name, size_t nlen);
+	/* The saved name to BLE and to the app's v-contact. */
+	void publishNodeName();
+
+	/* Remove a contact and its stored advert, and save. False if unknown. */
+	bool deleteContact(const uint8_t *pub_key);
 
 	/* One companion-protocol frame from the app; true if handled. */
 	bool handleCmdFrame(const uint8_t *data, size_t len);
@@ -197,6 +206,9 @@ public:
 	void noteGPSTimeSync() { _timesync.noteGPSSync((uint32_t)(k_uptime_get() / 1000)); }
 	/* From the housekeeping event: loop() only runs on packet events. */
 	void timeSyncTick();
+
+	/* The lazy contacts save is due or half done: loop() wants another pass. */
+	bool contactsSaveDue() const;
 
 	/* Write out any lazily-deferred contacts/channels now. Main thread only;
 	 * every reboot and power-off path reaches it through
@@ -308,24 +320,17 @@ private:
 	uint32_t _contact_iter_lastmod;
 	uint32_t _contact_iter_since;  /* only contacts with lastmod > this */
 
-	/* Offline message queue */
-	struct QueuedFrame {
-		uint8_t len;
-		uint8_t buf[172];
-	};
-	QueuedFrame _offline_queue[OFFLINE_QUEUE_SIZE];
-	int _offline_queue_head;
-	int _offline_queue_tail;
-	int _offline_queue_count;
+	/* Messages waiting for the app */
+	OfflineQueue<OFFLINE_QUEUE_SIZE, 172> _offline_queue;
 	bool _sync_pending;  /* the last peeked message is not yet ACKed by the app */
 
 	struct AckEntry {
 		uint32_t expected_ack;
 		uint32_t sent_time;
-		int contact_idx;
-		bool active;
-		bool direct;      /* sent over the contact's stored route */
-		bool missed;      /* its wait ran out, counted against that route */
+		uint8_t pub_key[6];  /* the contact's, first bytes */
+		bool active : 1;
+		bool direct : 1;  /* sent over the contact's stored route */
+		bool missed : 1;  /* its wait ran out, counted against that route */
 		uint32_t route_fp;  /* routeFingerprint() of that route */
 		uint32_t wait_ms;   /* the est_timeout given to the app */
 	};
@@ -353,6 +358,7 @@ private:
 
 	/* Lazy contacts/channels writes */
 	int64_t _dirty_contacts_expiry;
+	struct zephcore_chunks_step _contacts_step = {};  /* contacts save under way */
 	int64_t _dirty_channels_expiry;
 	static constexpr int64_t LAZY_WRITE_DELAY_MS = 5000;  /* as upstream */
 
@@ -400,8 +406,11 @@ public:
 	void clearJoystickPingTag()            { _pending_joystick_ping_tag = 0; }
 	void setJoystickAdminTag(uint32_t tag) { _pending_joystick_admin_tag = tag; }
 	void clearJoystickAdminTag()           { _pending_joystick_admin_tag = 0; }
-	/* The joystick UI clears a stale out_path_len on its fallback flood. */
+	/* A login sent from the screen: its answer is matched like the app's. */
+	void setPendingLogin(const uint8_t *pub_key) { memcpy(&_pending_login, pub_key, 4); }
+	/* The joystick UI edits contacts and channels in place. */
 	void markContactsDirtyPublic() { markContactsDirty(); }
+	void markChannelsDirtyPublic() { markChannelsDirty(); }
 private:
 #endif
 
@@ -555,9 +564,8 @@ private:
 	/* Chunks `text` into v-contact messages on the offline queue. */
 	void vcontactQueueText(const char *text);
 
-	void addPendingAck(uint32_t expected, int contact_idx, const ContactInfo *direct_to = nullptr,
-			   uint32_t wait_ms = 0);
-	int findAndRemoveAck(uint32_t ack, AckEntry *out = nullptr);
+	void addPendingAck(uint32_t expected, const ContactInfo &to, bool direct, uint32_t wait_ms);
+	bool findAndRemoveAck(uint32_t ack, AckEntry *out);
 	void countMissedAcks();
 
 	uint8_t _pending_channel_idx[MAX_GROUP_CHANNELS];
