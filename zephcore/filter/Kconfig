@@ -12,9 +12,9 @@ config ZEPHCORE_PACKET_FILTER
 	  /lfs/repeater/jfilter. Takes the place of ZephCore's own filter.
 	  See zephcore/filter/README.md.
 	  This option only builds the filter in: a node with no saved
-	  filter configuration starts with all of it switched off, until
-	  an operator switches a part on. With this option off, the
-	  repeater is built as without this directory.
+	  filter configuration starts with it switched off, until an
+	  operator types `filter on`. With this option off, the repeater
+	  is built as without this directory.
 
 if ZEPHCORE_PACKET_FILTER
 

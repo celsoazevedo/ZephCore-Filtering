@@ -1207,7 +1207,16 @@ static void cmdSpam(PacketFilter &, char *, char *reply, uint64_t)
 }
 #endif
 
-static OUT_OF_LINE void cmdEnable(PacketFilter &filter, char *p, bool on, char *reply)
+/* The whole filter. What was learned before it was off ages by that time, and the scorer starts afresh. */
+static void switchFilter(PacketFilter &filter, bool on, uint64_t now_ms)
+{
+	const bool switched_on = on && !filter.isEnabled();
+	filter.setEnabled(on);
+	filter.resumeDeadPairs(now_ms);
+	if (switched_on) filter.restartSpamScorer((uint32_t)(now_ms / 1000u));
+}
+
+static OUT_OF_LINE void cmdEnable(PacketFilter &filter, char *p, bool on, char *reply, uint64_t now_ms)
 {
 	static const char usage[] = "Err - usage: enable <idx>|all, disable <idx>";
 	const char *which = nextToken(&p);
@@ -1216,7 +1225,8 @@ static OUT_OF_LINE void cmdEnable(PacketFilter &filter, char *p, bool on, char *
 		if (!on) {
 			replys(reply, usage);
 		} else if (noExtra(p, reply, usage)) {
-			filter.enableAll();
+			filter.enableAllRules();
+			switchFilter(filter, true, now_ms);
 			replys(reply, "OK - all rules enabled");
 		}
 		return;
@@ -1280,7 +1290,7 @@ void filterCli(PacketFilter &filter, FilterRegionResolver &regions, const char *
 	} else if (strcmp(cmd, "on") == 0 || strcmp(cmd, "off") == 0) {
 		const bool on = strcmp(cmd, "on") == 0;
 		if (!noExtra(p, reply, on ? "Err - usage: on" : "Err - usage: off")) return;
-		filter.setEnabled(on);
+		switchFilter(filter, on, now_ms);
 		replys(reply, on ? "OK - filter on" : "OK - filter off");
 	} else if (strcmp(cmd, "chan") == 0) {
 		cmdChan(filter, p, reply);
@@ -1304,7 +1314,7 @@ void filterCli(PacketFilter &filter, FilterRegionResolver &regions, const char *
 		if (!noExtra(p, reply, "Err - usage: get <idx>")) return;
 		cmdGet(filter, idx, reply);
 	} else if (strcmp(cmd, "enable") == 0 || strcmp(cmd, "disable") == 0) {
-		cmdEnable(filter, p, strcmp(cmd, "enable") == 0, reply);
+		cmdEnable(filter, p, strcmp(cmd, "enable") == 0, reply, now_ms);
 	} else if (strcmp(cmd, "move") == 0) {
 		int to = 0;
 		if (!ruleIndex(filter, nextToken(&p), &idx, reply)) return;

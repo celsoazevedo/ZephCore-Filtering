@@ -47,7 +47,7 @@ static const char *packetFilterRegion(const RegionEntry *r)
 
 bool RepeaterMesh::packetFilterDrops(const mesh::Packet *packet)
 {
-	const uint32_t air_ms = _packet_filter.isActive() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
+	const uint32_t air_ms = _packet_filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
 	return _packet_filter.checkPacket(packet, k_uptime_get(), packetFilterRegion(recv_pkt_region), air_ms) ==
 	       FILTER_ACT_DROP;
 }
@@ -66,7 +66,7 @@ void RepeaterMesh::packetFilterReceives(const mesh::Packet *packet)
 bool RepeaterMesh::packetFilterCommits(const mesh::Packet *packet)
 {
 	const uint64_t now = k_uptime_get();
-	const uint32_t air_ms = _packet_filter.isActive() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
+	const uint32_t air_ms = _packet_filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
 	if (_packet_filter.refusesRequest(packet, now, self_id.pub_key[0], air_ms)) return false;
 	_packet_filter.onForwardAllowed(packet, now);
 	return true;
@@ -80,7 +80,7 @@ int RepeaterMesh::searchChannelsByHash(const uint8_t *hash, mesh::GroupChannel c
 void RepeaterMesh::onGroupDataRecv(mesh::Packet *packet, uint8_t type, const mesh::GroupChannel &channel,
 				   uint8_t *data, size_t len)
 {
-	const uint32_t air_ms = _packet_filter.isActive() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
+	const uint32_t air_ms = _packet_filter.isEnabled() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
 	if (_packet_filter.checkContent(packet, type, channel, data, len, k_uptime_get(),
 					packetFilterRegion(recv_pkt_region), air_ms) == FILTER_ACT_DROP) {
 		packet->markDoNotRetransmit();
