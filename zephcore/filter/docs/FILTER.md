@@ -636,7 +636,7 @@ that went from a 1.18.2 release to ZephCore 1.19.1 or 1.19.2, and then here: its
 
 Back on this release, your settings are as you left them. If you changed any in `1.19.1-zephcore-f1`, the change is
 kept, but the dead-pair and spam settings are gone, and rules that had `src=` or `rssi=` stay switched off without that
-condition.
+condition. Delete those before you send `filter enable all`, which switches them on too.
 
 ## Writing sender/text patterns
 

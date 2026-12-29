@@ -10,7 +10,7 @@
  * checkPacket() then returns for that same packet; every other packet gets checkPacket()'s scan, which
  * skips rules that need decrypted content (filterRuleIsDeferred). The spam scorer sees every decrypted group
  * text and decides the ones no rule did. The dead-pair back-off is asked last, about requests that would
- * otherwise be relayed. Both work only while the filter is on.
+ * otherwise be relayed. Both follow their own switches, whether the rules are on or off.
  *
  * rssi= needs the signal strength a packet arrived with. The mesh core finishes each packet before it reads the
  * next, so one recorded value is enough where the reference keeps a slot per queued packet.
@@ -247,8 +247,8 @@ public:
 	bool refusesRequest(const mesh::Packet *pkt, uint64_t now_ms, uint8_t self_hash, uint32_t est_air_ms);
 
 	/* Content check for a group packet decrypted with `channel` (data/len: the decrypted payload). Scans
-	 * every enabled rule unless the rules are off, gives a group text to the spam scorer, stashes the verdict for checkPacket() and
-	 * returns it; on a drop the caller stops the packet. Drops any earlier stash first. Returns ALLOW
+	 * every enabled rule unless the rules are off, gives a group text to the spam scorer, stashes the verdict
+	 * for checkPacket() and returns it; on a drop the caller stops the packet. Drops any earlier stash first. Returns ALLOW
 	 * without stashing for a type other than GRP_TXT/GRP_DATA, or while no content is read (as in
 	 * searchChannelsByHash()). */
 	uint8_t checkContent(const mesh::Packet *pkt, uint8_t type, const mesh::GroupChannel &channel,

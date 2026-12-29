@@ -33,6 +33,8 @@ On #2: `reboot` loses his unsaved changes, those of the last 3 s. Ours are saved
 | 24 | Damaged copies | Can be relayed | ZephCore's twin guard does not relay a damaged copy of a flood it has already relayed. The rules see the copy and can count a hit, but it uses no advert window and does not count for dead pairs, as with any packet that is refused after the rules |
 | 25 | Malformed and crafted packets | No such checks | A TRACE that is cut short never reaches the filter. One that names this node more than four times does, but is not relayed. The filter sees three kinds of packet for this node as passing traffic, because ZephCore does not accept them: a login request from a weak key, a message after too many failed decryptions from its source hash, and a path return with bad contents. [Details of the TRACE and weak-key cases](tests/differential/README.md#mesh-core-differences) |
 | 26 | Long commands over USB | Cut at 158 characters and run. The rest becomes the next command | All 184 characters after `filter ` work, and a longer command is refused whole |
+| 28 | Floods with 63 one-byte hops | Checked by the filter, and relayed | Not relayed, and the filter never sees them |
+| 29 | Low battery | His battery gate stops packets before the filter | In ZephCore's eco mode, the filter still checks and counts packets that are then not relayed, as with `set repeat off` |
 
 ## Storage and internals
 
