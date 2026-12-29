@@ -4,12 +4,12 @@
 flash image, as when a board is flashed; back to an older firmware; and again to this version.
 
     upgrade.py --new EXE --small EXE --f1 EXE --f2 EXE --f183 EXE --f190 EXE --f191 EXE --f191f2 EXE
-               --up191 EXE --upstream EXE --lfsimg TOOL [--workdir DIR] [--log FILE] [--json FILE] [--jobs N]
-               [--only NAME ...]
+               --f192 EXE --up191 EXE --upstream EXE --lfsimg TOOL [--workdir DIR] [--log FILE] [--json FILE]
+               [--jobs N] [--only NAME ...]
 
 Every EXE is a native_sim repeater with the lora_inject radio (build.sh rep-inject, rep-inject-small, old-f1,
-old-f2, old-f183, old-f190, old-f191, old-f191f2, up-f191, up-inject); --up191 and --upstream are ZephCore 1.19.1
-and 1.19.2 without the filter. Each step compares the console's view of the filter (status, every rule in full,
+old-f2, old-f183, old-f190, old-f191, old-f191f2, old-f192, up-f191, up-inject); --up191 and --upstream are ZephCore
+1.19.1 and 1.19.2 without the filter. Each step compares the console's view of the filter (status, every rule in full,
 every channel, dead pairs, scorer), the repeater's other settings, and the saved files, read from the image with
 lfsimg while the firmware is stopped.
 
@@ -17,8 +17,8 @@ Scenarios (--only takes the start of a name):
   upgrade-REL-on, -off  32 rules with every kind of condition, 32 channels, advert window, and node settings, all
                         typed on REL; the first boot of this version, a reboot, edits and their saves
   first-REL             REL booted once and never configured
-  off-REL               a node saved with the filter off and an advert window, and on 1.19.1-f2 dead pairs and the
-                        scorer: up to 1.19.1-f2 they did nothing, now they work, and the rules stay off
+  off-REL               a node saved with the filter off, a rule, and an advert window, and from 1.19.1-f2 on dead
+                        pairs and the scorer: nothing runs until `filter on`, and then all of it does
   via-REL, via191-REL   REL, then plain ZephCore 1.19.2 or 1.19.1, then this version
   chain                 configured on 1.18.2-f1, then every release in turn
   small-REL             8 rules and 8 channels, then this version as built for a board with 64 KB of RAM
@@ -62,12 +62,14 @@ FW = {
 	"f190": ("1.19.0-zephcore-f1", "filter", PREV, False),
 	"f191": ("1.19.1-zephcore-f1", "jfilter", CFG, False),
 	"f191f2": ("1.19.1-zephcore-f2", "filter", CFG, False),
+	"f192": ("1.19.2-zephcore-f1", "filter", CFG, False),
 	"new": ("this version", devlib.WORD, CFG, False),
 	"small": ("this version for 64 KB of RAM", devlib.WORD, CFG, False),
 	"up191": ("ZephCore 1.19.1", None, None, False),
 	"upstream": ("ZephCore 1.19.2", None, None, False),
 }
-RELEASES = ("f1", "f2", "f183", "f190", "f191", "f191f2")
+RELEASES = ("f1", "f2", "f183", "f190", "f191", "f191f2", "f192")
+HOLD_ALL = ("f191f2", "f192")              # the releases that hold every setting of this version
 UPSTREAMS = ("up191", "upstream")
 
 KEY16 = "00112233445566778899aabbccddeeff"
@@ -126,7 +128,7 @@ SMALL_CONFIG = _chans()[:4] + _chans()[15:18] + [
 	"add route=flood hops=[20,*] action=forward", "add path=^A1>B2 hsize=1 prob=50", "add snr=[*,-8.5] len=(10,120)",
 	'add text="%s"' % ("[^a-z ]? " * 7), "add type=txt chan=Public", "disable 3", "disable 7", "ratelimit advert 48"]
 
-# Conditions and switches of 1.19.1-f2 and this version, typed over CONFIG.
+# Conditions and switches of 1.19.1-f2 and later, typed over CONFIG.
 NEW_CONFIG = [
 	"replace 1 type=req src=A7,11 throttle=3600",
 	"replace 4 type=advert rssi=[*,-110]",
@@ -141,7 +143,7 @@ NEW_CONFIG = [
 
 def config_of(rel):
 	"""The most that `rel` can hold."""
-	return CONFIG + (NEW_CONFIG if rel == "f191f2" else [])
+	return CONFIG + (NEW_CONFIG if rel in HOLD_ALL else [])
 
 
 # The repeater's other settings: what is typed on the old release, and what is then compared.
@@ -525,55 +527,69 @@ def advert(seed, ts):
 
 
 def scenario_off(b, rel):
-	"""A node saved with the filter off, an advert window of 48 h, a rule for ACKs, and on 1.19.1-f2 dead pairs and
-	the scorer in drop mode. There `off` stopped all of it. Here the settings are the same, and all but the rule work."""
+	"""A node saved with the filter off, a rule for ACKs, an advert window of 48 h, and from 1.19.1-f2 on dead pairs and
+	the scorer in drop mode. Off stops all of it, except on 1.19.2-f1, where it stopped the rule only."""
 	r = b.res
-	f2 = rel == "f191f2"
+	extras = rel in HOLD_ALL
 	config = ["add type=ack", "chan add #off", "ratelimit advert 48"] + (
-		["deadpair on", "spam threshold 65", "spam drop"] if f2 else [])
+		["deadpair on", "spam threshold 65", "spam drop"] if extras else [])
 	r.at = rel
 	view, node, before = configured(b, rel, False, config)
 	h = next(int(m.group(1), 16) for _, line in b.t.out_since(0) for m in [re.search(r"Repeater ID: ([0-9a-f]{2})", line)] if m)
 	serial = 0
+	count = {}
 
-	def ack():
+	def boot(fw):
+		b.boot(fw)
+		count.update(acks=0, limiter=0, pairs=0, scored=0)
+
+	def traffic(what, on, rest=None):
+		"""Two adverts of one node, an ACK, a request, and a message on Public. The rule works if `on`, the others if
+		`rest`; what does not work counts nothing."""
 		nonlocal serial
+		rest = on if rest is None else rest
 		serial += 1
-		return oc.packet(oc.ROUTE_FLOOD, oc.T_ACK, bytes([1, 2, 3, serial]))
-
-	def traffic(works):
-		"""Two adverts of one node, an ACK, a request, and a message on Public."""
-		nonlocal serial
-		serial += 2
 		got = [relayed(b, advert(serial, 1800000000 + i * 100)) for i in range(2)]
-		r.expect("the second advert of a node is " + ("held back" if works else "relayed"), got, [True, not works])
-		r.check("the ACK is relayed: the rules are off", relayed(b, ack()))
-		if f2:
-			r.check("a request is relayed", relayed(b, oc.packet(oc.ROUTE_FLOOD, oc.T_REQ, bytes(
+		r.expect("%s: the second advert of a node is %s" % (what, "held back" if rest else "relayed"), got, [True, not rest])
+		r.check("%s: the ACK is %s" % (what, "dropped" if on else "relayed"),
+			relayed(b, oc.packet(oc.ROUTE_FLOOD, oc.T_ACK, bytes([1, 2, 3, serial]))) != on)
+		count["acks"] += on
+		count["limiter"] += rest
+		if extras:
+			r.check(what + ": a request is relayed", relayed(b, oc.packet(oc.ROUTE_FLOOD, oc.T_REQ, bytes(
 				[(h + 1) & 0xFF, (h + 2) & 0xFF]) + bytes([serial]) * 18)))
-			r.check("a message is relayed", relayed(b, oc.packet(oc.ROUTE_FLOOD, oc.T_GRP_TXT, oc.group_payload(
+			r.check(what + ": a message is relayed", relayed(b, oc.packet(oc.ROUTE_FLOOD, oc.T_GRP_TXT, oc.group_payload(
 				oc.PUBLIC_PSK, oc.group_text("Regular", "good morning %d" % serial, ts=1700000000 + serial)))))
+			count["pairs"] |= rest
+			count["scored"] += rest
 			dp, sp = b.fcmd("deadpair"), devlib.SPAM_RE.match(b.fcmd("spam") or "")
-			r.check("dead pairs %s the request" % ("count" if works else "do not count"),
-				(dp or "").startswith("on; pairs %d/" % works), repr(dp))
-			r.check("the scorer %s the message" % ("scores" if works else "does not score"), sp and
-				sp.group(1, 2, 3) == ("drop", "65", str(int(works))), sp and sp.group(0))
-		st = devlib.parse_status(b.fcmd())
-		r.check("the status", st and not st["on"] and st["hours"] == 48 and st["limiter"] == works and
-			b.fcmd("get 0") == "drop type=ack hits=0 air=0s", "%r, %r" % (st, b.fcmd("get 0")))
+			r.check("%s: dead pairs %s the request" % (what, "track" if rest else "do not track"),
+				(dp or "").startswith("on; pairs %d/" % count["pairs"]), repr(dp))
+			r.check("%s: the scorer %s the message" % (what, "scores" if rest else "does not score"), sp and
+				sp.group(1, 2, 3) == ("drop", "65", str(count["scored"])), sp and sp.group(0))
+		st, rule = devlib.parse_status(b.fcmd()), b.fcmd("get 0")
+		r.check(what + ": the status", st and st["on"] == on and st["hours"] == 48 and st["limiter"] == count["limiter"] and
+			(rule or "").startswith("drop type=ack hits=%d " % count["acks"]), "%r, %r" % (st, rule))
 
-	b.boot(rel)
-	traffic(False)
-	for boot in ("first boot", "second boot"):
-		r.at = boot
-		b.boot("new")
+	boot(rel)
+	traffic("off", False, rel == "f192")
+	for at in ("first boot", "second boot"):
+		r.at = at
+		boot("new")
 		b.same("same settings", view, node)
-		traffic(True)
+		traffic("off", False)
 	b.type(["on"], "`filter on`")
-	r.check("then the ACK is dropped", not relayed(b, ack()))
-	b.type(["off", "ratelimit advert 0"] + (["deadpair off", "spam off"] if f2 else []), "all of it off")
-	serial += 2
-	r.expect("then both adverts are relayed", [relayed(b, advert(serial, 1800000000 + i * 100)) for i in range(2)], [True] * 2)
+	traffic("on", True)
+	r.at = "third boot"
+	boot("new")
+	b.same("same settings, and on", dict(view, status=view["status"].replace("off;", "on;")), node)
+	traffic("on", True)
+	b.type(["off"], "`filter off`")
+	traffic("off again", False)
+	r.at = "fourth boot"
+	boot("new")
+	b.same("same settings, and off", view, node)
+	traffic("off again", False)
 	b.stop()
 	b.same_files("other files", before)
 
@@ -603,7 +619,7 @@ def scenario_chain(b):
 	r = b.res
 	r.at = "f1"
 	view, node, before = configured(b, "f1", True)
-	for rel in ("f2", "f183", "f190", "f191", "f191f2", "new", "new"):
+	for rel in RELEASES[1:] + ("new", "new"):
 		r.at = rel
 		b.boot(rel)
 		b.same("same filter", view, node)
@@ -923,8 +939,8 @@ def empty_view(on, chans):
 
 ORIGINS = {   # how the node came to this version
 	"new": [], "f1": ["f1"], "f2": ["f2"], "f183": ["f183"], "f190": ["f190"], "f191": ["f191"],
-	"f191f2": ["f191f2"], "up191": ["up191"], "upstream": ["upstream"], "f2-f190": ["f2", "f190"],
-	"f2-f191": ["f2", "f191"], "f2-f191f2": ["f2", "f191f2"], "f2-upstream": ["f2", "upstream"],
+	"f191f2": ["f191f2"], "f192": ["f192"], "up191": ["up191"], "upstream": ["upstream"], "f2-f190": ["f2", "f190"],
+	"f2-f191": ["f2", "f191"], "f2-f191f2": ["f2", "f191f2"], "f2-f192": ["f2", "f192"], "f2-upstream": ["f2", "upstream"],
 }
 
 
@@ -963,7 +979,7 @@ def scenario_back(b, origin):
 		r.check("back on this version %s: no filter_cfg left" % what, PREV not in now)
 		return now
 
-	for fw in ("f191f2", "f191", "f190", "f183", "f2", "f1") + UPSTREAMS:
+	for fw in RELEASES[::-1] + UPSTREAMS:
 		r.at = "to " + fw
 		b.restore(seed)
 		b.boot(fw)
@@ -972,7 +988,7 @@ def scenario_back(b, origin):
 		if fw in UPSTREAMS + ("f191",):
 			st = b.cmd("filter") or ""
 			r.check("ZephCore's own filter answers, on as it was", UP_STATUS_RE.fullmatch(st) and st.startswith("> on"), st)
-		if fw == "f191f2":
+		if fw in HOLD_ALL:
 			want = mine
 		elif fw == "f191":
 			want = for_f191(mine)
@@ -983,7 +999,7 @@ def scenario_back(b, origin):
 		else:
 			want = empty_view(fw == "f1", [] if OLD in files else PUBLIC_ONLY)
 		if fw not in UPSTREAMS:
-			old = {} if fw == "f191f2" else {"deadpair": False, "spam": devlib.SPAM_DEFAULT}
+			old = {} if fw in HOLD_ALL else {"deadpair": False, "spam": devlib.SPAM_DEFAULT}
 			b.same("what FILTER.md says is there", dict(want, **old))
 		now = b.node()
 		bad = ["%s: got %r, want %r" % (k, now[k], node[k]) for k in now if k in node and now[k] != node[k]]
@@ -1001,9 +1017,9 @@ def scenario_back(b, origin):
 		b.type(["ratelimit advert 7", "del 31" if full else "add len=33"], "edits there")
 		there = b.view()
 		b.stop()
-		if fw in ("f191", "f191f2"):
+		if FW[fw][2] == CFG:
 			r.check("they are what it had, and the edits", there["rules"] == want["rules"][:31], repr(there["rules"]))
-		returned("after edits there", there if fw in ("f191", "f191f2") else mine)
+		returned("after edits there", there if FW[fw][2] == CFG else mine)
 
 
 def scenario_settings(b):
@@ -1068,7 +1084,7 @@ for _rel in RELEASES:
 	SCENARIOS["via191-" + _rel] = (scenario_via, _rel, "up191")
 	SCENARIOS["full-" + _rel] = (scenario_full, _rel)
 	SCENARIOS["faults-" + _rel] = (scenario_faults, _rel)
-for _rel in ("f1", "f190", "f191"):
+for _rel in ("f1", "f190", "f191", "f192"):
 	SCENARIOS["small-" + _rel] = (scenario_small, _rel)
 for _ours in (True, False):
 	for _theirs in (True, False):

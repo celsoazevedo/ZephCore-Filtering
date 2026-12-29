@@ -10,7 +10,7 @@
 # flash, erase N/50 + N/50 with slow flash. The precise steps cut at every flash write and erase of one recorded
 # operation and do not scale; precise-aged does so on the images the save and cycles steps left behind (hundreds of saves old), and
 # precise-double on images a cut inside the relocating save left (a second cut during the repair). upgrade cuts, and
-# lets fail, every write of the first boot after each earlier release, and of the first save after 1.19.1-f2, on
+# lets fail, every write of the first boot after each earlier release, and of the first save after 1.19.2-f1, on
 # the images ../upgrade.py kept in SEEDS; it is skipped without them.
 # STEP names a subset: save small slow cycles others reboot migrate erase precise precise-reboot precise-aged
 # precise-double upgrade.
@@ -100,12 +100,12 @@ for s in "${steps[@]}"; do
 		precise precise-double-orphan rep-cycles "$FN" save --base-cut "$R" --cut-at orphan
 		precise precise-double-rename rep-cycles "$FN" save --base-cut "$R" --cut-at before-rename ;;
 	upgrade)
-		for r in f1 f2 f183 f190 f191 f191f2; do
+		for r in f1 f2 f183 f190 f191 f191f2 f192; do
 			[ -f "$SEEDS/upgrade-$r-on/seed.bin" ] || { echo "upgrade from $r skipped: no image in $SEEDS"; continue; }
 			precise "upgrade-$r" rep "$FN" upgrade --faults --base "$SEEDS/upgrade-$r-on/seed.bin"
 		done
-		[ -f "$SEEDS/upgrade-f191f2-on/seed.bin" ] &&
-			precise upgrade-f191f2-save rep "$FN" save --faults --base "$SEEDS/upgrade-f191f2-on/seed.bin" ;;
+		[ -f "$SEEDS/upgrade-f192-on/seed.bin" ] &&
+			precise upgrade-f192-save rep "$FN" save --faults --base "$SEEDS/upgrade-f192-on/seed.bin" ;;
 	*) echo "unknown step $s"; exit 2 ;;
 	esac
 done

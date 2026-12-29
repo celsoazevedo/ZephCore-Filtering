@@ -26,7 +26,8 @@ steps=("$@")
 	dead-pairs upgrade serial-path)
 variants=()
 [ "${steps[*]}" = upgrade ] &&
-	variants=(tools rep-inject rep-inject-small up-inject up-f191 old-f1 old-f2 old-f183 old-f190 old-f191 old-f191f2)
+	variants=(tools rep-inject rep-inject-small up-inject up-f191 old-f1 old-f2 old-f183 old-f190 old-f191 old-f191f2
+		old-f192)
 if [ "${SKIP_BUILD:-0}" != 1 ]; then
 	bash "$HERE/build.sh" "${variants[@]}" || { echo "build failed"; exit 1; }
 fi
@@ -57,17 +58,18 @@ skip() {
 # upgrade.py: every earlier release and plain ZephCore, then this one, on the same flash image, and back
 upgrade_step() {
 	local missing=""
-	for v in rep-inject rep-inject-small up-inject up-f191 old-f1 old-f2 old-f183 old-f190 old-f191 old-f191f2; do
+	for v in rep-inject rep-inject-small up-inject up-f191 old-f1 old-f2 old-f183 old-f190 old-f191 old-f191f2 old-f192; do
 		[ -x "$OUT/$v/$EXE" ] || missing="$missing $v"
 	done
 	if [ -n "$missing" ]; then
 		skip upgrade "no build of$missing (build.sh needs \$PRISTINE for up-inject, \$OLD_WS for old-f1 and \
-old-f2, \$OLD19_WS for old-f183 and old-f190, and \$OLD191_WS for old-f191, old-f191f2, and up-f191)"
+old-f2, \$OLD19_WS for old-f183 and old-f190, \$OLD191_WS for old-f191, old-f191f2, and up-f191, and \$F192_TREE for \
+old-f192)"
 		return
 	fi
 	step upgrade python3 "$HERE/upgrade.py" --new "$OUT/rep-inject/$EXE" --small "$OUT/rep-inject-small/$EXE" \
 		--upstream "$OUT/up-inject/$EXE" --up191 "$OUT/up-f191/$EXE" \
-		--f191 "$OUT/old-f191/$EXE" --f191f2 "$OUT/old-f191f2/$EXE" \
+		--f191 "$OUT/old-f191/$EXE" --f191f2 "$OUT/old-f191f2/$EXE" --f192 "$OUT/old-f192/$EXE" \
 		--f1 "$OUT/old-f1/$EXE" --f2 "$OUT/old-f2/$EXE" --f183 "$OUT/old-f183/$EXE" --f190 "$OUT/old-f190/$EXE" \
 		--lfsimg "$OUT/lfsimg" \
 		--workdir "$RES/work-upgrade" --log "$RES/upgrade.log" --json "$RES/upgrade.json"

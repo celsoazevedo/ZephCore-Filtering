@@ -23,7 +23,8 @@ Groups (--only, comma-separated; default: every group the target supports):
              `erase` and its reboot
   damaged    damaged filter files at boot, with and without an extension block (native only: the flash image
              is edited offline)
-  rx         injected packets through the receive hooks (native build with the lora_inject radio)
+  rx         injected packets through the receive hooks (native build with the lora_inject radio); with all of it
+             configured, `filter off` relays everything, `filter on` brings all of it back, and a reboot keeps both
   absent     ZephCore's own dead-pair filter is not in the build: its commands reach this filter, its table
              refuses nothing, and neither its file nor its pref is read or changed (same build)
   remote     admin login and `filter` commands as CLI messages over injected packets (same build); a
@@ -841,8 +842,8 @@ def check_flush(ctx):
               "filter enable all"):
         ctx.cmd(c)
     want = filter_snapshot(ctx.con)
-    res.check("`filter enable all` enables every rule and the rules", want["on"] is True and
-              want["rules"] == ["0: drop type=advert hsize=4", "1: drop type=path hsize=4", "2: drop type=ack hsize=4"], repr(want))
+    res.check("`filter enable all` enables every rule and switches the filter on", want["on"] is True and want["rules"] ==
+              ["0: drop type=advert hsize=4", "1: drop type=path hsize=4", "2: drop type=ack hsize=4"], repr(want))
     snap, saves = restart()
     res.expect("edits, their save, more edits, and `reboot`: everything is kept", snap, want)
     if saves is not None:
@@ -1689,30 +1690,119 @@ def check_rx(ctx):
               repr(st))
     res.expect("ratelimit clear", ctx.cmd("filter ratelimit clear").s, "OK - advert cache cleared")
     res.check("after clear the node's advert is relayed again", radio.send(advert(1800000200)), "not relayed")
-    # `filter off` stops the rules only: the window goes on limiting
+    # off: the window is kept but limits nothing, not even an origin already cached
     before = parse_status(ctx.cmd("filter").s)
-    ctx.cmd("filter add type=advert,msg")
     res.expect("filter off with the window set", ctx.cmd("filter off").s, "OK - filter off")
-    res.check("off: the cached node's next advert within the window is dropped", not radio.send(advert(1800000300)),
-              "relayed")
+    res.check("off: the cached node's next advert within the window is relayed", radio.send(advert(1800000300)),
+              "not relayed")
     st = parse_status(ctx.cmd("filter").s)
-    res.check("off: the limiter counted it", before and st and st["cache"] == before["cache"] == 1 and
-              st["limiter"] == before["limiter"] + 1, "before %r, after %r" % (before, st))
-    ctx.cmd("filter ratelimit clear")
-    res.check("off: after clear its advert is relayed, whatever the rules say", radio.send(advert(1800000400)), "not relayed")
-    res.check("off: and so is a message", radio.send(radio.flood_msg()), "not relayed")
-    res.expect("off: the rule counted nothing", ctx.cmd("filter get 0").s, "drop type=advert,msg hits=0 air=0s")
-
-    # dead pairs count with the rules off
-    ctx.cmd("filter ratelimit advert 0")
-    ctx.cmd("filter deadpair on")
-    res.check("off: a request is relayed", radio.send(radio.flood_msg(ptype=0)), "not relayed")
-    dp = ctx.cmd("filter deadpair").s
-    res.check("off: and its pair is tracked", (dp or "").startswith("on; pairs 1/"), repr(dp))
-    ctx.cmd("filter deadpair off")
-    ctx.cmd("filter deadpair clear")
-    ctx.cmd("filter clear")
+    res.check("off: cache and limiter count unchanged", before and st and st["cache"] == before["cache"] == 1 and
+              st["limiter"] == before["limiter"], "before %r, after %r" % (before, st))
     ctx.cmd("filter on")
+    res.check("on again: its next advert is dropped", not radio.send(advert(1800000400)), "relayed")
+    ctx.cmd("filter ratelimit advert 0")
+
+    rx_switch(ctx, radio, psk)
+
+
+def rx_switch(ctx, radio, psk):
+    """A rule by type, a content rule, the advert window, dead pairs, and the scorer, all set: `filter off` relays
+    everything and counts nothing, `filter on` and `filter enable all` bring all of it back, and a reboot keeps on and
+    off. (A dead pair takes 2 h: here the requests are tracked or not, and nativesim/deadpairs.py has the refusals.)"""
+    import nacl.signing
+    res, t, oc = ctx.res, ctx.t, devlib.oracle_client
+    scorer = ctx.caps[3]
+    line = "cheap watches at example dot com, buy now"
+    keys = 0
+
+    def adverts():
+        """Two adverts of a node not heard before."""
+        nonlocal keys
+        keys += 1
+        key = nacl.signing.SigningKey(bytes([0x40 + keys]) * 32)
+        pub, app = bytes(key.verify_key), b"\x82switch-test"
+        for ts in (1800000000, 1800000100):
+            stamp = struct.pack("<I", ts)
+            yield oc.packet(1, 4, pub + stamp + key.sign(pub + stamp + app).signature + app)
+
+    def counters():
+        spam = devlib.SPAM_RE.match(ctx.cmd("filter spam").s or "")
+        return [(ctx.cmd("filter").s or "").partition(";")[2], ctx.cmd("filter get 0").s, ctx.cmd("filter get 1").s,
+                ctx.cmd("filter deadpair").s, spam and spam.group(3, 4, 5)]
+
+    def warm_up():
+        """130 names end the scorer's warm-up; a rule for the time keeps them off the air."""
+        if not scorer:
+            return
+        ctx.cmd("filter insert 0 type=txt")
+        for i in range(130):
+            radio.inject_ok(radio.group_text(psk, "Regular %d" % i, "good morning from number %d" % i))
+        time.sleep(0.5)
+        ctx.cmd("filter del 0")
+        m = devlib.SPAM_RE.match(ctx.cmd("filter spam").s or "")
+        res.check("switch: 130 names end the warm-up", m and m.group(6) == "warmed up", m and m.group(0))
+
+    def traffic(what, on, warm=True):
+        """What each part of the filter acts on; `warm`: the scorer has had its names."""
+        what = "switch: %s: " % what
+        before = counters()
+        got = [radio.send(w) for w in adverts()]
+        res.expect(what + "a node's two adverts", got, [True, not on])
+        res.expect(what + "an ACK, which rule 0 drops", radio.send(oc.packet(1, 3, radio.unique(4))), not on)
+        res.expect(what + "a Public message rule 1 drops", radio.send(radio.group_text(psk, "Alice", "drop-me")), not on)
+        res.expect(what + "a request", radio.send(radio.flood_msg(ptype=0)), True)
+        if scorer:
+            got = [radio.send(radio.group_text(psk, "xQ%d%dZk9" % (keys, i), line), wait=1.5) for i in range(8)]
+            res.expect(what + "the last of 8 new names with one line", got[-1], not (on and warm))
+        after = counters()
+        if not on:
+            res.expect(what + "nothing is counted, tracked, or scored", after, before)
+            return
+        st = parse_status("on;" + after[0])
+        was = parse_status("on;" + before[0])
+        res.check(what + "each part counted", st and was and st["limiter"] == was["limiter"] + 1 and
+                  after[1] != before[1] and after[2] != before[2] and after[3].startswith("on; pairs 1/") and
+                  (not scorer or int(after[4][0]) == int(before[4][0]) + 9), "before %r, after %r" % (before, after))
+
+    def reboot(want):
+        ctx.wait_saved()
+        r = ctx.cmd("reboot").s
+        res.check("switch: `reboot`", r == "OK - rebooting" and t.wait_exit(8), repr(r))
+        ctx.boot()
+        res.expect("switch: %s after a reboot, with every setting" % ("on" if want["on"] else "off"),
+                   dict(filter_snapshot(ctx.con), status=None), dict(want, status=None))
+        time.sleep(12)    # the boot advert first
+
+    ctx.fresh_boot()
+    time.sleep(12)
+    for c in ["filter add type=ack", "filter add chan=Public text=^drop-me", "filter ratelimit advert 1",
+              "filter deadpair on"] + (["filter spam drop"] if scorer else []):
+        r = ctx.cmd(c).s
+        res.check("switch: `%s`" % c, (r or "").startswith("OK - "), repr(r))
+    traffic("all set, never on", False)
+    res.expect("switch: filter on", ctx.cmd("filter on").s, "OK - filter on")
+    on = filter_snapshot(ctx.con)
+    warm_up()
+    traffic("on", True)
+    res.expect("switch: filter off", ctx.cmd("filter off").s, "OK - filter off")
+    off = filter_snapshot(ctx.con)
+    res.expect("switch: off keeps every setting", dict(off, status=None), dict(on, on=False, status=None))
+    traffic("off", False)
+    reboot(off)
+    traffic("off after a reboot", False)
+    ctx.cmd("filter on")
+    warm_up()
+    traffic("on again", True)
+    reboot(on)
+    warm_up()
+    traffic("on after a reboot", True)
+    for c in ("filter off", "filter disable 0", "filter enable all"):
+        ctx.cmd(c)
+    res.expect("switch: `filter enable all`: rule 0 and the filter are on", dict(filter_snapshot(ctx.con), status=None),
+               dict(on, status=None))
+    traffic("on by `enable all`", True, warm=False)
+    ctx.fresh_boot()
+    ctx.wait_saved()
 
 
 def rx_spam(ctx, radio, psk):
@@ -1775,20 +1865,6 @@ def rx_spam(ctx, radio, psk):
     res.check("spam: the last of 8 new names repeating a line is dropped", not sent[-1], "relayed: %r" % sent)
     res.check("spam: the drops are counted", m and int(m.group(5)) == sent.count(False), "%s; relayed %r" %
               (m and m.group(0), sent))
-    # the scorer works, and goes on with what it learned, while the rules are off
-    for c in ("filter add type=txt action=forward", "filter off"):
-        ctx.cmd(c)
-        if fn:
-            fn.cli(c[len("filter "):].encode())
-    res.check("spam: with the rules off the next copy is dropped, whatever a forward rule says",
-              not radio.send(radio.group_text(psk, "xQ7f8Zk9", "cheap watches at example dot com, buy now"), wait=1.5), "relayed")
-    res.check("spam: and a known name's message is relayed", radio.send(radio.group_text(psk, "Regular 4", "dinner?")),
-              "not relayed")
-    same("rules off")
-    for c in ("filter clear", "filter on"):
-        ctx.cmd(c)
-        if fn:
-            fn.cli(c[len("filter "):].encode())
     ctx.cmd("filter spam shadow")
     ctx.cmd("filter spam reset")
     if fn:
@@ -1798,6 +1874,16 @@ def rx_spam(ctx, radio, psk):
               radio.send(radio.group_text(psk, "xQ7f9Zk9", "cheap watches at example dot com, buy now")), "not relayed")
     m = same("shadow")
     res.check("spam shadow: flagged, not dropped", m and m.group(3, 4, 5) == ("1", "1", "0"), m and m.group(0))
+    # off: nothing is scored; on: a new warm-up (PARITY #27)
+    for c, scored, state in (("filter off", "1", None), ("filter on", "2", "warming up 6h")):
+        ctx.cmd(c)
+        if fn:
+            fn.cli(c[len("filter "):].encode())
+        res.check("spam: `%s`: a message is relayed" % c, radio.send(radio.group_text(psk, "Regular 4", c)),
+                  "not relayed")
+        m = same(c)
+        res.check("spam: `%s`: %s scored" % (c, scored), m and m.group(3) == scored and state in (None, m.group(6)),
+                  m and m.group(0))
     ctx.cmd("filter spam off")
     if fn:
         fn.close()

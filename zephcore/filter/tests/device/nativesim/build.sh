@@ -21,6 +21,7 @@
 #                  $OLD19_WS (skipped when absent)
 #   old-f191, old-f191f2  rep-inject of 1.19.1-zephcore-f1 and -f2, for upgrade.py, built in $OLD191_WS (skipped
 #                  when absent)
+#   old-f192       rep-inject of 1.19.2-zephcore-f1, for upgrade.py, built in $WS (skipped when absent)
 #
 # Environment: WS (west workspace, default /work/ws), OUT (default /work/build/filter-device),
 # PRISTINE (an unmodified zephcore/ app directory beside $WS/zephyr, default $WS/zephcore-up; from the
@@ -32,7 +33,8 @@
 # $OLD19_WS/zephcore-f183 and $OLD19_WS/zephcore, the latter its manifest). OLD191_WS (default /work/ws191): a
 # west workspace at the Zephyr pin of 1.19.1, holding the trees of 1.19.1-f1, 1.19.1-f2, and ZephCore 1.19.1 as
 # F191_TREE, F191F2_TREE, and UP191_TREE (default $OLD191_WS/zephcore-f191, $OLD191_WS/zephcore, its manifest, and
-# $OLD191_WS/zephcore-up191); see ../README.md.
+# $OLD191_WS/zephcore-up191); see ../README.md. F192_TREE (default $WS/zephcore-f192): the tree of 1.19.2-f1, whose
+# Zephyr pin is this tree's.
 set -u
 WS=${WS:-/work/ws}
 OUT=${OUT:-/work/build/filter-device}
@@ -47,6 +49,7 @@ OLD191_WS=${OLD191_WS:-/work/ws191}
 F191_TREE=${F191_TREE:-$OLD191_WS/zephcore-f191}
 F191F2_TREE=${F191F2_TREE:-$OLD191_WS/zephcore}
 UP191_TREE=${UP191_TREE:-$OLD191_WS/zephcore-up191}
+F192_TREE=${F192_TREE:-$WS/zephcore-f192}
 HERE=$(cd "$(dirname "$0")" && pwd)
 BOARD=native_sim/native/64
 FEMTO=boards/linux_native/femtofox.conf
@@ -56,7 +59,7 @@ cd "$WS" || exit 1
 
 variants=("$@")
 [ ${#variants[@]} -eq 0 ] && variants=(tools rep rep-inject rep-inject-small rep-inject-log rep-nofilter room comp \
-	room-up comp-up up-inject up-f191 old-f1 old-f2 old-f183 old-f190 old-f191 old-f191f2)
+	room-up comp-up up-inject up-f191 old-f1 old-f2 old-f183 old-f190 old-f191 old-f191f2 old-f192)
 
 wb() {
 	local name=$1 app=$2
@@ -154,6 +157,13 @@ for v in "${variants[@]}"; do
 		(cd "$OLD191_WS" && wb $v "$tree" -DEXTRA_CONF_FILE="$inj/inject.conf;$REP" \
 			-DZEPHYR_EXTRA_MODULES="$inj/lora_inject") || rc=1
 		;;
+	old-f192)
+		if [ ! -f "$F192_TREE/CMakeLists.txt" ]; then
+			echo "=== $v skipped: no tree in $F192_TREE"
+			continue
+		fi
+		wb $v "$F192_TREE" -DEXTRA_CONF_FILE="$F192_TREE/filter/tests/device/nativesim/inject.conf;$REP" \
+			-DZEPHYR_EXTRA_MODULES="$F192_TREE/filter/tests/device/nativesim/lora_inject" || rc=1 ;;
 	*) echo "unknown variant $v"; rc=2 ;;
 	esac
 done

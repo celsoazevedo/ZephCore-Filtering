@@ -496,14 +496,19 @@ def s4_advert_limit(m, res):
     m.settle()
     expect_flow(res, m, "repeat on: CA's next advert passes", p, since)
     expect_flow(res, m, "repeat on: and the one after is limited", p2, since, reach=False)
-    # `filter off` stops the rules, not the window
+    # `filter off` stops the window too, and `filter on` goes on with it
     hits, _ = m.hits("R2", 0)
     res.check("filter off", r2.cmd("filter off") == "OK - filter off")
     since = m.air.mark()
     p = m.comp_advert(m.ca)
     m.settle()
-    expect_flow(res, m, "rules off: CA's next advert is still limited", p, since, reach=False)
-    expect_hits(res, m, "R2", 0, hits, "rules off: not counted")
+    expect_flow(res, m, "off: CA's next advert passes", p, since)
+    expect_hits(res, m, "R2", 0, hits, "off: not counted")
+    res.check("filter on", r2.cmd("filter on") == "OK - filter on")
+    since = m.air.mark()
+    p = m.comp_advert(m.ca)
+    m.settle()
+    expect_flow(res, m, "on again: CA's next advert is limited", p, since, reach=False)
     st3 = m.status("R3")
     res.check("R3 (no limit) relayed what R2 passed; its filter counted nothing", st3 and st3["limiter"] == 0,
               repr(st3))
@@ -863,16 +868,22 @@ def s13_spam(m, res):
     s = devlib.SPAM_RE.match(r2.cmd("filter spam") or "")
     res.check("R2 scored the 10 Public messages and counts %d drops" % passed.count(False),
               s and s.group(3) == "10" and int(s.group(5)) == passed.count(False), s and s.group(0))
-    res.check("filter off", r2.cmd("filter off") == "OK - filter off")
-    since = m.air.mark()
-    p = m.x_public("xR8g8Ym4", line)
-    m.settle()
-    expect_flow(res, m, "rules off: one more copy", p, since, reach=False)
-    r2.cmd("filter spam shadow")
-    since = m.air.mark()
-    p = m.x_public("xR8g9Ym4", line)
-    m.settle()
-    expect_flow(res, m, "shadow: one more copy", p, since)
+
+    def one_more(i, cmd, what, reach):
+        r2.cmd(cmd)
+        since = m.air.mark()
+        p = m.x_public("xR9g%dYm4" % i, line)
+        m.settle()
+        expect_flow(res, m, what + ": one more copy", p, since, reach=reach)
+        return devlib.SPAM_RE.match(r2.cmd("filter spam") or "")
+
+    one_more(0, "filter spam shadow", "shadow", True)
+    s = one_more(1, "filter spam drop", "drop again", False)
+    off = one_more(2, "filter off", "off", True)
+    res.check("off: not scored", s and off and off.group(3) == s.group(3), "%s; %s" % (s and s.group(0), off and off.group(0)))
+    on = one_more(3, "filter on", "on again, warming up", True)
+    res.check("on again: scored, in a new warm-up", s and on and int(on.group(3)) == int(s.group(3)) + 1 and
+              on.group(6) == "warming up 6h", on and on.group(0))
     m.line_only()
 
 
